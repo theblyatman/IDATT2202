@@ -8,8 +8,17 @@
   } catch (_) { /* Reading still works when storage is unavailable. */ }
 
   document.addEventListener("DOMContentLoaded", () => {
-    const desktop = document.querySelector(".quarto-title-breadcrumbs");
+    let desktop = document.querySelector(".quarto-title-breadcrumbs");
     const mobile = document.querySelector(".quarto-secondary-nav .quarto-page-breadcrumbs");
+    // Quarto omits desktop breadcrumbs on the home page; provide the same
+    // header destination for search and focus controls there.
+    const titleHeader = document.getElementById("title-block-header");
+    if (!desktop && titleHeader) {
+      desktop = document.createElement("nav");
+      desktop.className = "quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block";
+      desktop.setAttribute("aria-label", "Page controls");
+      titleHeader.prepend(desktop);
+    }
     if (!desktop || !mobile || !document.getElementById("quarto-search")) {
       root.classList.remove("focus-mode");
       return;
