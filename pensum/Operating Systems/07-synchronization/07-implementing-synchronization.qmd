@@ -1,0 +1,440 @@
+---
+title: "Implementing Synchronization"
+toc-depth: 3
+---
+
+## How Synchronization Objects Are Implemented {.semantic-numbered}
+
+I `03-locks-mutual-exclusion` brukte vi `acquire()` og `release()` for å sikre at bare én thread kunne oppdatere shared state om gangen. I `04-condition-variables` brukte vi `wait()` og `signal()` for å la threads vente på endringer. Men **hvordan kan disse funksjonene selv fungere korrekt når flere threads kjører samtidig?**
+
+Operativsystemet må beskytte de interne dataene som brukes til synchronization. En lock må for eksempel holde styr på om den er `FREE` eller `BUSY`, og hvilke threads som venter. En condition variable må holde styr på hvilke threads som venter på et signal.
+
+| Synchronization object | Internal state |
+|---|---|
+| **Lock** | `FREE` / `BUSY` og en waiting list med threads som venter |
+| **Condition variable** | En waiting list med threads som venter på `signal()` eller `broadcast()` |
+
+Problemet er at også disse dataene kan bli endret av flere CPU cores. Hvis to threads samtidig ser at en lock er `FREE`, kan begge forsøke å ta den. Derfor må kernel ha en måte å utføre **noen få interne operasjoner atomisk**, før vanlige locks og condition variables kan bygges oppå dem.
+
+Vi bruker to grunnleggende mekanismer: **disabling interrupts** på én CPU, og **atomic read-modify-write instructions** når flere CPU cores kan kjøre samtidig. Disse brukes videre til å implementere locks som enten spinner kort eller setter ventende threads til `WAITING`.
+
+```text
+Application / shared objects
+             │
+             ▼
+Locks and condition variables
+             │
+             ▼
+Atomic CPU operations + interrupt control
+             │
+             ▼
+CPU cores / kernel scheduler
+```
+
+---
+
+## Implementing Uniprocessor Locks {.semantic-numbered}
+
+### Disabling Interrupts
+
+På en **uniprocessor** kjører bare `én thread` CPU-instructions om gangen. Kernel kan derfor oppnå atomicity ved å `deaktivere interrupts` mens thread endrer en intern datastruktur. Da kan ikke en timer interrupt avbryte koden og få scheduler til å bytte til en annen thread på denne CPU-en.
+
+Den enkleste tenkelige `lock-implementasjonen` blir dermed:
+
+```text
+acquire()                 release()
+    disableInterrupts()       enableInterrupts()
+```
+
+Dette gir `Mutual Exclusion` på én CPU så lenge den beskyttede koden ikke frivillig gir fra seg kontrollen. 
+
+Men metoden har en stor begrensning: `Hvis critical section tar lang tid, blir interrupts deaktivert like lenge.` Da kan ikke kernel reagere normalt på timer interrupts og andre hardware events. Operativsystemet blir mindre responsivt, og andre threads får ikke kjøre.
+
+Derfor kan denne metoden bare brukes til `svært korte operasjoner inne i kernel`. Et user program får heller ikke deaktivere interrupts selv. Hvis et program kunne gjort det, kunne det i verste fall tatt kontroll over CPU-en uten å gi den tilbake.
+
+### Uniprocessor Queueing Locks
+
+Vi trenger en løsning der interrupts bare er deaktivert mens kernel oppdaterer `lockens egen state`. 
+
+Hvis locken er `opptatt`, skal ikke den ventende threaden deaktivere interrupts eller spinne til den blir ledig. Den skal legges i en `waiting list` og la en annen thread kjøre.
+
+En slik lock trenger:
+
+```text
+Lock
+├── value: FREE / BUSY
+└── waiting: Queue of TCBs
+```
+
+Når **Thread B** kaller `acquire()` på en `BUSY` lock, gjør kernel følgende:
+
+1. Deaktiverer interrupts midlertidig, slik at oppdateringen av lockens state ikke blir avbrutt.
+2. Legger B sin **TCB (Thread Control Block)** i lockens waiting list og endrer state i TCB til `WAITING`.
+3. Utfører en **context switch** til en thread fra schedulerens ready list.
+4. Når B senere får fortsette, fullfører den `acquire()` og går videre til sin critical section.
+
+Hvis locken derimot er `FREE`, kan kernel bare locken den til `BUSY` og la threaden kjøre. I begge tilfeller må interrupts være aktivert igjen før vanlig programkjøring fortsetter, siden intern lock state må enderes. 
+
+---
+
+![Process Abstraction](images/QueueingLocking.png){#fig-process-abstraction width=95% fig-align="center"}
+
+---
+
+Når A frigjør locken, ser kernel om det finnes ventende threads. 
+
+> `Hvis noen venter, flyttes én TCB fra lockens WAITING list -> til schedulerens READY list. `
+
+I denne implementasjonen forblir lockens verdi `BUSY`, slik at den vekkte threaden blir den neste som får bruke critical section. Hvis ingen venter, settes verdien til `FREE`.
+
+Denne direkte overføringen av locken er en egenskap ved **denne queueing lock-implementasjonen**, ikke en garanti for alle locks. En vanlig `pthread_mutex_t` lover ikke automatisk at threads får mutexen i FIFO-rekkefølge.
+
+### Waiting Lists and Context Switching
+
+Her er det viktig å skille mellom tre handlinger:
+
+- **Blocking:** Kernel endrer threadens state til `WAITING`. Den skal ikke få CPU-tid før noe vekker den.
+- **Wakeup:** En annen thread frigjør locken, og kernel flytter den ventende threaden til `READY`.
+- **Scheduling:** Scheduler velger senere en `READY` thread, gjenoppretter CPU-state og lar den kjøre videre.
+
+`READY` betyr altså ikke det samme som `RUNNING`. En vekket thread kan fortsatt måtte vente på CPU-tid.
+
+I denne uniprocessor-implementasjonen utføres `thread_switch()` mens interrupts er deaktivert. Når en thread senere fortsetter etter et slikt switch, aktiverer den interrupts igjen før den returnerer til normal kjøring. Dette gjør at kernel også kan beskytte overgangen mellom å oppdatere waiting lists og å bytte thread.
+
+---
+
+## Implementing Multiprocessor Locks {.semantic-numbered}
+
+På en **multiprocessor** kan flere CPU cores kjøre forskjellige threads samtidig. Selv om kernel deaktiverer interrupts på CPU 1, kan CPU 2 fortsette å kjøre og endre den `samme` shared memory.
+
+Derfor kan vi ikke lenger beskytte en lock bare ved å deaktivere interrupts. Vi trenger en mekanisme som fungerer `på tvers av alle CPU cores`, slik at bare `én thread om gangen får endre lockens state`.
+
+### Atomic Read-Modify-Write Instructions
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+`Atomic Read-Modify-Write` — En CPU-instruction som **leser, endrer og skriver en memory location som én atomisk operasjon**. Andre CPU cores kan ikke utføre en competing update av samme shared state midt i operasjonen.
+:::
+
+Moderne CPU-er tilbyr blant annet:
+
+| Instruction | Funksjon |
+|---|---|
+| **Test-and-set** | Leser den gamle verdien, og setter verdien til `1` (`BUSY`) atomisk. |
+| **Compare-and-swap (CAS)** | Endrer verdien bare dersom den er lik en forventet verdi. |
+
+**Eksempel – To threads forsøker å ta samme lock:**
+
+Anta at `lock = 0` betyr `FREE`, mens `lock = 1` betyr `BUSY`. 
+
+Thread A: kjører på CPU 1, og Thread B på CPU 2. 
+
+Begge forsøker å utføre `test_and_set(&lock)` samtidig (altså ta en lock på samme shared object).
+
+```text
+Initially: lock = 0 (FREE)
+
+CPU 1 / Thread A              CPU 2 / Thread B
+        │                              │
+        ▼                              ▼
+  test_and_set()                test_and_set()
+        │                              │
+  Returns 0 (FREE)              Returns 1 (BUSY)
+  Sets lock = 1                 Lock remains BUSY
+        │                              │
+        ▼                              ▼
+  Acquires lock                 Must wait
+```
+
+Hardware sørger for at operasjonene skjer atomisk i forhold til hverandre. Selv om begge CPU-ene prøver samtidig, vil **bare én få den gamle verdien `FREE`**. Den andre ser at locken allerede er `BUSY`.
+
+Dette fungerer ved hjelp av **cache coherence**. Når en CPU skal endre en shared state, sørger hardware for at den får `eksklusiv tilgang` til den aktuelle cache line. Andre CPU-er kan dermed ikke samtidig endre den samme memory location.
+
+En lock trenger også riktig **memory ordering**. Når Thread A frigjør locken, skal oppdateringene den utførte i critical section være synlige for Thread B når B senere tar locken. Dette sikres gjennom riktige atomic operations og memory barriers (vente til alt er skrevet ut før andre kan starte på dataen).
+
+### Spinlocks and Busy Waiting
+
+`Spinlock` — En lock som lar en `thread vente aktivt på CPU-en` dersom `locken allerede er opptatt`. Threaden blir ikke suspendert (satt til ready), men forsøker å ta locken om og om igjen.
+
+En enkel spinlock kan implementeres med `test-and-set`:
+
+```text
+spinlock.value = FREE
+
+acquire():
+    while (test_and_set(&value) == BUSY):
+        ;  // Continue trying
+
+release():
+    value = FREE  // With correct memory ordering
+```
+
+Dette er forenklet pseudokode. `test_and_set()` representerer en atomic hardware-instruction, mens `release()` må sørge for riktig memory ordering.
+
+**Hva skjer under kjøring?** Thread A tar spinlocken og begynner å arbeide i sin critical section. Når Thread B prøver å ta samme spinlock, oppdager den at locken er `BUSY`. I stedet for å gi fra seg CPU-en fortsetter B å utføre `test_and_set()` helt til A frigjør locken.
+
+---
+
+![Process Abstraction](images/SpinLockBusyWaiting.png){#fig-spin-lock-busy-waiting width=95% fig-align="center"}
+
+---
+
+**Hvorfor bruke spinlocks?** Hvis critical section bare varer noen få instructions, kan aktiv venting være raskere enn å suspendere Thread B og utføre en context switch. Men dersom A holder locken lenge, vil B bruke CPU-tid på å vente uten å utføre nyttig arbeid.
+
+| Spinlock | Queueing Lock |
+|---|---|
+| Threaden venter aktivt | Threaden blir suspendert |
+| Fortsetter å bruke CPU | Frigjør CPU til andre threads |
+| Egnet for korte ventetider | Egnet for lengre ventetider |
+| Trenger ikke context switch for å vente | Bruker scheduler og waiting list |
+
+### Spinlocks in the Kernel
+
+Kernel bruker spinlocks til å beskytte interne datastrukturer som flere CPU cores kan bruke samtidig, for eksempel **schedulerens ready list**. Slike operasjoner er vanligvis korte, og kernel trenger bare å holde spinlocken mens den oppdaterer datastrukturen.
+
+`Interrupt handlers` er et spesielt tilfelle. De kan normalt ikke blokkere og vente på en vanlig queueing lock, fordi en interrupt handler må fullføre arbeidet sitt uten å bli suspendert som en vanlig thread.
+
+**Men hva skjer hvis en interrupt handler forsøker å ta en spinlock som allerede holdes av threaden den avbrøt?**
+
+```text
+CPU 1:
+
+Kernel Thread A
+    │
+    ├── Acquires spinlock
+    │
+    ▼
+Hardware interrupt
+    │
+    ▼
+Interrupt Handler
+    │
+    ├── Tries same spinlock
+    └── BUSY → spins forever
+
+Thread A cannot resume
+and release the spinlock.
+```
+
+Her oppstår **deadlock**. Interrupt handleren venter på at Thread A skal frigjøre locken, men A får ikke fortsette før interrupt handleren er ferdig.
+
+Derfor må kernel-kode som bruker en spinlock som også kan brukes av en interrupt handler, **deaktivere relevante interrupts på sin egen CPU før den tar spinlocken**. Spinlocken beskytter samtidig shared state mot andre CPU cores.
+
+Dette viser hvorfor vi trenger begge mekanismene: `disabling interrupts` beskytter mot avbrudd på den lokale CPU-en, mens `spinlocks` beskytter mot samtidig tilgang fra andre CPU-er.
+
+### Multiprocessor Queueing Locks
+
+Spinlocks fungerer godt når ventingen er kort, men vi ønsker ikke at threads skal bruke CPU-tid på å spinne i lange perioder.
+
+Derfor kan kernel implementere en vanlig **queueing lock ved hjelp av en intern spinlock og en waiting list**. Den interne spinlocken beskytter selve administrasjonen av locken, mens threads som må vente lenge, blir suspendert.
+
+En slik lock inneholder:
+
+```text
+Queueing Lock
+├── value       → FREE / BUSY
+├── spinLock    → Protects internal state
+└── waiting     → List of waiting TCBs
+
+Scheduler
+├── readyList   → Threads ready to run
+└── schedSpinLock → Protects readyList
+```
+
+Det er viktig å skille mellom **den vanlige locken og den interne spinlocken**:
+
+- **Queueing lock:** Beskytter ressursen som programmet eller kernel-threaden skal bruke.
+- **Internal spinlock:** Beskytter lockens `value` og `waiting list` mens kernel administrerer hvem som får tilgang.
+
+Anta at Thread A holder queueing locken, og Thread B forsøker å ta den samme locken.
+
+Når B kaller `acquire()`, skjer følgende:
+
+1. **Kernel tar den interne spinlocken** for å undersøke og oppdatere queueing lockens state.
+2. Siden queueing locken er `BUSY`, legges B sin TCB i lockens waiting list.
+3. Kernel kaller `scheduler.suspend()` for å sette B i `WAITING` og utføre en context switch. Den interne spinlocken frigjøres som en koordinert del av denne overgangen.
+4. En annen thread får bruke CPU-en mens B venter.
+
+Når A senere kaller `release()`, tar kernel den interne spinlocken igjen. Hvis noen venter, velger den en thread fra waiting list og gjør den `READY` gjennom scheduler.
+
+I denne implementasjonen overføres retten til å bruke locken til den valgte threaden. Lockens `value` forblir derfor `BUSY`. Hvis ingen venter, endres verdien til `FREE`.
+
+**Resultatet:** Thread B slipper å spinne mens A arbeider. Den kan i stedet bli suspendert, og scheduler kan bruke CPU-en til andre threads.
+
+Vi trenger også en egen `schedSpinLock` fordi flere CPU cores kan forsøke å endre schedulerens ready list samtidig. Hver queueing lock har sin interne spinlock, slik at unrelated locks ikke konkurrerer om én felles beskyttelse.
+
+### Atomic Suspension and Wakeup
+
+Når kernel skal suspendere en thread, må den være svært nøye med **rekkefølgen mellom å frigjøre lockens interne spinlock og endre threadens state til `WAITING`**.
+
+Tenk at Thread B forsøker å ta en opptatt lock, mens Thread A holder locken på en annen CPU.
+
+En feil implementasjon kan føre til dette:
+
+---
+
+![Process Abstraction](images/LostWakeupINQueuingLocks.png){#fig-lost-wakeup-inqueuing-locks width=85% fig-align="center"}
+
+---
+
+**Hva gikk galt?** Thread B frigjorde den interne spinlocken før den var ferdig med å suspendere seg selv. Dermed kunne Thread A frigjøre queueing locken og markere B som `READY`.
+
+Men B fortsatte deretter sin egen suspend-operasjon og overskrev state med `WAITING`. Nå kan B bli stående og vente for alltid, fordi wakeup allerede har skjedd.
+
+Dette kalles en **lost wakeup**.
+
+**Løsningen: Koordinere `suspend()` og `makeReady()`.**
+
+Kernel bruker schedulerens egen spinlock for å beskytte overgangen fra `RUNNING` til `WAITING`.
+
+```text
+Thread B: scheduler.suspend(&spinLock)
+
+1. Disable interrupts locally
+2. Acquire schedSpinLock
+3. Release lock's internal spinLock
+4. Set B.state = WAITING
+5. Context switch to another thread
+6. Release schedSpinLock when switch is safe
+```
+
+Det avgjørende er **steg 2 og 3**: Kernel tar `schedSpinLock` før den frigjør lockens interne spinlock.
+
+Dermed kan Thread A ikke fullføre `makeReady(B)` i det farlige tidsrommet. Hvis A forsøker å vekke B, må den først få `schedSpinLock`, og det kan den ikke før B sin suspend-operasjon er trygt koordinert med context switch.
+
+Når schedulerens spinlock senere frigjøres, kan A flytte B fra `WAITING` til `READY`. Scheduler kan deretter velge B til å kjøre igjen.
+
+**Dette er hovedpoenget:** Det holder ikke å legge en TCB i en waiting list og deretter suspendere threaden. Kernel må sørge for at **overgangen til `WAITING` og en eventuell wakeup skjer i riktig rekkefølge**, ellers kan en thread gå glipp av signalet som skulle vekket den.
+
+---
+
+## Linux Kernel Mutex Implementation {.semantic-numbered}
+
+### Fast Path vs. Slow Path
+
+I et vanlig program er en mutex ofte **ledig når en thread forsøker å ta den**. Da ville det vært unødvendig dyrt å opprette ventekøer og utføre scheduler-arbeid ved hvert eneste `lock()`-kall.
+
+Derfor deles implementasjonen gjerne i to tilfeller:
+
+| Path | Når brukes den? | Hva skjer? |
+|---|---|---|
+| **Fast path** | Mutexen kan tas eller slippes uten venting | Noen få atomic instructions oppdaterer state direkte |
+| **Slow path** | Mutexen er opptatt, eller ventende threads må håndteres | Kernel bruker mer omfattende locking, waiting list og wakeup |
+
+```text
+acquire(lock)
+      │
+      ▼
+Atomic attempt to take lock
+      │
+      ├── Succeeds ──► FAST PATH ──► Critical section
+      │
+      └── Fails ─────► SLOW PATH ──► Wait / retry
+```
+
+### Linux 2.6 Mutex State
+
+Et konkret eksempel er mutex-implementasjonen fra **Linux 2.6**. Der lagres state med en teller kalt `count`, i tillegg til `wait_lock` og `wait_list`:
+
+| `count` | Betydning i dette eksempelet |
+|---|---|
+| `1` | Mutexen er ledig |
+| `0` | Mutexen er opptatt |
+| Negativ | Mutexen er opptatt, og det kan finnes ventende threads |
+
+Når en thread møter `count == 1`, kan den bruke en **atomic decrement** til å endre verdien til `0` og dermed ta mutexen raskt. Hvis verdien blir negativ, brukes slow path for å håndtere contention. Når mutexen slippes uten ventende threads, kan en atomic increment gjøre den ledig igjen.
+
+I slow path kan en ventende thread måtte **prøve å ta mutexen på nytt etter at den våkner**. I dette eksempelet blir mutexen satt til ledig før en waiter vekkes, så en annen thread kan rekke å ta den først. Dette er forskjellig fra den direkte overføringen i uniprocessor queueing lock-eksempelet tidligere.
+
+Denne `count`-modellen er en **historisk Linux 2.6-implementasjon**, ikke en beskrivelse av hvordan alle moderne Linux mutexer er bygget. Hovedpoenget er hvordan atomic instructions gjør vanlige lock-operasjoner raske, mens scheduler og waiting lists brukes når det faktisk oppstår venting.
+
+---
+
+## Implementing Condition Variables {.semantic-numbered}
+
+### Condition Variable Waiting Lists
+
+En condition variable trenger ikke en `FREE`/`BUSY`-verdi slik som en lock. Den trenger først og fremst **en waiting list med threads som venter på et signal**.
+
+```text
+Condition Variable (cv)
+└── waiting list
+    ├── TCB of Thread A
+    ├── TCB of Thread B
+    └── TCB of Thread C
+```
+
+Når en thread kaller `wait()`, skal den bli registrert i denne listen og slippe mutexen som beskytter shared state. Når en annen thread kaller `signal()`, fjernes én TCB fra listen og gjøres `READY`. `broadcast()` gjør det samme for alle som venter.
+
+### Implementing Wait, Signal and Broadcast
+
+En forenklet implementasjon kan beskrives slik:
+
+```c
+wait(lock):
+    // Calling thread already holds lock
+    add myTCB to cv.waiting
+    scheduler.suspend(lock)  // release lock and suspend atomically
+    lock.acquire()           // reacquire before returning
+
+signal():
+    if cv.waiting is not empty:
+        t = cv.waiting.remove()
+        scheduler.makeReady(t)
+
+broadcast():
+    while cv.waiting is not empty:
+        t = cv.waiting.remove()
+        scheduler.makeReady(t)
+```
+
+Dette er **kernel-pseudokode**, ikke vanlige POSIX-funksjoner som kan kopieres direkte inn i et C-program. Funksjonene forutsetter at riktig intern synchronization allerede beskytter waiting listen, og at threaden holder objektets lock når den kaller `wait()`.
+
+Det avgjørende er at `scheduler.suspend(lock)` **koordinerer det å slippe mutexen med det å suspendere threaden**. Hvis de var to uavhengige steg, kunne et signal komme mellom dem og bli borte. Implementasjonen bruker derfor samme idé som multiprocessor queueing locks: Scheduler og synchronization object må samarbeide om state-overgangen.
+
+### Mesa Semantics and Lock Reacquisition
+
+`signal()` flytter en thread fra `WAITING` til `READY`, men **overfører ikke mutexen direkte til den**. Den vekkte threaden må først få CPU-tid og deretter få locken tilbake, før `wait()` kan returnere. I mellomtiden kan shared state ha blitt endret på nytt.
+
+```text
+Thread A: wait(cv, lock) ─► WAITING
+Thread B: change state  ─► signal(cv)
+Thread A: READY          ─► scheduled later
+Thread A: reacquire lock ─► check condition again
+```
+
+Dette er **Mesa semantics**, som vi allerede har brukt med `pthread_cond_wait()`. Det er også grunnen til at en thread må vente i en `while`-loop som kontrollerer betingelsen på nytt. Her ser vi at regelen kommer direkte fra hvordan `wait()` og `signal()` er implementert.
+
+---
+
+## Application-Level Synchronization {.semantic-numbered}
+
+### Kernel-Managed Threads
+
+Ved **kernel-managed threads** kjenner kernel til threadenes TCB-er og schedulerens ready list. Hvis en thread ikke får en mutex, må kernel på et tidspunkt kunne blokkere den og senere gjøre den `READY` igjen.
+
+En enkel løsning er å ha hele synchronization-objektet i kernel space. Da må hver `acquire()` og `release()` utføres via et **system call**. Men det ville gitt unødvendig overhead i de vanlige tilfellene der ingen må vente.
+
+En mer effektiv løsning deler arbeidet mellom user space og kernel space:
+
+```text
+pthread_mutex_lock()
+        │
+        ▼
+User space: atomic fast path
+        │
+        ├── Lock available ──► Continue without system call
+        │
+        └── Must wait ───────► Kernel slow path
+                                   ├── Block thread
+                                   └── Wake when possible
+```
+
+Da kan **en ledig mutex tas i user space uten system call**. Kernel trenger først å hjelpe når en thread faktisk må suspenderes eller vekkes. `pthread_mutex_lock()` er en biblioteksfunksjon; et kall til den betyr derfor ikke automatisk at CPU-en går over i kernel mode.
+
+### User-Managed Threads and Upcalls
+
+Ved **user-managed threads** har et thread library sin egen scheduler i user space. Biblioteket holder oversikt over user-level TCB-er, ready lists og synchronization objects, og fordeler sine threads på kernel threads som fungerer som virtuelle prosessorer.
+
+Dette ligner kernel-implementasjonen, men datastrukturene ligger nå i **processens address space**. Thread-biblioteket kan ikke deaktivere hardware interrupts. I modellen med **upcalls** må det i stedet kunne utsette upcalls fra kernel mens det oppdaterer interne scheduler-data, slik at en upcall-handler ikke avbryter oppdateringen midt i en critical section.
+
+Dermed får vi samme prinsipp på flere nivåer: **Et synchronization object må bruke en enklere mekanisme som allerede er atomisk, for å beskytte sin egen interne state.** På én CPU kan kernel bruke kortvarig interrupt control. På flere CPU cores brukes atomic instructions og spinlocks. Høyere opp kan thread-biblioteker bruke disse mekanismene sammen med scheduler for å implementere blocking locks og condition variables.

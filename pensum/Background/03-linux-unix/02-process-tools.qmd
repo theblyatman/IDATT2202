@@ -1,0 +1,254 @@
+---
+title: "Process Tools"
+---
+
+## Processes in Linux {.semantic-numbered}
+
+Når programmer kjører i Linux, kjører de som **processes**.
+
+I denne delen er målet først og fremst å kunne **se, finne og kontrollere processes fra terminalen**.
+
+Vi går ikke dypt inn i hvordan processes opprettes eller hvordan `fork()`, `exec()` og `wait()` fungerer ennå. Det kommer senere i OS-pensumet.
+
+---
+
+## Viewing processes {.semantic-numbered}
+
+| Command | Forklaring | Eksempel | Resultat |
+|---|---|---|---|
+| `ps` | Vis processes knyttet til current terminal/session | `ps` | Viser blant annet PID og command |
+| `ps aux` | Vis en mer omfattende liste over processes | `ps aux` | Viser processes fra hele systemet |
+| `top` | Live oversikt over processes og ressursbruk | `top` | Oppdateres kontinuerlig |
+| `htop` | Mer interaktiv variant av `top` | `htop` | Interaktiv process-liste |
+| `pgrep name` | Finn PID til processes basert på navn | `pgrep bash` | Returnerer matching PID-er |
+| `pidof program` | Finn PID til et kjørende program | `pidof firefox` | Viser PID til programmet |
+
+`ps` gir et øyeblikksbilde, mens `top` og `htop` oppdaterer informasjonen kontinuerlig.
+
+---
+
+## Understanding PID {.semantic-numbered}
+
+Hver process har en **PID**, som står for **Process ID**.
+
+PID er et heltall som Linux bruker til å identifisere en bestemt process.
+
+For eksempel:
+
+```text
+PID     COMMAND
+
+1204    bash
+1350    code
+1412    firefox
+```
+
+Vi bruker ofte PID når vi skal undersøke eller stoppe en bestemt process.
+
+Eksempel:
+
+```bash
+ps aux
+```
+
+kan brukes til å finne PID-en, og deretter kan vi bruke den videre med andre commands.
+
+---
+
+## Background and foreground {.semantic-numbered}
+
+Som standard kjører en command i **foreground**.
+
+Eksempel:
+
+```bash
+sleep 30
+```
+
+Mens denne command kjører, venter shell på at programmet skal bli ferdig.
+
+Hvis vi legger til `&`:
+
+```bash
+sleep 30 &
+```
+
+starter programmet i **background**, og vi får kontroll over shell tilbake med en gang.
+
+Forenklet:
+
+```text
+Foreground
+→ shell venter på programmet
+
+Background
+→ programmet kjører mens shell fortsatt kan brukes
+```
+
+---
+
+## Job control {.semantic-numbered}
+
+Shell kan holde styr på programmer som er startet fra samme terminal.
+
+| Command | Forklaring | Eksempel | Resultat |
+|---|---|---|---|
+| `jobs` | Vis jobs startet fra current shell | `jobs` | Viser background/stopped jobs |
+| `command &` | Start command i background | `sleep 100 &` | Shell blir tilgjengelig med en gang |
+| `fg` | Flytt en job til foreground | `fg` | Jobben tar over terminalen |
+| `bg` | Fortsett en stopped job i background | `bg` | Jobben fortsetter i background |
+| `Ctrl + Z` | Suspend current foreground process | `Ctrl + Z` | Process blir midlertidig stoppet |
+| `Ctrl + C` | Avbryt current foreground process | `Ctrl + C` | Programmet avsluttes normalt via signal |
+
+Hvis flere jobs finnes, kan de ha numre:
+
+```text
+[1] sleep 100
+[2] ping google.com
+```
+
+Da kan vi bruke for eksempel:
+
+```bash
+fg %1
+```
+
+for å hente job nummer 1 tilbake til foreground.
+
+---
+
+## Stopping processes {.semantic-numbered}
+
+`kill` brukes til å sende et **signal** til en process.
+
+Det vanligste er:
+
+```bash
+kill PID
+```
+
+Eksempel:
+
+```bash
+kill 4217
+```
+
+Dette ber normalt process-en om å avslutte.
+
+Hvis vi vil finne en process først:
+
+```bash
+pgrep firefox
+```
+
+og får:
+
+```text
+4217
+```
+
+kan vi deretter bruke:
+
+```bash
+kill 4217
+```
+
+Vi kan også bruke:
+
+```bash
+pkill firefox
+```
+
+som finner processes basert på navn og sender signal direkte.
+
+---
+
+## `kill -9` {.semantic-numbered}
+
+Hvis en process ikke responderer på vanlig `kill`, kan man i noen tilfeller bruke:
+
+```bash
+kill -9 PID
+```
+
+Dette tvinger process-en til å stoppe.
+
+Eksempel:
+
+```bash
+kill -9 4217
+```
+
+`kill -9` bør ikke være førstevalget, fordi programmet ikke får mulighet til å avslutte ryddig.
+
+Tenk derfor:
+
+```text
+kill PID
+→ prøv først
+
+kill -9 PID
+→ bruk hvis process-en ikke responderer
+```
+
+---
+
+## Process tools cheat sheet {.semantic-numbered}
+
+| Oppgave | Command |
+|---|---|
+| Se current processes | `ps` |
+| Se alle processes | `ps aux` |
+| Live process monitor | `top` |
+| Interaktiv process monitor | `htop` |
+| Finn PID etter navn | `pgrep name` |
+| Finn PID til program | `pidof program` |
+| Start i background | `command &` |
+| Se shell jobs | `jobs` |
+| Flytt til foreground | `fg` |
+| Fortsett i background | `bg` |
+| Suspend foreground process | `Ctrl + Z` |
+| Avbryt foreground process | `Ctrl + C` |
+| Be process avslutte | `kill PID` |
+| Kill process etter navn | `pkill name` |
+| Tving process til å stoppe | `kill -9 PID` |
+
+---
+
+## Useful workflow {.semantic-numbered}
+
+En vanlig arbeidsflyt kan være:
+
+```bash
+ps aux
+```
+
+finn process-en:
+
+```text
+PID = 4217
+```
+
+og stopp den:
+
+```bash
+kill 4217
+```
+
+eller:
+
+```bash
+pgrep firefox
+kill 4217
+```
+
+For programmer du selv starter fra shell:
+
+```bash
+sleep 100 &
+jobs
+fg
+Ctrl + C
+```
+
+Dette er nok til å gi en god praktisk oppfriskning av process-verktøy i Linux før vi senere går dypere inn i hva en process faktisk er i operativsystemet.

@@ -1,0 +1,605 @@
+---
+title: "Process Management"
+toc-depth: 3
+---
+
+## Processes and the UNIX Process API {.semantic-numbered}
+
+Et program på disk er en executable file. En **process** er en kjørende instans av et program, med blant annet eget virtuelt address space, execution state og en process ID (PID). På Linux kan et C-program selv opprette nye processes, starte andre executables og vente på at de blir ferdige.
+
+I motsetning til Windows sitt `CreateProcess()`-interface er denne oppgaven i UNIX delt opp i flere operasjoner. Det er dette skillet som gjør det mulig å bygge blant annet shells og pipelines i user space.
+
+| Function | Header | Formål |
+|---|---|---|
+| `getpid()`, `getppid()` | `<unistd.h>` | Hente egen PID og parentens PID |
+| `fork()` | `<unistd.h>` | Opprette en child process |
+| `execve()`, `execvp()`, `execlp()` | `<unistd.h>` | Erstatte programmet i en eksisterende process |
+| `wait()`, `waitpid()` | `<sys/wait.h>` | Vente på og hente status fra en child process |
+| `exit()` | `<stdlib.h>` | Avslutte prosessen med normal libc-opprydding |
+| `_exit()` | `<unistd.h>` | Avslutte prosessen uten vanlig libc-opprydding |
+
+Dette er POSIX-funksjoner, med unntak av `exit()`, som også er en del av standard C. Vi bruker dem gjennom libc på Linux. Den underliggende kernel-teorien finnes allerede i Kernel Abstraction og Programming Interface; her fokuserer vi på C-koden.
+
+## Process Identification {.semantic-numbered}
+
+En PID er et identifikasjonsnummer som kernel bruker for å identifisere en process. `getpid()` returnerer PID-en til prosessen som kaller funksjonen, mens `getppid()` returnerer PID-en til dens nåværende parent. Typen `pid_t` er en POSIX-heltallstype for process IDs.
+
+```c
+#include <stdio.h>
+#include <unistd.h>
+
+int main(void) {
+    printf("PID: %ld\n", (long)getpid());
+    printf("Parent PID: %ld\n", (long)getppid());
+    return 0;
+}
+```
+
+Lagre som `process_ids.c` og kjør:
+
+```bash
+gcc -std=c11 -Wall -Wextra process_ids.c -o process_ids
+./process_ids
+```
+
+Mulig output:
+
+```text
+PID: 4210
+Parent PID: 3982
+```
+
+Verdiene varierer mellom kjøringer. Hvis programmet startes direkte fra en interaktiv shell, vil parent normalt være shell-prosessen. Vi caster til `long` og bruker `%ld` for å unngå å anta at `pid_t` alltid er `int`.
+
+## Creating a Process with fork() {.semantic-numbered}
+
+### Return Values and Control Flow
+
+`fork()` oppretter en ny child process som starter med en logisk kopi av parentens memory og execution state. Etter et vellykket kall fortsetter **begge** prosessene rett etter `fork()`-kallet. Child starter altså ikke på nytt fra `main()`.
+
+```c
+pid_t fork(void);
+```
+
+Det litt spesielle er at ett vellykket kall gir to returverdier, én i hver process. Dermed kan begge kjøre samme C-kode, men velge forskjellige branches basert på returverdien.
+
+| Return value | Hvilken process? | Betydning |
+|---|---|---|
+| `-1` | Parent | Opprettelse feilet; ingen child ble opprettet |
+| `0` | Child | Dette er den nye prosessen |
+| `> 0` | Parent | PID-en til den nye child-prosessen |
+
+```text
+                    Original process
+                           |
+                         fork()
+                      /          \
+              Parent              Child
+              pid > 0             pid == 0
+                 |                   |
+          Parent branch        Child branch
+```
+
+Et komplett eksempel (`first_fork.c`):
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <sys/wait.h>
+
+int main(void) {
+    pid_t pid = fork();
+
+    if (pid == -1) {
+        perror("fork");
+        return EXIT_FAILURE;
+    }
+
+    if (pid == 0) {
+        printf("Child: my PID is %ld\n", (long)getpid());
+        return EXIT_SUCCESS;
+    }
+
+    printf("Parent: child PID is %ld\n", (long)pid);
+    if (waitpid(pid, NULL, 0) == -1) {
+        perror("waitpid");
+        return EXIT_FAILURE;
+    }
+    return EXIT_SUCCESS;
+}
+```
+
+```bash
+gcc -std=c11 -Wall -Wextra first_fork.c -o first_fork
+./first_fork
+```
+
+Mulig output:
+
+```text
+Parent: child PID is 4211
+Child: my PID is 4211
+```
+
+`pid` er en lokal variabel som nå finnes separat i begge prosessene. Parentens verdi er childens faktiske PID, mens childens verdi er `0`. `0` betyr ikke at child har PID 0. Hvis child vil finne sin egen PID, må den bruke `getpid()`.
+
+Her avslutter child sin branch med `return`, slik at den ikke fortsetter ned til parentens kode. Det er likevel ingen garanti for hvilken av de to output-linjene som skrives først. `waitpid()` sørger bare for at parent ikke fullfører ventingen før child har avsluttet (ved et vellykket kall).
+
+### Memory After fork()
+
+Etter `fork()` har parent og child separate address spaces. En vanlig lokal, global eller dynamisk allokert variabel får derfor hver sin logiske kopi. Hvis child endrer en slik variabel, endrer den ikke automatisk parentens verdi.
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <sys/wait.h>
+
+int main(void) {
+    int value = 10;
+    pid_t pid = fork();
+
+    if (pid == -1) {
+        perror("fork");
+        return EXIT_FAILURE;
+    }
+
+    if (pid == 0) {
+        value = 20;
+        printf("Child: %d\n", value);
+        return EXIT_SUCCESS;
+    }
+
+    if (waitpid(pid, NULL, 0) == -1) {
+        perror("waitpid");
+        return EXIT_FAILURE;
+    }
+    printf("Parent: %d\n", value);
+    return EXIT_SUCCESS;
+}
+```
+
+Forventet output ved vellykkede kall:
+
+```text
+Child: 20
+Parent: 10
+```
+
+```text
+Before fork()       After fork()        After child writes
+
+value = 10          Parent: value = 10  Parent: value = 10
+                    Child:  value = 10  Child:  value = 20
+```
+
+Linux bruker normalt **copy-on-write (COW)** slik at kernel ikke trenger å kopiere alle fysiske memory pages med en gang. De to prosessene kan dele fysiske pages så lenge de ikke endrer dem, men fra C-programmets perspektiv er vanlig privat memory allerede separat. Shared memory mappings er et viktig unntak; disse kommer vi tilbake til i Memory Mapping.
+
+### Inherited Resources
+
+Child arver mer enn variabler. Den arver blant annet environment, current working directory og åpne file descriptors. Descriptor-tabellene er separate, men arvede descriptors refererer til de samme underliggende open file descriptions i kernel.
+
+| Resource | Etter `fork()` |
+|---|---|
+| Local/global variables og privat heap | Separate logiske kopier |
+| PID | Ny og unik PID for child |
+| File descriptor table | Hver process har egne descriptor entries |
+| Open file description | Arvede descriptors kan dele file offset og status flags |
+| libc buffers | Kopieres som del av vanlig userspace-memory |
+| Environment og current working directory | Arves; senere endringer er normalt lokale for hver process |
+
+Dette forklarer hvorfor parent og child kan skrive til samme åpne fil, selv om de ikke deler vanlige C-variabler. `close(fd)` i child lukker childens descriptor; parentens descriptor kan fortsatt brukes. Dette blir spesielt viktig når vi skal jobbe med pipes.
+
+## Replacing the Program with exec() {.semantic-numbered}
+
+### What exec Actually Does
+
+`fork()` lager en ny process, men den nye prosessen kjører i utgangspunktet samme program som parent. Når vi vil at child skal kjøre et annet program, bruker vi en av funksjonene i **exec family**.
+
+Det finnes ikke én generell POSIX-funksjon som heter bare `exec()`. Navnet brukes ofte som en samlebetegnelse for funksjoner som `execve()`, `execvp()` og `execlp()`. Et vellykket exec-kall erstatter det gamle programbildet, inkludert code, stack, heap og data, men beholder selve prosessen og dens PID. Åpne file descriptors beholdes normalt med mindre de er merket close-on-exec.
+
+```text
+Before execvp()                 After successful execvp()
+
+Process PID 4211                Process PID 4211
++------------------+           +------------------+
+| Original program |    --->   | New program      |
+| Old stack/heap   |           | New stack/heap   |
++------------------+           +------------------+
+```
+
+Et vellykket exec-kall **returnerer aldri til den gamle C-koden**. Hvis funksjonen returnerer `-1`, har program replacement feilet, og den gamle koden kjører fortsatt. Vanlige årsaker er feil filnavn, manglende executable permissions eller et ugyldig executable.
+
+### Using execvp()
+
+`execvp()` er praktisk når vi kjenner navnet på et program slik vi ville skrevet det i terminalen, for eksempel `ls` eller `echo`.
+
+```c
+int execvp(const char *file, char *const argv[]);
+```
+
+`file` er programmet som skal kjøres. Hvis navnet ikke inneholder `/`, søker libc gjennom `PATH`. `argv` er en array av string pointers, på samme måte som argumentlisten vi kjenner fra `main()`. Siste element må være `NULL`, og `argv[0]` er etter vanlig konvensjon programnavnet.
+
+Lagre som `replace.c`:
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+int main(void) {
+    char *args[] = {"echo", "Hello from exec", NULL};
+
+    printf("Before exec\n");
+    if (fflush(stdout) == EOF) {
+        perror("fflush");
+        return EXIT_FAILURE;
+    }
+
+    execvp(args[0], args);
+
+    // Reached only when execvp fails.
+    perror("execvp");
+    return EXIT_FAILURE;
+}
+```
+
+```bash
+gcc -std=c11 -Wall -Wextra replace.c -o replace
+./replace
+```
+
+Forventet output:
+
+```text
+Before exec
+Hello from exec
+```
+
+`"Hello from exec"` er ett argument fordi det er én string i `args`. `execvp()` splitter ikke teksten på spaces, og den tolker heller ikke shell operators som `|` og `>`. Slike operasjoner må implementeres av shell før programmet startes. Her bruker vi `fflush(stdout)` for å unngå at output som fortsatt ligger i den gamle libc-bufferen forsvinner ved exec.
+
+### The exec Family
+
+| Function | Hvordan oppgis programmet? | Argumenter | Environment |
+|---|---|---|---|
+| `execve()` | Path, f.eks. `/bin/echo` | Array (vector) | Egen `envp`-array |
+| `execv()` | Path | Array | Arves |
+| `execvp()` | Path eller navn via `PATH` | Array | Arves |
+| `execl()` | Path | Argumenter enkeltvis (list) | Arves |
+| `execlp()` | Path eller navn via `PATH` | Argumenter enkeltvis | Arves |
+
+Bokstavene gir en god huskeregel: `v` betyr vector, `l` betyr list, `p` betyr PATH search og `e` betyr at environment oppgis eksplisitt. Alle funksjonene har samme grunnleggende effekt ved suksess. På Linux er `execve()` selve system call-interface-et, mens de andre er libc-funksjoner som gjør det enklere å bruke det.
+
+Følgende fragmenter illustrerer tre alternative måter å starte samme program på. De skal brukes hver for seg, ikke etter hverandre; ved suksess returnerer ingen av dem.
+
+```c
+// execvp: vector + PATH search
+char *args[] = {"echo", "Hello", NULL};
+execvp(args[0], args);
+```
+
+```c
+// execlp: list + PATH search
+execlp("echo", "echo", "Hello", (char *)NULL);
+```
+
+```c
+// execve: explicit pathname, arguments and environment
+extern char **environ;
+char *args[] = {"echo", "Hello", NULL};
+execve("/bin/echo", args, environ);
+```
+
+I `execve()` kan en path også være relativ, f.eks. `./myprog`; den gjør bare ikke automatisk PATH search. `environ` peker på prosessens eksisterende environment. Et `execve()`-kall kan i stedet få en egen null-terminert array av environment strings. `execlp()` er en variadic function, og derfor bruker vi `(char *)NULL` som siste argument for å sikre riktig pointertype.
+
+Merk at kommandoen `echo` her er en ekstern executable, ikke shellens innebygde `echo`-kommando. Eksemplene forutsetter et vanlig Linux-system med `echo` tilgjengelig i `PATH` og `/bin/echo` for den eksplisitte path-varianten.
+
+## Waiting for Child Processes {.semantic-numbered}
+
+### wait() and waitpid()
+
+Når child er ferdig, trenger parent ofte å vite dette før den går videre. `wait()` og `waitpid()` lar parent vente på state changes i egne children. I de vanlige eksemplene bruker vi dem til å vente på termination og hente exit status.
+
+```c
+pid_t wait(int *wstatus);
+pid_t waitpid(pid_t pid, int *wstatus, int options);
+```
+
+| Call | Hva ventes det på? |
+|---|---|
+| `wait(NULL)` | En hvilken som helst child som avslutter; status ignoreres |
+| `wait(&status)` | En hvilken som helst child; status lagres |
+| `waitpid(pid, &status, 0)` | Child med den oppgitte positive PID-en |
+| `waitpid(-1, &status, 0)` | Samme grunnleggende virkemåte som `wait(&status)` |
+| `waitpid(pid, &status, WNOHANG)` | Sjekker uten å blokkere hvis status ikke er tilgjengelig |
+
+Ved et vellykket kall får parent tilbake PID-en til child som ble rapportert. Ved feil får den `-1`, og `errno` beskriver årsaken. `WNOHANG` kan i tillegg gi `0` når ingen passende status er tilgjengelig ennå. Et vanlig blokkerende wait-kall kan returnere med én gang hvis child allerede er ferdig. Hvis parent har flere children, betyr ett vellykket `wait()` ikke at alle er ferdige.
+
+`waitpid()` har også andre options for blant annet stoppede og gjenopptatte processes, men vi trenger ikke disse i en første gjennomgang. I eksemplene under bruker vi ordinære, ikke-tracede children og venter på termination.
+
+### Exit Status and Status Macros
+
+Vi kjenner allerede `return 0` fra `main()`. Det betyr at programmet terminerer med status 0, som vanligvis representerer success. Parent kan hente denne statusen via `waitpid()`. Variabelen vi sender inn til `waitpid()` inneholder derimot en **kodet wait status**, ikke bare exit code direkte.
+
+| Macro | Betydning |
+|---|---|
+| `WIFEXITED(status)` | Child terminerte normalt, f.eks. med `return` eller `exit()` |
+| `WEXITSTATUS(status)` | Exit code, hvis `WIFEXITED(status)` er sann |
+| `WIFSIGNALED(status)` | Child ble terminert av et signal |
+| `WTERMSIG(status)` | Hvilket signal, hvis `WIFSIGNALED(status)` er sann |
+
+Eksempel (`child_status.c`):
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <sys/wait.h>
+
+int main(void) {
+    pid_t pid = fork();
+    if (pid == -1) {
+        perror("fork");
+        return EXIT_FAILURE;
+    }
+
+    if (pid == 0) {
+        _exit(7);
+    }
+
+    int status;
+    if (waitpid(pid, &status, 0) == -1) {
+        perror("waitpid");
+        return EXIT_FAILURE;
+    }
+
+    if (WIFEXITED(status)) {
+        printf("Child exit code: %d\n", WEXITSTATUS(status));
+    } else if (WIFSIGNALED(status)) {
+        printf("Child terminated by signal %d\n", WTERMSIG(status));
+    }
+    return EXIT_SUCCESS;
+}
+```
+
+Forventet output:
+
+```text
+Child exit code: 7
+```
+
+`&status` er en output parameter. Vi gir funksjonen adressen til vår lokale variabel, slik at den kan skrive wait status inn i den. Deretter bruker vi macroene fra `<sys/wait.h>` til å hente riktig informasjon. Det er ikke nødvendig å kjenne bit layouten til status; vi bør heller ikke skrive `status == 7`. På POSIX er det de nederste åtte bitene av den normale exit statusen som parent kan hente med `WEXITSTATUS`.
+
+`EXIT_FAILURE` er en standard C-constant for å rapportere feil. Den nøyaktige verdien er implementation-defined; på vanlig Linux er den 1. Programmet over rapporterer childens status, men parent avslutter selv med success fordi den gjennomførte oppgaven sin.
+
+### Termination, Zombies and Orphans
+
+Når child terminerer, frigjør kernel mesteparten av ressursene, men beholder nødvendig informasjon om termination slik at parent kan hente status. En terminert process som ennå ikke er reaped av parent, kalles en **zombie process**. Den kjører ikke lenger kode. Et vellykket `wait()` eller `waitpid()` som henter termination status, reaper normalt child.
+
+En **orphan** er derimot en process som mister sin parent før den selv terminerer. På Linux får den normalt en ny parent, enten en egnet subreaper eller init-prosessen i sitt PID namespace, som kan håndtere termination senere. Orphan og zombie beskriver altså forskjellige situasjoner. Det finnes også konfigurasjoner av `SIGCHLD` som gjør at termination status ikke beholdes på vanlig måte; dette trenger vi ikke for standardmønsteret i kurset.
+
+## Putting fork(), exec() and waitpid() Together {.semantic-numbered}
+
+Når en shell skal starte et eksternt program, må selve shell-prosessen fortsette å eksistere slik at den kan motta neste kommando. Vi kan derfor ikke bare kalle `execvp()` direkte i shell. I stedet oppretter vi en child med `fork()`, lar child kjøre det nye programmet med `execvp()` og lar parent vente med `waitpid()`.
+
+```text
+Parent (original program)          Child
+          |                          |
+        fork() --------------------->|
+          |                          | execvp()
+      waitpid()                     New program
+          |                          |
+          |<---------------------- termination
+          |
+      Continue original program
+```
+
+### Complete Example: Run an External Command
+
+Dette er en tilpasset demonstrasjon av `forkexec.c` fra Programming API exercises, §1. I stedet for `ls -l` bruker vi `echo` slik at output er enkel å kontrollere. Vi legger også til feilhåndtering og statuskontroll.
+
+```c
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <sys/wait.h>
+
+int main(void) {
+    printf("Parent: starting command\n");
+    if (fflush(stdout) == EOF) {
+        perror("fflush");
+        return EXIT_FAILURE;
+    }
+
+    pid_t pid = fork();
+    if (pid == -1) {
+        perror("fork");
+        return EXIT_FAILURE;
+    }
+
+    if (pid == 0) {
+        char *args[] = {"echo", "Hello from child", NULL};
+        execvp(args[0], args);
+        perror("execvp");
+        _exit(127);
+    }
+
+    int status;
+    pid_t result;
+    do {
+        result = waitpid(pid, &status, 0);
+    } while (result == -1 && errno == EINTR);
+
+    if (result == -1) {
+        perror("waitpid");
+        return EXIT_FAILURE;
+    }
+
+    if (WIFEXITED(status)) {
+        int code = WEXITSTATUS(status);
+        printf("Parent: child exited with %d\n", code);
+        return code;
+    }
+
+    fprintf(stderr, "Parent: child did not exit normally\n");
+    return EXIT_FAILURE;
+}
+```
+
+Lagre som `run_command.c`:
+
+```bash
+gcc -std=c11 -Wall -Wextra run_command.c -o run_command
+./run_command
+```
+
+Forventet output:
+
+```text
+Parent: starting command
+Hello from child
+Parent: child exited with 0
+```
+
+Her kommer den første linjen før `fork()` og den siste etter `waitpid()`. Derfor er denne rekkefølgen bestemt så lenge kallene lykkes. Child kjører `echo`, og parent fortsetter i sitt opprinnelige program. `waitpid()` kan bli avbrutt av et signal og returnere `-1` med `errno == EINTR`, så i dette litt mer robuste eksempelet prøver vi igjen. Den ekstra feilhåndteringen er god programmeringspraksis, men det grunnleggende mønsteret er fortsatt bare `fork()` → `exec()` → `waitpid()`.
+
+`127` er en vanlig shell-konvensjon for at en kommando ikke kunne startes; det er ikke en exit code som `execvp()` automatisk returnerer. I dette eksempelet velger vi koden selv. Hvis `execvp()` lykkes, blir `_exit(127)` aldri kjørt.
+
+### exit() vs. _exit() and Output Buffering
+
+I kapittelet om Standard I/O så vi at `printf()` kan skrive til en libc-buffer før data sendes videre til kernel. Ved `fork()` kopieres også denne bufferens innhold, slik at begge processes kan sitte igjen med samme ikke-flushede output.
+
+| Termination | Hva skjer? |
+|---|---|
+| `return` fra `main()` | Normal termination, tilsvarende `exit()` |
+| `exit(status)` | Kjører registrerte exit handlers og flusher/lukker standard C streams |
+| `_exit(status)` | Terminerer uten å kjøre disse handlers eller flushe libc streams |
+
+Anta at parent har kalt `printf("start")` før `fork()` uten at teksten er flushet. Hvis både parent og child senere bruker `exit()`, kan begge kopiene av bufferet bli skrevet ut. Det avhenger blant annet av buffering og om output er redirectet til en fil. Det betyr ikke at `printf()`-linjen før `fork()` ble utført to ganger.
+
+I en vanlig fork/exec-kombinasjon er det derfor lurt å flushe relevant output før `fork()` og bruke `_exit()` i child dersom exec feiler. `_exit()` lukker prosessens åpne file descriptors gjennom kernel, men flusher ikke libc-bufferet. Hvis child skal skrive egne data med `printf()` og deretter bruke `_exit()`, må vi sørge for at den ønskede outputen allerede er sendt videre. Standardmønsteret her gjelder single-threaded programmer; fork i multithreaded programmer har strengere regler om hvilke funksjoner child trygt kan kalle før exec.
+
+## Reasoning About Process Execution {.semantic-numbered}
+
+### Multiple Processes and Output Order
+
+På eksamen kan vi få C-kode med `fork()` inni loops eller conditionals. Den viktigste regelen er å følge hver process separat. Ikke anta at bare den opprinnelige parent fortsetter gjennom løkken. Alle processes som når et nytt `fork()`-kall, kan opprette hver sin child.
+
+For et avgrenset eksempel, anta at alle kall lykkes:
+
+```text
+Start:               P0
+                     |
+First fork:          P0 -------- C1
+                     |            |
+Second fork:         P0 -- C2     C1 -- C3
+```
+
+Hvis begge prosessene fra første kall også utfører det andre kallet, får vi fire processes totalt, inkludert den opprinnelige. Det er tre nye children. Generelt gir `n` slike vellykkede kall langs hver execution path `2^n` processes, hvis ingen avslutter eller hopper over noen av kallene.
+
+Det er imidlertid ikke nok å telle antall `fork()`-uttrykk i koden. En `if`-branch, `break`, `return`, `exit()` eller et vellykket exec-kall kan endre hvilke processes som når neste instruksjon.
+
+### Bounded Example: One Child per Iteration
+
+Her vil vi at den opprinnelige parent skal opprette én child av gangen. Child avslutter før den kan nå neste iterasjon. Parent venter før den fortsetter, slik at vi får et kontrollert process-forløp.
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <sys/wait.h>
+
+int main(void) {
+    for (int i = 0; i < 3; i++) {
+        pid_t pid = fork();
+        if (pid == -1) {
+            perror("fork");
+            return EXIT_FAILURE;
+        }
+
+        if (pid == 0) {
+            printf("Child %d\n", i);
+            return EXIT_SUCCESS;
+        }
+
+        if (waitpid(pid, NULL, 0) == -1) {
+            perror("waitpid");
+            return EXIT_FAILURE;
+        }
+    }
+    printf("Parent finished\n");
+    return EXIT_SUCCESS;
+}
+```
+
+Forventet output ved normal kjøring:
+
+```text
+Child 0
+Child 1
+Child 2
+Parent finished
+```
+
+Det opprettes tre children, men ingen av dem oppretter egne children. Vi har altså fire processes totalt over hele kjøringen, ikke åtte. `waitpid()` gjør i tillegg at vi ikke får en ny iterasjon før den forrige child er ferdig. Hvis vi i stedet oppretter flere children før vi venter, kan deres output komme i forskjellige rekkefølger.
+
+### How to Trace Code on an Exam
+
+For å analysere en ukjent kodebit bruker jeg følgende fremgangsmåte:
+
+1. Marker den opprinnelige processen og første `fork()`.
+2. Tegn én gren for parent (positiv returverdi) og én for child (`0`). Ta med feilgrenen dersom oppgaven spør om det.
+3. Følg hver prosess gjennom conditions, loops og eventuelle termination points. Noter verdien til loop variables separat.
+4. Tell både antall nye children og totalt antall processes hvis oppgaven ikke er tydelig på hvilket tall den mener.
+5. Noter hvilke output-linjer som må komme før andre, på grunn av program order eller wait-kall. Uten en slik avhengighet er rekkefølgen ikke nødvendigvis garantert.
+
+For eksempel er `if (pid > 0) exit(0);` parentens branch, ikke childens. Hvis dette står i en loop, er det child som kan fortsette til neste iterasjon. Eksamen 2024, oppgave 21, har nettopp denne strukturen. Det vedlagte løsningsforslaget beskriver parent og child omvendt; følg derfor returverdiene fra `fork()` fremfor den delen av fasiten.
+
+Eksamen 2023, oppgave 9, tester også hva som skjer når process creation gjentas ukontrollert (forkbomb), og hvordan kernel kan beskytte ressursene med process limits. Konseptet er relevant fordi hver ny process kan nå nye process-creation calls og dermed øke ressursbruken svært raskt. Bruk avgrensede eksempler og analyser dette på papir; ikke kjør kode med ukontrollert process creation.
+
+## Observing Processes on Linux {.semantic-numbered}
+
+Vi kan bruke `strace` fra Kernel exercises til å se system calls fra både parent og child. Med `-f` følger verktøyet også nye processes som programmet oppretter.
+
+```bash
+strace -f -e trace=process ./run_command
+```
+
+På Linux kan libc sitt `fork()`-kall vises som `clone()` i trace, og `waitpid()` kan vises som `wait4()`. Det avhenger av libc, arkitektur og implementasjon. Vi skal derfor ikke forvente at alle C-funksjonsnavn vises ordrett. Dette er et verktøy for observasjon, ikke et ekstra krav til hvordan vi skriver C-koden.
+
+Relevante manualer:
+
+```bash
+man 2 fork
+man 2 execve
+man 3 exec
+man 2 waitpid
+man 3 exit
+man 2 _exit
+```
+
+## Exam Relevance {.semantic-numbered}
+
+| Kompetanse | Forventet nivå | Kildegrunnlag |
+|---|---|---|
+| `fork()` og returverdier | Skrive og analysere kode selvstendig | Quiz 03, spm. 6; eksamen 2023, oppg. 9; 2024, oppg. 21 |
+| Prosessforløp, loops og output | Analysere flere execution paths uten å kjøre koden | Eksamen 2024, oppg. 21 |
+| `execve()`, `execvp()` og argument arrays | Skrive korte programmer og forstå parameterne | C Study Guide; Programming API exercises, §§1–2; eksamen 2025, oppg. 22 |
+| `wait()` og `waitpid()` | Forstå blocking og bruke riktig funksjon | Quiz 03, spm. 8; eksamen 2025, oppg. 20 og 22 |
+| `fork()` + `exec()` + `wait()` | Kunne kombinere i en minimal shell | Programming API exercises, §2; laboppg. 2; eksamen 2025, oppg. 22 |
+| Status macros, `EINTR`, `_exit()` og bufferkopiering | Forstå vanlige mønstre og tekniske fallgruver | Supplerende POSIX/C-kunnskap til pensumeksemplene |
+
+I Quiz 03, spørsmål 8, og eksamen 2025, oppgave 20, omtales `wait()` som om den venter på en spesifikk child. Den mer presise POSIX-regelen er at `wait()` kan hente en hvilken som helst child, mens `waitpid()` med en positiv PID velger en bestemt child. Det er også viktig å skille mellom å kunne bruke API-et og å kunne forklare den underliggende kernel-implementasjonen; sistnevnte dekkes i OS-kapitlene.
+
+## Sources
+
+- `C Programming Exam Study Guide.rtf` — eksplisitte krav til `fork()`, `execve()`, `wait()` og simple shell.
+- `pensum-idatt2202-clean.txt`: `02-kernel-abstraction/07-starting-a-new-processes.qmd`, `03-programming-interface/01-process-managment.qmd` og `03-programming-interface/06-practical.qmd` (Part 1).
+- `programming-api-exercises-2.pdf`, §§1–2 — `forkexec.c`, exec family og shell skeleton.
+- `lab-øvinger-idatt2202.pdf`, oppgave 2 — Write a simple shell in C.
+- `Operativsystemer_alle_quizer_oppdatert.pdf`, Quiz 03, særlig spørsmål 5, 6 og 8.
+- `exam-h2023-solutions.pdf.pdf`, oppgave 9; `idatt2202-exam-h2024-solutions.pdf.pdf`, oppgave 21; `idatt2202-exam-h2025-suggested-solution.pdf`, oppgave 20 og 22.
+
+Kodeeksemplene er nye eller tilpassede demonstrasjoner, ikke gjengitte eksamensfasiter. Status macros, `EINTR`, terminering og enkelte detaljer om POSIX er inkludert som supplerende fagkunnskap der dette er nødvendig for korrekt C-kode. Full shell-parsing, pipes, signal handling og memory mapping behandles i de neste kapitlene.

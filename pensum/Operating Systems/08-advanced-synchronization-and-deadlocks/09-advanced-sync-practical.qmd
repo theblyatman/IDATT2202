@@ -1,0 +1,396 @@
+---
+title: "Advanced Synchronization Practical"
+toc-depth: 3
+---
+
+## Cache Coherence and False Sharing {.semantic-numbered}
+
+I denne praktiske delen bruker vi temaene fra `01-multiprocessor-lock-performance` til `08-deadlock-detection-and-recovery`. Målet er å kunne **følge hva flere threads gjør, forklare hvorfor et resultat oppstår og finne feil i synchronization-kode**. Vi bruker eksempler fra Chapter 6, Lecture 8, deadlock-øvingen og tidligere eksamener (H2023–H2025).
+
+### True Sharing vs. False Sharing
+
+Når to CPU cores oppdaterer **samme variabel**, har vi `true sharing`. Hardware må sørge for at den som skriver, får riktig tilgang til cache line. Når to cores oppdaterer **forskjellige variabler som ligger i samme cache line**, har vi `false sharing`. Variablene er uavhengige i programmet, men cache coherence arbeider på hele cache lines og kan derfor føre til unødvendig overføring av ownership.
+
+```text
+One cache line (example: 64 bytes)
+┌─────────────────────────────────────┐
+│ counterA │ counterB │ unused space │
+└─────────────────────────────────────┘
+      ↑          ↑
+    CPU 1      CPU 2
+
+CPU 1 writes counterA → obtains exclusive cache-line ownership
+CPU 2 writes counterB → must obtain ownership of the same line
+CPU 1 writes again   → ownership must move back
+
+Result: cache-line ping-pong without a shared counter
+```
+
+**Oppgave:** To worker-threads oppdaterer hver sin teller uten at noen av dem leser eller skriver den andres teller. Likevel blir programmet langsommere når de kjører samtidig. Hvorfor kan dette skje, og hvordan kan vi redusere problemet?
+
+**Forklaring:** Hvis tellerne ligger i samme cache line, må CPU-ene stadig koordinere exclusive access til den samme linjen. Vi kan blant annet legge tellerne på forskjellige cache lines eller organisere data som per-processor state. Dette er først og fremst et **performance-problem**, ikke automatisk en data race. En vanlig mutex er ikke nødvendig bare fordi tellerne tilfeldigvis ligger i samme cache line.
+
+### Experiment: Separate Cache Lines
+
+Vi kan undersøke forskjellen i C. Begge threads oppdaterer hver sin variabel. I den første strukturen ligger variablene nær hverandre; i den andre forsøker vi å plassere dem på hver sin cache line.
+
+Opprett `false_sharing.c`:
+
+```c
+#define _POSIX_C_SOURCE 200809L
+#include <pthread.h>
+#include <stdio.h>
+#include <time.h>
+
+#define N 20000000UL
+
+typedef struct {
+    volatile unsigned long a;
+    volatile unsigned long b;
+} Packed;
+
+typedef struct {
+    _Alignas(64) volatile unsigned long a;
+    _Alignas(64) volatile unsigned long b;
+} Separated;
+
+void *increment(void *arg) {
+    volatile unsigned long *counter = arg;
+    for (unsigned long i = 0; i < N; i++) {
+        (*counter)++;
+    }
+    return NULL;
+}
+
+double seconds(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec + t.tv_nsec / 1e9;
+}
+
+int main(void) {
+    Packed p = {0};
+    Separated s = {0};
+    pthread_t a, b;
+    double start;
+
+    start = seconds();
+    pthread_create(&a, NULL, increment, (void *)&p.a);
+    pthread_create(&b, NULL, increment, (void *)&p.b);
+    pthread_join(a, NULL);
+    pthread_join(b, NULL);
+    printf("Packed: %.3f s (%lu, %lu)\n",
+           seconds() - start, p.a, p.b);
+
+    start = seconds();
+    pthread_create(&a, NULL, increment, (void *)&s.a);
+    pthread_create(&b, NULL, increment, (void *)&s.b);
+    pthread_join(a, NULL);
+    pthread_join(b, NULL);
+    printf("Separated: %.3f s (%lu, %lu)\n",
+           seconds() - start, s.a, s.b);
+    return 0;
+}
+```
+
+```bash
+gcc -std=c11 -O2 -Wall -Wextra -pthread false_sharing.c -o false_sharing
+./false_sharing
+```
+
+`_Alignas(64)` brukes her som et eksempel for maskiner med 64-byte cache lines, ikke som en universell cache-line-størrelse. `volatile` brukes for at kompilatoren faktisk skal utføre telleroppdateringene i dette forsøket; det er **ikke en synchronization-mekanisme**. Hver thread skriver bare til sin egen variabel, så tellerne trenger ikke en mutex i akkurat dette forsøket. Kjør gjerne flere ganger. Resultatet påvirkes også av scheduler, CPU-plassering, compiler og maskinens cache-system, så vi kan ikke garantere at `Separated` blir raskere i hver kjøring.
+
+---
+
+## MCS and RCU Execution Traces {.semantic-numbered}
+
+### MCS: Following the Waiting Queue
+
+En vanlig `test-and-set`-spinlock får alle ventende threads til å konkurrere om samme memory location. En **MCS lock** organiserer dem i en linked queue og lar hver thread spinne på sitt eget `needToWait`-flagg.
+
+**Oppgave:** Thread A holder MCS-locken. B og deretter C forsøker å ta den. Hvilke pointers og flags endres, og hvem får locken etter A?
+
+```text
+Initially: tail → A       A holds lock
+
+B joins:   A.next → B     tail → B     B.needToWait = TRUE
+C joins:   B.next → C     tail → C     C.needToWait = TRUE
+
+A releases → B.needToWait = FALSE  → B enters
+B releases → C.needToWait = FALSE  → C enters
+C releases → tail becomes NULL     → lock is free
+```
+
+B spinner på `B.needToWait`, mens C spinner på `C.needToWait`. Når A frigjør locken, vekker den **bare sin direkte etterfølger B**. B overfører senere locken til C. Dermed trenger ikke alle ventende CPU cores å kjempe om én felles lock-verdi ved hver frigjøring.
+
+**Ekstra spørsmål:** A prøver å frigjøre locken, men `A.next` er fortsatt `NULL`, selv om `tail` peker på B. Hvordan kan dette skje? B kan ha oppdatert `tail` atomisk, men ennå ikke rukket å koble `A.next = B`. A må da vente kort på at B fullfører koblingen før den kan overføre locken. Det er ikke trygt å anta at køen er tom bare fordi `next` foreløpig er `NULL`.
+
+### RCU: Publish Is Not the Same as Free
+
+**Oppgave:** Reader A begynner å lese en shared linked list. Writer B lager og publiserer en ny versjon av listen mens A fortsatt leser. Kan B frigjøre den gamle versjonen med en gang?
+
+```text
+Time ───────────────────────────────────────────────────►
+
+Reader A: readLock() ── reads OLD ───────── readUnlock()
+Writer B:        copy → update → publish NEW ── wait ── free OLD
+Reader C:                              readLock() → reads NEW
+                                               ↑
+                                  Grace period must cover A
+```
+
+**Nei.** A kan fortsatt følge pointers inn i den gamle versjonen. Hvis B frigjør denne memoryen for tidlig, kan A få tilgang til memory som ikke lenger er gyldig. Derfor må B vente på en **grace period** før gammel memory kan frigjøres. Readers som begynner etter publiseringen, kan få den nye versjonen, mens tidligere readers fremdeles bruker den gamle.
+
+RCU er nyttig når data leses ofte og endres sjelden. Writers må fremdeles koordineres slik at de ikke ødelegger hverandres oppdateringer. Vi bruker her prinsippet fra Chapter 6.3.2, ikke en komplett Linux RCU-implementasjon.
+
+---
+
+## Reproducing and Fixing a Deadlock in C {.semantic-numbered}
+
+### The `sem-deadlock.c` Exercise
+
+Øvingsoppgaven **Resolve a deadlock** bruker to binary semaphores, `semP` og `semC`, som beskytter en critical section. Den ber oss fremprovosere og rette en deadlock. Koden som ble sendt sammen med oppgaven, har imidlertid allerede **samme acquisition order** i `producer()` og `consumer()`: først `semP`, deretter `semC`. Den kan derfor ikke få den tilsiktede circular wait mellom disse to lockene alene.
+
+For å undersøke feilen bruker vi en egen, bevisst ødelagt variant av samme mekanisme. Når `BROKEN` er definert, tar `consumer` lockene i **motsatt rekkefølge**. Når `BROKEN` ikke er definert, bruker begge threads samme rekkefølge.
+
+Opprett `sem_deadlock_practice.c`:
+
+```c
+#define _POSIX_C_SOURCE 200809L
+#include <pthread.h>
+#include <semaphore.h>
+#include <stdio.h>
+#include <time.h>
+
+sem_t semP, semC;
+int stock_count = 0;
+
+void pause_briefly(void) {
+    struct timespec delay = {0, 20000000L};
+    nanosleep(&delay, NULL);
+}
+
+void *producer(void *arg) {
+    (void)arg;
+    for (int i = 0; i < 10; i++) {
+        sem_wait(&semP);
+        pause_briefly();
+        sem_wait(&semC);
+
+        stock_count++;
+        printf("P: stock_count = %d\n", stock_count);
+        fflush(stdout);
+
+        sem_post(&semC);
+        sem_post(&semP);
+    }
+    return NULL;
+}
+
+void *consumer(void *arg) {
+    (void)arg;
+    for (int i = 0; i < 10; i++) {
+#ifdef BROKEN
+        sem_wait(&semC);  // Opposite order: may deadlock
+        pause_briefly();
+        sem_wait(&semP);
+#else
+        sem_wait(&semP);  // Same order as producer
+        pause_briefly();
+        sem_wait(&semC);
+#endif
+
+        stock_count--;
+        printf("C: stock_count = %d\n", stock_count);
+        fflush(stdout);
+
+#ifdef BROKEN
+        sem_post(&semP);
+        sem_post(&semC);
+#else
+        sem_post(&semC);
+        sem_post(&semP);
+#endif
+    }
+    return NULL;
+}
+
+int main(void) {
+    pthread_t p, c;
+    if (sem_init(&semP, 0, 1) != 0) {
+        perror("sem_init semP");
+        return 1;
+    }
+    if (sem_init(&semC, 0, 1) != 0) {
+        perror("sem_init semC");
+        sem_destroy(&semP);
+        return 1;
+    }
+
+    pthread_create(&p, NULL, producer, NULL);
+    pthread_create(&c, NULL, consumer, NULL);
+    pthread_join(p, NULL);
+    pthread_join(c, NULL);
+
+    printf("Final stock_count = %d\n", stock_count);
+    sem_destroy(&semC);
+    sem_destroy(&semP);
+    return 0;
+}
+```
+
+Kompiler to versjoner på Linux:
+
+```bash
+gcc -std=c11 -Wall -Wextra -pthread -DBROKEN sem_deadlock_practice.c -o broken
+gcc -std=c11 -Wall -Wextra -pthread sem_deadlock_practice.c -o fixed
+
+./fixed
+./broken
+```
+
+Hvis `broken` blir stående, stopp med `Ctrl+C`. På Linux kan vi også begrense kjøretiden med `timeout 3s ./broken`. `nanosleep()` gjør det lettere å få den farlige interleavingen, men det er **ikke en garanti** for at deadlock oppstår hver gang. `sem_init()` er ikke tilgjengelig på alle systemer, blant annet ikke som fungerende unnamed semaphore API på macOS; bruk en Linux-maskin eller Linux-VM til denne øvingen.
+
+Dette eksempelet demonstrerer **lock ordering**, ikke en fullstendig producer-consumer-buffer. `stock_count` kan derfor midlertidig bli negativ. Det er ikke en deadlock, men et separat spørsmål om hvilke regler en lagerbeholdning skal følge.
+
+### Tracing the Circular Wait
+
+Den ødelagte versjonen kan stoppe i denne rekkefølgen:
+
+| Step | Producer | Consumer |
+|---|---|---|
+| 1 | Tar `semP` | |
+| 2 | | Tar `semC` |
+| 3 | Venter på `semC` | |
+| 4 | | Venter på `semP` |
+
+```text
+Producer holds semP ──waits for──► semC (held by Consumer)
+Consumer holds semC ──waits for──► semP (held by Producer)
+
+Neither can reach sem_post() → DEADLOCK
+```
+
+Begge har en ressurs den andre trenger, og ingen kommer frem til `sem_post()`. Her har vi alle fire nødvendige deadlock-betingelser: **limited resources, no preemption, hold and wait og circular waiting**.
+
+### Fixing the Lock Order
+
+I `fixed` tar **begge** threads `semP` før `semC`. Hvis producer har `semP`, må consumer vente allerede på den første semaphoren. Consumer kan da ikke samtidig holde `semC` og blokkere producer. Når producer er ferdig, frigjør den begge lockene slik at consumer kan fortsette.
+
+```text
+Global rule: semP before semC
+
+Producer: acquire semP → acquire semC → work → release
+Consumer: acquire semP → acquire semC → work → release
+
+No circular wait between these two locks
+```
+
+**Oppgave:** Kan vi nøye oss med å endre rekkefølgen på `sem_post()`? **Nei.** Problemet oppstår før noen når `sem_post()`. For å forhindre denne deadlocken må vi endre hvordan ressurser **acquires**, ikke bare hvordan de frigjøres.
+
+---
+
+## Resource Graphs and Deadlock Detection {.semantic-numbered}
+
+### Tracing Which Thread Holds What
+
+Når du får et synchronization-program på eksamen, kan du begynne med en tabell over hvem som **holder** og **venter på** hvilke ressurser. Det gjør det lettere å se en mulig circular wait enn å forsøke å holde alt i hodet.
+
+**Oppgave:** Anta at alle locks har én instans.
+
+| Thread | Holds | Waits for |
+|---|---|---|
+| A | L1 | L2 |
+| B | L2 | L3 |
+| C | L3 | L1 |
+
+Hver thread venter på en lock som holdes av neste thread. Vi får en wait-for cycle:
+
+```text
+A ──waits for B──► B ──waits for C──► C
+▲                                      │
+└──────────── waits for A ──────────────┘
+```
+
+Dette er deadlock når hver lock har én instans og ingen andre kan frigjøre dem. Hvis vi bryter én av kantene, for eksempel ved at C slipper L3 før den forsøker L1, finnes ikke den samme circular wait-kjeden lenger.
+
+### Why a Cycle Is Not Always Deadlock
+
+**Oppgave:** Ressurstypen `X` har to instanser. `Y` har én. A holder Y og venter på X. B holder én X og venter ikke på noe. C holder den andre X og venter på Y. Er systemet deadlocked?
+
+**Nei.** B kan fullføre og frigjøre sin instans av X. Deretter kan A få X og fullføre, slik at C til slutt får Y. Selv om resource allocation graph kan ha en cycle, er det fortsatt mulig å gjøre fremskritt når en ressurstype har flere instanser.
+
+```text
+B finishes → releases X
+               ↓
+A gets X → finishes → releases X and Y
+                                  ↓
+                             C gets Y
+```
+
+Vi kan altså ikke bruke regelen «cycle = deadlock» ukritisk når flere instanser av samme ressurstype finnes. Da må detection undersøke `Available`, nåværende `Allocation` og hvilke ressurser threads faktisk venter på. En detection-algoritme bruker **current requests**, mens Banker's algorithm også trenger oppgitte **maximum future needs**.
+
+---
+
+## Banker's Algorithm Practice {.semantic-numbered}
+
+### Can the Request Be Granted? {.semantic-exercise}
+
+Vi bruker samme scenario som i `07-deadlock-avoidance-bankers-algorithm`: **8 physical memory pages** og tre threads. Alle har oppgitt sitt maksimale ressursbehov på forhånd.
+
+| Thread | Maximum | Allocation | Need |
+|---|---:|---:|---:|
+| A | 4 | 3 | 1 |
+| B | 5 | 2 | 3 |
+| C | 5 | 2 | 3 |
+
+`Available = 8 - (3 + 2 + 2) = 1`.
+
+**Oppgave 1:** Finn en safe sequence i den opprinnelige tilstanden. **Oppgave 2:** C ber om den ene ledige page-en. Kan vi godkjenne? **Oppgave 3:** Gå tilbake til starttilstanden. A ber i stedet om den ene ledige page-en. Kan vi godkjenne?
+
+### Solution: Simulate, Then Decide
+
+::: {.callout-note .semantic-solution collapse="true" title="Løsningsforslag"}
+**Oppgave 1:** Med `Work = 1` kan A fullføre fordi `Need[A] = 1`. Når A frigjør sine `3` tildelte pages, blir `Work = 4`. Da kan B fullføre og frigjøre `2` pages, og C kan fullføre etterpå. En safe sequence er `A → B → C`.
+
+**Oppgave 2:** Hvis C får én page, blir `Available = 0`. Da er `Need[A] = 1`, `Need[B] = 3` og `Need[C] = 2`. Ingen kan garantert fullføre med de gjenværende ressursene. Den simulerte tilstanden er **unsafe**, så forespørselen må vente. *Unsafe betyr ikke at deadlock allerede har oppstått.*
+
+**Oppgave 3:** Hvis A får én page, blir `Available = 0` og `Need[A] = 0`. A kan fullføre og frigjøre sine `4` pages. Deretter kan B og C fullføre. Forespørselen er **safe** og kan godkjennes.
+
+| Request | Available after grant | Safe sequence? | Decision |
+|---|---:|---|---|
+| C asks for 1 page | 0 | Nei | Wait |
+| A asks for 1 page | 0 | Ja, `A → B → C` | Grant |
+
+Forskjellen er at **en ledig ressurs ikke nødvendigvis kan tildeles trygt**. Banker's algorithm kontrollerer hvilken tilstand systemet havner i **etter** den foreslåtte tildelingen, ikke bare om det finnes en ledig ressurs akkurat nå.
+:::
+
+---
+
+## Exam-Style Synchronization Exercises {.semantic-numbered}
+
+Dette er korte øvingsspørsmål som følger temaene i tidligere eksamener og Lecture 8. H2023 og H2024 har flervalgsoppgaver om false sharing, H2024 har spørsmål om RCU og nødvendige deadlock-betingelser, og H2025 har en større forklaringsoppgave om false sharing. Oppgavene nedenfor er formulert som **egne øvingsoppgaver**, ikke ordrette kopier.
+
+### Questions {.semantic-exercise}
+
+1. **False sharing:** To threads skriver til hver sin `int`, men begge variablene ligger i samme cache line. Forklar hvorfor performance kan bli dårligere selv om de ikke skriver til samme adresse.
+2. **MCS lock:** Hvorfor spinner B på `B.needToWait` i stedet for at alle threads spinner på samme lock-verdi? Hvem endrer B sitt flagg?
+3. **RCU:** Hvorfor kan readers fortsette uten en vanlig read lock, mens en writer fortsatt må vente før gammel memory kan frigjøres? Hvorfor må writers også koordineres?
+4. **Deadlock conditions:** Hvilken av disse er **ikke** en nødvendig deadlock-betingelse: `circular waiting`, `limited resources`, `preemption`, `hold and wait`?
+5. **Lock ordering:** Thread A tar `L1 → L2`. Thread B tar `L2 → L1`. Hvilken interleaving kan føre til deadlock, og hvilken enkel regel fjerner risikoen?
+6. **Prevention vs. avoidance:** Hvorfor kan Banker's algorithm avslå en request selv om en ressurs er ledig, mens global lock ordering ikke trenger å beregne safe sequences?
+7. **Detection:** Når betyr en cycle i en resource allocation graph sikkert deadlock, og når trenger vi mer informasjon?
+
+### Suggested Answers
+
+::: {.callout-note .semantic-solution collapse="true" title="Løsningsforslag"}
+1. Cache coherence styres på cache-line-nivå. Selv om variablene er forskjellige, kan CPU-ene måtte overføre exclusive ownership av samme line frem og tilbake. Dette gir ekstra cache traffic og kan redusere scalability.
+2. Hver thread spinner på sin egen waiting variable, slik at alle ikke konkurrerer om én cache line. Forgjengeren i MCS-køen setter B sitt `needToWait` til `FALSE` når den gir locken videre.
+3. Readers bruker RCU read-side protection og kan lese en publisert versjon uten å ta en vanlig shared read lock. Writer publiserer en ny versjon atomisk, men må vente på en grace period før den gamle kan frigjøres. Writers koordineres for å unngå å overskrive hverandres endringer.
+4. **Preemption.** Den nødvendige betingelsen er *no preemption* – ressurser kan ikke bare tas tilbake fra en thread som holder dem.
+5. A tar L1, B tar L2, A venter på L2 og B venter på L1. Hvis alle threads i stedet alltid tar `L1` før `L2`, kan denne circular wait ikke oppstå.
+6. Banker's algorithm undersøker om den foreslåtte tildelingen fortsatt gir en safe state. Lock ordering fjerner i stedet muligheten for en circular wait ved å begrense hvilke acquisition orders programmet får bruke.
+7. Når hver ressurs har én instans, betyr en cycle at de involverte threadene er deadlocked (under de vanlige forutsetningene om blokkerende requests). Hvis en ressurstype har flere instanser, kan en thread fortsatt fullføre og frigjøre en ressurs. Da må vi undersøke faktiske tildelinger og ventende requests.
+:::
+
+---

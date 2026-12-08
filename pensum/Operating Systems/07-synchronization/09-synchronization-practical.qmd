@@ -1,0 +1,449 @@
+---
+title: "Synchronization Practical"
+toc-depth: 3
+---
+
+## Locks: Acquiring and Releasing {.semantic-numbered}
+
+Denne praktiske delen samler synchronization-mekanismene vi har brukt i `03-locks-mutual-exclusion`, `04-condition-variables` og `08-semaphores`. Her er målet å kunne **lese C-kode, finne shared state, plassere synchronization riktig og forklare hva som skjer når flere threads kjører**.
+
+Vi følger de fem oppgavene i `synchronisation-exercises.pdf`. Øvingsarket viser også til `threadHello-unsafe.c`, `no-mutex.c`, `mutex.c`, `cond.c`, `sem.c` og `sem2.c` som ligger på Canvas. Disse kildekodefilene er ikke inkludert her. Når vi bruker filnavn som `cond_practice.c` eller `sem_practice.c`, er det derfor **egne, kjørbare eksempler**, ikke gjengivelser av Canvas-filene.
+
+### Creating and Initializing a Mutex
+
+En `pthread_mutex_t` brukes når flere threads skal endre samme shared state. Før vi kan bruke en mutex, må den initialiseres. Vi begynner med et lite program i `lock_basic.c`:
+
+```c
+#include <stdio.h>
+#include <pthread.h>
+
+int main(void) {
+    pthread_mutex_t lock;
+    pthread_mutex_init(&lock, NULL);
+
+    pthread_mutex_lock(&lock);
+    puts("inside the critical section");
+    pthread_mutex_unlock(&lock);
+
+    pthread_mutex_destroy(&lock);
+    return 0;
+}
+```
+
+```bash
+gcc -Wall -Wextra -pthread lock_basic.c -o lock_basic
+./lock_basic
+```
+
+`pthread_mutex_init(&lock, NULL)` oppretter en vanlig mutex. `pthread_mutex_lock()` tar den før programmet går inn i critical section, og `pthread_mutex_unlock()` frigjør den etterpå. `pthread_mutex_destroy()` rydder opp når ingen threads lenger bruker mutexen. Siden programmet bare har main-thread, møter vi ingen konkurranse om locken ennå.
+
+### Acquire, Release and Self-Deadlock
+
+Prøv å legge inn en ekstra `pthread_mutex_lock(&lock);` rett etter den første, uten å frigjøre mutexen imellom. Med en vanlig, ikke-rekursiv mutex kan samme thread ikke ta locken to ganger. På vanlige Linux-implementasjoner vil den andre operasjonen da bli stående og vente på en lock threaden selv holder. Dette er **self-deadlock**.
+
+```text
+Main-thread
+    │
+    ├── lock(&lock)       → succeeds
+    ├── lock(&lock)       → waits for same mutex
+    │
+    └── Cannot reach unlock(&lock)
+```
+
+::: {.callout-warning .semantic-warning title="Vanlig misforståelse"}
+Kjør eventuelt testen i terminalen og stopp den med `Ctrl+C` dersom den henger. Oppførselen ved å låse en mutex på nytt avhenger av mutex-typen; det er ikke en generell regel at alle mutex-typer alltid blokkerer. **Løsningen i vanlig kode er å sørge for at én thread ikke prøver å ta den samme locken på nytt før den har frigjort den.**
+:::
+
+### Two Threads, One Lock
+
+Nå bruker vi samme idé som i Exercise 1.6. Én worker-thread øker `balance` én million ganger, og den andre reduserer den like mange ganger. Begge endrer **samme globale variabel**, og derfor må begge bruke **samme mutex**.
+
+Opprett `lock.c`:
+
+```c
+#include <stdio.h>
+#include <pthread.h>
+
+#define N 1000000
+
+int balance = 0;
+pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+
+void *deposit(void *arg) {
+    (void)arg;
+    for (int i = 0; i < N; i++) {
+        pthread_mutex_lock(&lock);
+        balance++;
+        pthread_mutex_unlock(&lock);
+    }
+    return NULL;
+}
+
+void *withdraw(void *arg) {
+    (void)arg;
+    for (int i = 0; i < N; i++) {
+        pthread_mutex_lock(&lock);
+        balance--;
+        pthread_mutex_unlock(&lock);
+    }
+    return NULL;
+}
+
+int main(void) {
+    pthread_t t1, t2;
+
+    pthread_create(&t1, NULL, deposit, NULL);
+    pthread_create(&t2, NULL, withdraw, NULL);
+
+    pthread_join(t1, NULL);
+    pthread_join(t2, NULL);
+
+    printf("balance = %d (expect 0)\n", balance);
+    pthread_mutex_destroy(&lock);
+    return 0;
+}
+```
+
+```bash
+gcc -Wall -Wextra -pthread lock.c -o lock
+./lock
+```
+
+Når `deposit` skal øke `balance`, tar threaden mutexen, leser den gamle verdien, øker den og lagrer resultatet før mutexen frigjøres. Hvis `withdraw` prøver å oppdatere `balance` samtidig, må den vente til locken blir ledig. Det samme gjelder motsatt vei. **Ingen av threadene kan derfor avbryte den andres read-modify-write mens den beskyttede oppdateringen pågår.**
+
+`pthread_join()` sørger for at main venter til begge worker-threads er ferdige **før den leser sluttresultatet**. `join()` beskytter derimot ikke de enkelte oppdateringene; det er mutexen som gjør det. Når alle operasjonene lykkes, skal sluttresultatet bli `0`, selv om rekkefølgen på deposit og withdraw varierer.
+
+Prøv deretter å fjerne `pthread_mutex_lock()` og `pthread_mutex_unlock()` fra **begge** worker-funksjonene. Kjør programmet flere ganger. Da har vi en **data race**: begge threads kan lese og skrive `balance` uten synchronization. Resultatet er ikke lenger garantert, selv om enkelte kjøringer fortsatt skriver `0`. I C er en data race undefined behavior; vi kan ikke bruke observerte resultater som en fullstendig beskrivelse av hva programmet har lov til å gjøre.
+
+## Detecting and Fixing Race Conditions {.semantic-numbered}
+
+I Exercise 2 bruker vi `threadHello-unsafe.c` fra Canvas. Oppgaven er å finne feilen **før** vi begynner å endre koden.
+
+### Inspecting Shared Variables and Critical Sections
+
+Når du åpner programmet, gå gjennom disse spørsmålene:
+
+1. Hvilke variabler er globale, eller på andre måter tilgjengelige for flere threads?
+2. Hvilke av disse blir skrevet til av minst én thread?
+3. Hvilken statement leser og endrer shared state? Dette er en kandidat til en **critical section**.
+4. Bruker alle threads som oppdaterer denne verdien, den samme synchronization-mekanismen?
+
+En statement som `balance++` ser ut som én operasjon i C, men kan i praksis innebære å lese verdien, beregne en ny verdi og skrive den tilbake. Hvis to threads gjør dette samtidig uten synchronization, kan én oppdatering overskrive den andre.
+
+```text
+Initially: balance = 0
+
+Thread A                     Thread B
+   │                            │
+   ├── Read 0                  ├── Read 0
+   ├── Calculate 1             ├── Calculate 1
+   ├── Write 1                 ├── Write 1
+   │                            │
+   └────────── Final balance = 1
+
+Two increments were attempted, but one was lost.
+```
+
+Dette er en *illustrasjon av lost updates*, ikke en garanti om hvordan et C-program med data race vil kjøre.
+
+### Reproducing and Fixing the Race
+
+Kompiler og kjør den opprinnelige Canvas-filen:
+
+```bash
+gcc -Wall -Wextra -O0 -pthread threadHello-unsafe.c -o threadHello-unsafe
+./threadHello-unsafe
+```
+
+Øvingsarket foreslår også å kjøre programmet gjentatte ganger og filtrere linjene med `balance`:
+
+```bash
+while true; do ./threadHello-unsafe | grep -i balance; done
+```
+
+Avslutt løkken med `Ctrl+C`. Undersøk om `balance` avviker fra det forventede resultatet. En race condition kan være vanskelig å reprodusere, fordi den avhenger av thread interleavings, compiler-optimaliseringer og hvordan CPU-en utfører minneoperasjonene.
+
+**Rett feilen** ved å beskytte den delte oppdateringen med én mutex. Ta mutexen rett før den minste nødvendige critical section og frigjør den rett etterpå. Kjør deretter programmet på nytt og kontroller om sluttresultatet blir korrekt.
+
+### Compiler Optimization: `-O0` vs. `-O2`
+
+```bash
+gcc -Wall -Wextra -O0 -pthread threadHello-unsafe.c -o unsafe_O0
+gcc -Wall -Wextra -O2 -pthread threadHello-unsafe.c -o unsafe_O2
+
+./unsafe_O0
+./unsafe_O2
+```
+
+`-O0` betyr at GCC bruker lite optimalisering, mens `-O2` aktiverer flere optimaliseringer. En compiler kan endre hvordan variabler leses og skrives når den optimaliserer. Fordi programmet allerede har undefined behavior ved en data race, kan vi **ikke** forutsi at `-O2` alltid vil vise flere eller færre feil enn `-O0`.
+
+Poenget med testen er å se at feil synchronization ikke kan repareres ved å håpe på en bestemt scheduling eller et bestemt compiler-resultat.
+
+## Mutex vs. No Mutex {.semantic-numbered}
+
+Exercise 3 sammenligner to Canvas-programmer: `no-mutex.c` og `mutex.c`. De utfører den samme oppgaven, men bare den ene versjonen beskytter shared updates med en mutex.
+
+### Comparing the Programs
+
+```bash
+gcc -Wall -Wextra -pthread no-mutex.c -o no-mutex
+gcc -Wall -Wextra -pthread mutex.c -o mutex
+
+./no-mutex
+./mutex
+```
+
+Se spesielt etter **hvor i koden mutexen tas og frigjøres**. Hvis begge versjonene oppdaterer den samme shared variabelen, må den synkroniserte versjonen beskytte hele oppdateringen. En mutex er ikke nyttig hvis bare én av threadene følger locking-regelen, mens den andre endrer data direkte.
+
+### Correctness and Synchronization Overhead
+
+Mutex-versjonen utfører mer arbeid: den må ta og frigjøre locken, og threads kan måtte vente på hverandre. Derfor kan den bruke mer tid enn en usynkronisert versjon. Men en kjøring som er raskere, er ikke en korrekt løsning hvis sluttresultatet ikke kan stoles på.
+
+Du kan undersøke kjøretid fra terminalen:
+
+```bash
+time ./no-mutex
+time ./mutex
+```
+
+Sammenlign flere kjøringer, ikke bare én. Tidsbruken påvirkes også av CPU-belastning, antall iterations og thread scheduling. For programmer med data race kan compiler-optimalisering dessuten gjøre sammenligningen misvisende.
+
+**Spørsmålet vi skal kunne svare på:** Hva er den minste delen av programmet som må være låst? Hvis en worker først gjør en lang beregning på thread-local data, trenger ikke hele beregningen en mutex. Det er vanligvis oppdateringen av **shared state** som må beskyttes.
+
+## Condition Variables {.semantic-numbered}
+
+Exercise 4 bruker `cond.c` fra Canvas. Vi skal forstå forskjellen mellom å **vente på en ledig mutex** og å **vente på at shared state endrer seg**. Under vises et eget, lite C-eksempel med samme grunnmekanisme.
+
+### Waiting and Signaling in C
+
+Opprett `cond_practice.c`:
+
+```c
+#include <stdio.h>
+#include <pthread.h>
+
+pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
+int ready = 0;
+
+void *worker(void *arg) {
+    (void)arg;
+
+    pthread_mutex_lock(&lock);
+    ready = 1;
+    puts("Worker: ready = 1");
+    pthread_cond_signal(&cv);
+    pthread_mutex_unlock(&lock);
+    return NULL;
+}
+
+int main(void) {
+    pthread_t thread;
+    pthread_create(&thread, NULL, worker, NULL);
+
+    pthread_mutex_lock(&lock);
+    while (ready == 0) {
+        pthread_cond_wait(&cv, &lock);
+    }
+    puts("Main: ready was observed");
+    pthread_mutex_unlock(&lock);
+
+    pthread_join(thread, NULL);
+    pthread_cond_destroy(&cv);
+    pthread_mutex_destroy(&lock);
+    return 0;
+}
+```
+
+```bash
+gcc -Wall -Wextra -pthread cond_practice.c -o cond_practice
+./cond_practice
+```
+
+**Hva skjer under kjøring?** `main` og `worker` deler variabelen `ready`, som starter på `0`. Hvis main får mutexen først, sjekker den `ready` og kaller `pthread_cond_wait(&cv, &lock)`. Dette kallet frigjør mutexen atomisk og lar main vente. Dermed kan worker ta mutexen, sette `ready = 1` og signalisere `cv`.
+
+Når main blir vekket, må den **ta mutexen igjen før `pthread_cond_wait()` returnerer**. Deretter sjekker `while`-løkken betingelsen på nytt. Hvis worker rekker å sette `ready = 1` *før* main kommer til ventingen, ser main allerede at betingelsen er oppfylt og trenger ikke å vente. Derfor fungerer programmet uansett hvilken thread som får kjøre først.
+
+```text
+Main (waiter)                       Worker (signaler)
+    │                                    │
+    ├── lock                         ────┤
+    ├── ready == 0?                      │
+    ├── wait(cv, lock)                   │
+    │    └── release lock               ├── lock
+    │                                   ├── ready = 1
+    │                                   ├── signal(cv)
+    │                                   └── unlock
+    ├── reacquire lock
+    ├── check ready again
+    └── continue
+```
+
+Dette viser ett mulig hendelsesforløp. `signal()` gjør at en ventende thread kan bli `READY`, men garanterer ikke at den får kjøre med en gang. Worker kan fortsatt holde mutexen frem til den kaller `pthread_mutex_unlock()`.
+
+### Why `while` Is Necessary
+
+Vi må alltid sjekke **shared state**, ikke bare stole på at et signal betyr at alt er klart. En ventende thread kan våkne uten et signal (*spurious wakeup*), eller en annen thread kan endre state før den vekkte threaden får mutexen.
+
+Det korrekte mønsteret er:
+
+```c
+pthread_mutex_lock(&lock);
+while (!condition_is_true) {
+    pthread_cond_wait(&cv, &lock);
+}
+/* The condition is true while we hold the mutex. */
+pthread_mutex_unlock(&lock);
+```
+
+Kodesnutten viser mønsteret, ikke et eget program. `condition_is_true` representerer en shared-state-betingelse som må beskyttes av den samme mutexen.
+
+### Signal vs. Broadcast
+
+`pthread_cond_signal(&cv)` vekker **én** ventende thread, mens `pthread_cond_broadcast(&cv)` vekker **alle** som venter på denne condition variable. Begge variantene gjør at vekkte threads må konkurrere om mutexen før de kan sjekke sin betingelse igjen.
+
+I Canvas-oppgaven skal du åpne `cond.c` og finne hvilken shared-state-betingelse threaden venter på. Vurder deretter om én eller flere ventende threads må få sjansen til å sjekke den på nytt. `broadcast()` betyr ikke at alle automatisk kan fortsette; hver thread må fortsatt evaluere sin `while`-betingelse.
+
+## Semaphores {.semantic-numbered}
+
+Exercise 5 bruker Canvas-programmene `sem.c` og `sem2.c`. Målet er å finne ut **hvilken ressurs eller hendelse** hver semaphore representerer, og hva `sem_wait()` og `sem_post()` gjør med dette samarbeidet.
+
+### `sem_wait()` and `sem_post()`
+
+En semaphore har en teller som initialiseres til `0` eller mer. `sem_wait()` bruker én tilgjengelig enhet dersom verdien er positiv; ellers må threaden vente. `sem_post()` legger til én enhet eller gjør det mulig for en ventende thread å fullføre sin `sem_wait()`.
+
+Opprett `sem_practice.c`, et selvstendig eksempel på event signaling:
+
+```c
+#include <stdio.h>
+#include <pthread.h>
+#include <semaphore.h>
+
+sem_t ready;
+
+void *worker(void *arg) {
+    (void)arg;
+    puts("Worker: event completed");
+    sem_post(&ready);
+    return NULL;
+}
+
+int main(void) {
+    pthread_t thread;
+    sem_init(&ready, 0, 0);
+
+    pthread_create(&thread, NULL, worker, NULL);
+    sem_wait(&ready);
+    puts("Main: event received");
+
+    pthread_join(thread, NULL);
+    sem_destroy(&ready);
+    return 0;
+}
+```
+
+```bash
+gcc -Wall -Wextra -pthread sem_practice.c -o sem_practice
+./sem_practice
+```
+
+Semaphore-telleren starter på `0`. Hvis main kaller `sem_wait()` først, må den vente på at worker kaller `sem_post()`. Hvis worker kaller `sem_post()` først, blir verdien tilgjengelig, og main kan utføre `sem_wait()` uten å blokkere. **En semaphore husker altså en `post` som kommer før `wait`.**
+
+`sem_wait()` kan også bli avbrutt av et signal, så produksjonskode må håndtere returverdi og eventuelt `EINTR`. Her fokuserer vi på rekkefølgen mellom threadene når funksjonene lykkes.
+
+### Binary vs. Counting Semaphores
+
+Tenk at vi initialiserer en semaphore til `2` i stedet for `0`:
+
+```text
+Initial value = 2
+
+Thread A: sem_wait() → value = 1   (continues)
+Thread B: sem_wait() → value = 0   (continues)
+Thread C: sem_wait() → WAITING     (no unit available)
+Thread A: sem_post() → one unit becomes available
+```
+
+Dette kan brukes til å representere to like ressursenheter. Med startverdi `1` kan semaphoren brukes som en enkel mutual-exclusion-mekanisme, mens startverdi `0` passer når en thread skal vente på en hendelse. En POSIX semaphore har likevel ikke samme **ownership** som en pthread mutex: threaden som kaller `sem_post()`, trenger ikke være den som tidligere kalte `sem_wait()`.
+
+### Comparing `sem.c` and `sem2.c`
+
+Når du har kildekoden fra Canvas, kompiler og kjør begge:
+
+```bash
+gcc -Wall -Wextra -pthread sem.c -o sem
+gcc -Wall -Wextra -pthread sem2.c -o sem2
+
+./sem
+./sem2
+```
+
+For hver fil, noter hvilken verdi semaphoren starter med, hvor mange ganger `sem_wait()` og `sem_post()` kan utføres, og **hva semaphoren faktisk synkroniserer**. Er den ment å begrense antall samtidige brukere av en ressurs, beskytte en critical section eller vente på et signal?
+
+Sammenlign til slutt med `pthread_cond_signal()`: En condition variable har ingen teller, så et signal som kommer **før** noen venter, lagres ikke. Med condition variables må threaden derfor kontrollere en beskyttet shared-state-betingelse i en `while`-løkke.
+
+## Exam-Style Synchronization Exercises {.semantic-numbered .semantic-exercise}
+
+Tidligere eksamensoppgaver tester særlig om vi kan **finne critical sections og følge rekkefølgen på synchronization-operasjoner**, ikke om vi husker hele implementasjonen av et bestemt shared object.
+
+### Finding the Minimum Critical Section {.semantic-exercise}
+
+En oppgave fra H2023 tar utgangspunkt i ti threads som beregner hver sin delsum og legger resultatet til en global `sum`. Spørsmålet er hvilken del av thread-funksjonen som må være en critical section.
+
+::: {.callout-tip .semantic-solution collapse="true" title="Løsningsforslag"}
+```c
+int localSum = calculate_partial_sum(start, end);
+
+pthread_mutex_lock(&sumLock);
+sum += localSum;
+pthread_mutex_unlock(&sumLock);
+```
+
+**Løsning:** Hver thread kan beregne `localSum` på egne data uten å holde mutexen. Det er først når den leser og oppdaterer den **globale `sum`** at vi trenger mutual exclusion. Hvis vi låser rundt hele beregningen, hindrer vi unødvendig parallell kjøring. Hvis vi ikke låser oppdateringen, kan to threads lese samme gamle `sum` og overskrive hverandres resultater.
+
+Kodesnutten forutsetter at `sumLock` er en initialisert, felles mutex som alle oppdaterende threads bruker.
+:::
+
+### Tracing Mutex and Condition Variables {.semantic-exercise}
+
+En oppgave fra H2025 handler om å finne utskriftsrekkefølgen i et program med **to mutexes, to condition variables og to readiness-flagg**. Her er et kortere øvingseksempel med samme type synchronization:
+
+```text
+Initially: ready = 0
+
+Thread A                         Thread B
+    │                                │
+    ├── lock(m)                      │
+    ├── ready = 1                    ├── lock(m)
+    ├── signal(cv)                   ├── WAIT for m
+    ├── unlock(m)                    │
+    │                                ├── gets m
+    │                                ├── while (!ready): wait(cv, m)
+    │                                ├── sees ready == 1
+    │                                └── unlock(m)
+```
+
+Det viktige her er at Thread B **ikke må vente på et nytt signal** hvis `ready` allerede er `1` når den får mutexen. Den kontrollerer betingelsen først. Signalet er bare en beskjed om at state kan ha endret seg; det er `ready` som avgjør om B kan fortsette.
+
+Når du løser en større execution-trace-oppgave, følg denne rekkefølgen:
+
+1. Finn shared variables, initialverdiene deres og hvilken mutex som beskytter hver variabel.
+2. Marker hvem som holder hver mutex på hvert tidspunkt. En annen thread kan ikke passere `pthread_mutex_lock()` før mutexen frigjøres.
+3. Ved `pthread_cond_wait()` slipper threaden mutexen og går i ventetilstand. Når den vekkes, må den ta mutexen igjen før funksjonen returnerer.
+4. Ved `pthread_cond_signal()` blir en eventuell waiter gjort klar til å fortsette, men den kjører ikke nødvendigvis med en gang.
+5. Skriv bare en utskriftsrekkefølge som faktisk følger av synchronization-reglene. Uten nok synchronization kan flere forskjellige rekkefølger være mulige.
+
+### Finding Synchronization Mistakes {.semantic-exercise}
+
+Når du får et ukjent C-program på eksamen, er dette de vanligste feilene å undersøke:
+
+| Feil | Hvorfor det er et problem |
+|---|---|
+| Shared update uten lock | Flere threads kan lese og skrive samme state samtidig; data race gir undefined behavior i C. |
+| Ulike mutexes beskytter samme variabel | Threadene ekskluderer ikke hverandre hvis de bruker forskjellige locks. |
+| `pthread_cond_wait()` uten riktig mutex | Threaden kan ikke frigjøre og ta den nødvendige beskyttelsen korrekt. |
+| `if` i stedet for `while` rundt `wait()` | En vekket thread kan fortsette selv om betingelsen ikke lenger er sann. |
+| Manglende `pthread_mutex_unlock()` | Andre threads kan bli stående og vente på locken. |
+| `sem_wait()` mens en nødvendig mutex holdes | En annen thread kan bli hindret fra å gjøre operasjonen som skulle frigjort semaphore-ressursen. |
+
+**Praktisk mål:** Du skal kunne se på et lite concurrent C-program og forklare *hvilke data som deles, hvor synchronization skjer, hvilke threads som kan blokkere, og hva som må skje før de kan fortsette*.

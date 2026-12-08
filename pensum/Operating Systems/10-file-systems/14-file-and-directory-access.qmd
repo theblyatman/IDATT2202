@@ -1,0 +1,490 @@
+
+---
+title: "File and Directory Access"
+toc-depth: 3
+---
+
+## File and Directory Access {.semantic-numbered}
+
+Når et program skal lese en fil, bruker det vanligvis et **pathname** og en **file offset**. Filesystemet må oversette denne informasjonen til en bestemt fil og deretter finne storage blocks som inneholder dataene.
+
+Dette krever to forskjellige typer oppslag:
+
+- **Directory Lookup:** Bruker filename og pathname til å finne filens `file number`.
+- **File Block Lookup:** Bruker filens metadata og index structure til å finne storage blocks som inneholder ønskede data.
+
+I FFS er `file number` det samme som `inode number (inumber)`. En directory entry kobler filename til inumber, mens inode inneholder informasjonen som trengs for å finne filens data blocks.
+
+```text
+Pathname: /foo/bar/baz
+          │
+          ▼
+    Directory Lookup
+          │
+          ▼
+      Inode Number
+          │
+          ▼
+         Inode
+          │
+          ▼
+    Block Pointers
+          │
+          ▼
+    Storage Blocks
+          │
+          ▼
+       File Data
+```
+
+**Directory lookup identifiserer filen, mens file block lookup finner innholdet.** Vi bruker FFS for å vise hvordan disse mekanismene samarbeider, men det grunnleggende prinsippet er det samme i FAT og NTFS.
+
+---
+
+## Pathname Lookup in FFS {.semantic-numbered}
+
+### Starting From the Root Directory
+
+Anta at et program ønsker å lese filen:
+
+```text
+/foo/bar/baz
+```
+
+Filesystemet må først finne filen `baz`, men det kjenner foreløpig bare pathname. Det må derfor følge directory-hierarkiet fra root directory og finne riktig inumber på hvert nivå.
+
+I klassisk FFS har root directory et kjent inode number, typisk `2`. Dette gir kernel et utgangspunkt for oppslaget.
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+`Recursive Filename Lookup` — Kernel finner én del av pathname om gangen ved å bruke directory entries til å finne inumber til neste fil eller directory.
+:::
+
+Vi bruker følgende filesystem-struktur fra læreboka:
+
+```text
+Root Directory (/)
+Inode 2
+    │
+    └── foo → Inode 231
+                 │
+                 └── bar → Inode 731
+                              │
+                              └── baz → Inode 402
+```
+
+Kernel kan ikke hoppe direkte fra pathname til inode 402. Den må først finne `/foo`, deretter `/foo/bar` og til slutt `/foo/bar/baz`.
+
+### Step-by-Step Filename Lookup
+
+I eksemplet fra Chapter 13.4 er directory-ene og filen plassert på følgende storage blocks:
+
+| File / Directory | Inode Number | Data Blocks |
+|---|---:|---|
+| `/` | 2 | 48912 |
+| `/foo` | 231 | 1094 |
+| `/foo/bar` | 731 | 30991 |
+| `/foo/bar/baz` | 402 | 89310, 14919, 23301 |
+
+For å finne filen må FFS veksle mellom å lese **inodes** og **directory data blocks**. En inode forteller hvor directory-ens data ligger, mens directory data inneholder mappings fra filenames til inumbers.
+
+Læreboka beskriver forløpet gjennom åtte logiske steg:
+
+| Step | Hva kernel gjør | Resultat |
+|---|---|---|
+| **1** | Finner og leser root inode | Inode 2 peker til directory block 48912 |
+| **2** | Leser root directory | Finner `foo → 231` |
+| **3** | Leser inode 231 | Finner directory block 1094 |
+| **4** | Leser `/foo` directory | Finner `bar → 731` |
+| **5** | Leser inode 731 | Finner directory block 30991 |
+| **6** | Leser `/foo/bar` directory | Finner `baz → 402` |
+| **7** | Leser inode 402 | Finner filens data blocks |
+| **8** | Leser filens data blocks | Henter data fra 89310, 14919 og 23301 |
+
+Hele oppslaget kan representeres slik:
+
+```text
+Path: /foo/bar/baz
+
+(1) Root Inode 2
+         │
+         ▼
+(2) Directory Block 48912
+         │
+         │ foo → 231
+         ▼
+(3) Inode 231
+         │
+         ▼
+(4) Directory Block 1094
+         │
+         │ bar → 731
+         ▼
+(5) Inode 731
+         │
+         ▼
+(6) Directory Block 30991
+         │
+         │ baz → 402
+         ▼
+(7) Inode 402
+         │
+         ▼
+(8) File Data Blocks
+    89310, 14919, 23301
+```
+
+De første seks stegene brukes til å **finne filens inumber gjennom directory-hierarkiet**. Når kernel har funnet inode 402, kan den bruke filens index structure til å finne data blocks.
+
+**Det er viktig å forstå hvorfor inode og directory data må brukes sammen.** Inode forteller hvor directory-innholdet er lagret, men det er directory-innholdet som forteller hvilken inode det neste filename refererer til.
+
+De åtte stegene er en logisk beskrivelse. Det betyr ikke nødvendigvis åtte fysiske disk reads. Flere blocks kan allerede være cached, og lesing av filinnholdet i steg 8 kan omfatte flere data blocks.
+
+---
+
+## Finding the File's Data Blocks {.semantic-numbered}
+
+### From Inode to Logical File Block
+
+Når kernel har funnet inode 402, er pathname lookup fullført. Deretter må filesystemet finne hvilke data blocks programmet faktisk ønsker å lese.
+
+I FFS inneholder inode `direct pointers` og eventuelt `indirect pointers`. Disse brukes til å oversette en **logical file block** til riktig storage block.
+
+Anta at `/foo/bar/baz` har følgende mapping:
+
+| Logical File Block | Storage Block |
+|---|---:|
+| 0 | 89310 |
+| 1 | 14919 |
+| 2 | 23301 |
+
+```text
+Inode 402
+
+Direct[0] ──► Storage Block 89310
+Direct[1] ──► Storage Block 14919
+Direct[2] ──► Storage Block 23301
+```
+
+Hvis programmet vil lese fra en bestemt file offset, må kernel først beregne hvilken logical file block som inneholder dataene.
+
+Med `4096-byte` blocks og file offset `9000`:
+
+$$
+\text{Logical Block} =
+\left\lfloor \frac{9000}{4096} \right\rfloor
+= \boxed{2}
+$$
+
+Offseten innenfor blocken blir:
+
+$$
+9000 - (2 \times 4096) = \boxed{808}
+$$
+
+Filesystemet bruker derfor `Direct[2]` i inode 402 og finner storage block 23301. De ønskede dataene begynner 808 bytes inn i denne blocken.
+
+```text
+File Offset 9000
+       │
+       ▼
+Logical Block 2
+       │
+       ▼
+Inode 402
+       │
+       ▼
+Direct[2] = 23301
+       │
+       ▼
+Storage Block 23301
+       │
+       ▼
+Byte Offset 808
+```
+
+Dette viser forskjellen mellom de to oppslagene:
+
+**Pathname lookup** finner inode 402, mens **file block lookup** bruker inode 402 til å finne storage block 23301.
+
+Når filen først er identifisert, trenger ikke filesystemet å følge pathname på nytt for å finne hver enkelt data block.
+
+### Different File Index Structures
+
+Den samme typen oppslag gjennomføres også i FAT og NTFS, men de bruker forskjellige index structures.
+
+| File System | Hvordan finner det data blocks? |
+|---|---|
+| **FAT** | Følger en linked list gjennom FAT-tabellen fra filens start block |
+| **FFS** | Bruker inode med direct og indirect pointers |
+| **NTFS** | Bruker MFT record og extent information |
+
+Directory lookup brukes fortsatt til å identifisere filen. Forskjellen ligger i hvordan filesystemet oversetter logical file blocks til storage blocks etter at filen er funnet.
+
+---
+
+## Open Files and Repeated Access {.semantic-numbered}
+
+### Why Pathname Lookup Is Not Repeated for Every Read
+
+Anta at programmet åpner filen gjennom `open()`:
+
+```c
+int fd = open("/foo/bar/baz", O_RDONLY);
+```
+
+Kernel bruker pathname til å finne filen og oppretter nødvendig informasjon om den åpne filen. Hvis `open()` lykkes, returnerer den en `file descriptor` som processen kan bruke til senere operasjoner.
+
+Kernel sin `open file description` inneholder blant annet **current file offset** og en referanse til den underliggende filen.
+
+```text
+Process
+   │
+   │ fd = 3
+   ▼
+File Descriptor Table
+   │
+   ▼
+Open File Description
+   │
+   ├── File Offset
+   │
+   └── File Reference
+             │
+             ▼
+          Inode 402
+             │
+             ▼
+        File Data Blocks
+```
+
+Når programmet senere kaller:
+
+```c
+read(fd, buffer, 4096);
+```
+
+trenger ikke kernel å slå opp `/foo/bar/baz` fra root på nytt. Den bruker `fd` til å finne den åpne filen, henter gjeldende offset og bruker filens index structure til å finne riktig data block.
+
+Hvis `read()` returnerer 4096 bytes, flyttes file offset tilsvarende fremover. Neste `read()` kan dermed fortsette fra der den forrige sluttet.
+
+**Pathname lookup skjer normalt ved `open()`, mens senere `read()`- og `write()`-operasjoner bruker den eksisterende referansen til filen.**
+
+Dette er en viktig grunn til at det er effektivt å åpne en fil én gang og utføre flere operasjoner gjennom samme file descriptor.
+
+### What Happens During `read()`?
+
+Når en `read()` trenger data fra en block, undersøker kernel om dataene allerede finnes i RAM-cache.
+
+Hvis dataene er cached, kan kernel kopiere de ønskede bytene til programmets buffer uten å lese fra lagringsenheten på nytt.
+
+Hvis dataene ikke er cached, må kernel finne riktig storage block og hente den gjennom storage subsystemet.
+
+```text
+read(fd, buffer, 4096)
+           │
+           ▼
+Find Open File + Offset
+           │
+           ▼
+Find Logical File Block
+           │
+           ▼
+Check Kernel Cache
+      /           \
+     /             \
+ Cache Hit       Cache Miss
+    │                │
+    │                ▼
+    │          Read Storage Block
+    │                │
+    └────────┬───────┘
+             ▼
+      Copy Data to Buffer
+             │
+             ▼
+     Return Bytes Read
+```
+
+Ved en cache miss kan kernel lagre den hentede data blocken i cache, slik at senere reads kan gjenbruke den.
+
+Dette betyr at **file access ikke nødvendigvis fører til fysisk I/O**, selv om filesystemet konseptuelt må finne riktig inode og data block.
+
+De detaljerte mekanismene for caching, buffering og device I/O er gjennomgått i kapitlene 04 og 05.
+
+---
+
+## Caching During Directory Lookup {.semantic-numbered}
+
+### Why Caching Matters
+
+Pathname lookup kan involvere mange metadata- og directory-oppslag. I eksemplet med `/foo/bar/baz` må FFS konseptuelt følge tre directory-nivåer før det finner filens inode.
+
+Hvis kernel måtte hente alle disse strukturene fra storage hver gang et program åpnet en fil, ville selv en liten fil kunne kreve mange disk accesses.
+
+Derfor cacher kernel ofte **inodes, directory data og pathname lookup results**.
+
+Anta at kernel allerede har cached inode 2, root directory, inode 231 og directory `/foo`.
+
+Når programmet åpner `/foo/bar/baz`, kan kernel gjenbruke disse opplysningene og fortsette oppslaget fra `/foo/bar`.
+
+```text
+Path: /foo/bar/baz
+
+Root Inode 2
+     │
+     ▼
+Root Directory          ┐
+     │                  │
+     ▼                  │ Already Cached
+Inode 231               │
+     │                  │
+     ▼                  │
+Directory /foo          ┘
+     │
+     ▼
+Inode 731
+     │
+     ▼
+Directory /foo/bar
+     │
+     ▼
+Inode 402
+```
+
+I denne situasjonen kan de første fire stegene fra lærebokas eksempel fullføres uten nye disk reads.
+
+Hvis også resten av metadataene og file data er cached, kan hele operasjonen gjennomføres uten fysisk disk access.
+
+### Open Files Reduce Lookup Work
+
+Caching og open file structures gir to forskjellige fordeler:
+
+- **Caching:** Gjør at kernel kan gjenbruke nylig leste directory entries, inodes og data blocks.
+- **Open File Structures:** Gjør at kernel ikke trenger å utføre pathname lookup på nytt for hver `read()` eller `write()`.
+
+Anta at et program leser samme fil mange ganger. Etter `open()` kjenner kernel allerede hvilken fil descriptoren refererer til. Når filens inode og data blocks også er cached, kan senere reads gjennomføres med svært få storage-operasjoner.
+
+**Filesystemet bruker altså både caching og åpne filreferanser for å redusere kostnaden ved gjentatt file access.**
+
+---
+
+## Hard Links and File Identity {.semantic-numbered}
+
+En viktig konsekvens av at directories kobler filenames til inumbers, er at **flere filenames kan identifisere samme fil**.
+
+I lærebokas eksempel finnes både `/foo/bar/baz` og `/foo/fie`. De to navnene refererer til samme inode:
+
+```text
+Root /
+   │
+   ▼
+ /foo
+   │
+   ├── fie ───────────┐
+   │                  │
+   └── bar            │
+        │             │
+        └── baz       │
+              │       │
+              ▼       ▼
+               Inode 402
+                   │
+                   ▼
+               File Data
+```
+
+Dette er et eksempel på `hard links`. De to directory entries har forskjellige filenames, men begge inneholder inumber 402.
+
+Når programmet åpner `/foo/fie`, følger kernel en annen pathname enn for `/foo/bar/baz`:
+
+```text
+Path: /foo/fie
+
+Root Inode 2
+     │
+     ▼
+Root Directory
+     │
+     │ foo → 231
+     ▼
+Inode 231
+     │
+     ▼
+Directory /foo
+     │
+     │ fie → 402
+     ▼
+Inode 402
+     │
+     ▼
+Same File Data
+```
+
+Kernel ender på den samme inode 402 og får dermed tilgang til de samme data blocks: 89310, 14919 og 23301.
+
+**Hard links gir forskjellige paths til samme underliggende fil.** Filens innhold kopieres ikke, og endringer gjort gjennom det ene navnet blir synlige gjennom det andre.
+
+Dette viser hvorfor det er viktig å skille mellom filename og file identity. Pathname brukes til å finne filen, men filens inumber bestemmer hvilken underliggende fil kernel faktisk arbeider med.
+
+---
+
+## Putting It All Together {.semantic-numbered}
+
+Vi kan samle hele forløpet fra et program åpner en fil til det mottar dataene:
+
+```text
+Application
+open("/foo/bar/baz", O_RDONLY)
+             │
+             ▼
+       Pathname Lookup
+             │
+             ▼
+   Directory Entries
+   Filename → Inumber
+             │
+             ▼
+         Inode 402
+             │
+             ▼
+    Open File Description
+             │
+             ▼
+           fd = 3
+             │
+             ▼
+   read(fd, buffer, ...)
+             │
+             ▼
+      Current File Offset
+             │
+             ▼
+     Logical File Block
+             │
+             ▼
+      Inode Block Pointer
+             │
+             ▼
+       Kernel Cache
+       /          \
+      ▼            ▼
+  Cache Hit     Cache Miss
+      │            │
+      │            ▼
+      │       Storage Read
+      │            │
+      └──────┬─────┘
+             ▼
+   Copy Data to User Buffer
+             │
+             ▼
+       Return to Program
+```
+
+En vellykket `open()` gir processen en file descriptor som refererer til den åpne filen. Ved `read()` bruker kernel denne referansen og gjeldende file offset til å finne riktig data block. Dataene hentes enten fra cache eller fra storage og kopieres deretter til programmets buffer.
+
+Den samme grunnleggende sammenhengen gjelder også ved `write()`, men da går dataene fra programmet til kernel. Filesystemet må sørge for at de oppdaterte dataene og nødvendig metadata blir lagret korrekt. Selve writen kan først bli bufret i RAM, slik at programmet trenger `fsync()` dersom det må sikre at endringene er durable.
+
+**File access er dermed et samarbeid mellom flere mekanismer: Directory lookup finner filens identity, index structure finner data blocks, file descriptors gjør gjentatt tilgang effektiv, og caching reduserer behovet for fysisk storage I/O.**
+
+Dette er den sentrale sammenhengen mellom filesystem abstraction, filesystem implementation og de faktiske `read()`- og `write()`-operasjonene som programmer bruker.

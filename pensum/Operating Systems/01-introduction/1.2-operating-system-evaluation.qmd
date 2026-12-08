@@ -1,0 +1,1016 @@
+---
+title: "Operating System Evaluation"
+---
+
+## Operating System Evaluation {.semantic-numbered}
+
+Når vi vet **hva et operating system gjør**, blir neste spørsmål:
+
+> Hvordan vurderer vi om én OS-design er bedre enn en annen?
+
+Boka trekker frem fem sentrale kriterier:
+
+| Kriterium | Hovedspørsmål |
+|---|---|
+| **Reliability & Availability** | Gjør systemet det vi ønsker, og hvor ofte er det usable? |
+| **Security** | Kan systemet kompromitteres av en attacker? |
+| **Portability** | Kan systemet flyttes til ny hardware uten å måtte skrives om? |
+| **Performance** | Er systemet responsivt og effektivt, eller introduserer OS-et for mye overhead? |
+| **Adoption** | Hvor mange users, applications og hardware platforms støtter systemet? |
+
+Disse må ofte balanseres mot hverandre.
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+[Design tradeoff]{.term} — En forbedring langs én dimensjon kan ha en kostnad langs en annen.
+:::
+
+![Operating System Evaluation](images/OS-Design.png){#fig-os-evaluation width=95% fig-align="center"}
+
+---
+
+## Reliability and Availability {.semantic-numbered}
+
+### Reliability
+
+[Reliability]{.term} — Hvorvidt systemet **gjør det det er designet til å gjøre**.
+
+Reliability er krevende for operating systems fordi OS-et kjører i et miljø hvor både bugs og malicious code kan forsøke å utnytte feil i systemet.
+
+```text
+Applications
+     ↑
+Operating System
+     ↑
+Hardware
+```
+
+En feil i operating system kan påvirke hele systemet, ikke bare én application.
+
+### Why Reliability Is Difficult
+
+Vanlig software-testing fokuserer ofte på de vanligste execution paths.
+
+For et operating system er dette ikke nok.
+
+En attacker kan bevisst forsøke å trigge en svært sjelden code path dersom den inneholder en vulnerability.
+
+```text
+Rare vulnerability
+       ↓
+Attacker deliberately triggers it
+       ↓
+Rare code path executes
+       ↓
+System may be compromised
+```
+
+Selv uten attackers kan svært sjeldne corner cases bli relevante.
+
+Hvis et operating system brukes av millioner av users, vil selv hendelser med ekstremt lav sannsynlighet før eller senere forekomme.
+
+> For et reliable operating system må også sjeldne execution paths fungere korrekt.
+
+---
+
+### Availability
+
+`Availability` — Prosentandelen av tiden systemet er **usable**.
+
+Reliability og availability er nært knyttet, men betyr ikke det samme.
+
+| Situasjon | Reliability | Availability |
+|---|---|---|
+| OS crasher ofte og mister user data | Lav | Lav |
+| OS crasher ofte, men mister aldri work og kan ikke subverteres | Høy | Lav |
+| OS er kompromittert, men fortsetter å se ut som det fungerer | Lav | Høy |
+
+Et kompromittert system kan altså være **available**, samtidig som det ikke lenger er **reliable**.
+
+---
+
+### MTTF and MTTR
+
+Availability påvirkes hovedsakelig av to faktorer.
+
+`Mean Time To Failure (MTTF)` — Gjennomsnittlig tid systemet fungerer før en failure oppstår.
+
+```text
+MTTF ↑
+→ failures happen less often
+```
+
+`Mean Time To Repair (MTTR)` — Gjennomsnittlig tid det tar å få systemet tilbake til en working state etter en failure.
+
+Dette kan for eksempel inkludere tiden det tar å reboot systemet.
+
+```text
+MTTR ↓
+→ system recovers faster
+```
+
+Availability kan dermed forbedres ved å:
+
+```text
+increase MTTF
+     and/or
+decrease MTTR
+        ↓
+higher Availability
+```
+
+Altså:
+
+```text
+fail less often
+      +
+recover faster
+```
+
+---
+
+### Precise Abstractions
+
+Operating-system abstractions kan noen ganger virke unødvendig rigid og formal.
+
+Ifølge boka er dette bevisst.
+
+```text
+Precise Abstraction
+        ↓
+Well-defined Behavior
+        ↓
+Programs know what to expect
+        ↓
+Reliable Systems
+```
+
+Bare **precise abstractions** gir et godt grunnlag for å bygge reliable og available systems.
+
+::: {.callout-important .semantic-information}
+## Viktig skille
+
+**Reliability**
+: Gjør systemet det det er designet til å gjøre?
+
+**Availability**
+: Hvor stor andel av tiden er systemet usable?
+
+**MTTF ↑**
+: Systemet feiler sjeldnere.
+
+**MTTR ↓**
+: Systemet kommer raskere tilbake etter failure.
+:::
+
+---
+
+## Security {.semantic-numbered}
+
+`Security` — Operating system skal være designet slik at det er vanskelig for en malicious attacker å kompromittere systemet.
+
+Ingen useful computer kan forventes å være perfekt secure.
+
+Et komplekst system kan angripes gjennom flere steder:
+
+```text
+Software Bugs
+Hardware
+Administrators
+OS Developers
+Applications
+```
+
+En software bug kan inneholde en vulnerability, hardware kan manipuleres, en administrator kan misbruke credentials, og en developer kan i prinsippet introdusere en backdoor.
+
+Målet er derfor ikke å anta at vulnerabilities aldri eksisterer.
+
+OS-et må designes slik at de er vanskelige å utnytte og at skaden begrenses.
+
+---
+
+### Fault Isolation
+
+`Fault isolation` er en viktig security mechanism.
+
+Third-party applications skal ikke automatisk få kontroll over resten av systemet.
+
+```text
+Application
+     │
+     X
+     │
+Other Applications / OS
+```
+
+For eksempel skal det å installere en vanlig application ikke gi denne applicationen mulighet til å ta kontroll over operating system.
+
+Dette kobler Security direkte til OS-rollen som `Referee`.
+
+---
+
+### Viruses and Keyloggers
+
+Boka bruker `computer virus` som et eksempel på malicious software.
+
+Et computer virus er programkode som modifiserer et operating system eller en application for å spre seg mellom computers uten computer owner sin permission eller knowledge.
+
+Når malicious software først får kontroll kan den blant annet få tilgang til:
+
+```text
+system resources
+stored data
+private information
+```
+
+Et konkret eksempel er en `keylogger`.
+
+En keylogger kan modifisere systemet slik at den registrerer brukerens keystrokes og sender dem til en attacker.
+
+Dette kan avsløre:
+
+```text
+passwords
+bank account numbers
+private information
+```
+
+---
+
+### Isolated Execution
+
+Fault isolation kan også brukes når systemet skal kjøre untrusted code.
+
+Tenk for eksempel på et email attachment som kan inneholde malicious code.
+
+Hvis OS-et kan kjøre attachmentet i et isolated environment med begrensede capabilities:
+
+```text
+Untrusted Code
+      ↓
+Isolated Execution Environment
+      ↓
+Limited Capabilities
+```
+
+kan malicious code forhindres fra å skade resten av systemet.
+
+---
+
+### Isolation Is Not Enough
+
+Et system kan ikke bare isolere alle applications fullstendig.
+
+Applications og users må også kunne samarbeide.
+
+Eksempler:
+
+```text
+cut and paste between applications
+share files on disk
+communicate over a network
+share data between users
+```
+
+Operating system må derfor balansere:
+
+```text
+Isolation
+    +
+Controlled Sharing
+```
+
+Dette er grunnen til at security krever mer enn bare fault isolation.
+
+---
+
+### Security Policy and Enforcement
+
+Et secure operating system trenger både:
+
+```text
+Security Policy
+       +
+Enforcement Mechanism
+```
+
+`Security policy` — Definerer **hva som er tillatt**.
+
+For eksempel:
+
+```text
+Who can access this file?
+Who can modify this data?
+Who can perform this operation?
+```
+
+`Enforcement` — Hvordan operating system sørger for at policy faktisk blir fulgt.
+
+```text
+Policy
+→ User A may read file.txt
+
+Enforcement
+→ OS checks User A's permission
+```
+
+Forskjellen kan oppsummeres slik:
+
+| Begrep | Spørsmål |
+|---|---|
+| **Security Policy** | Hva er tillatt? |
+| **Enforcement** | Hvordan håndheves regelen? |
+
+Attackers kan utnytte feil i begge.
+
+```text
+Incorrect Policy
+→ attacker is given access that should have been forbidden
+
+Broken Enforcement
+→ correct policy exists, but attacker bypasses it
+```
+
+::: {.callout-important .semantic-information}
+## Viktig å forstå
+
+Et secure OS må både:
+
+1. hindre **unauthorized access**
+2. tillate **authorized sharing**
+
+Derfor trenger operating system både en **security policy** og mekanismer som **enforcer** den.
+:::
+
+---
+
+## Portability {.semantic-numbered}
+
+`Portability` — Hvor enkelt operating system og applications kan fortsette å fungere når hardware og systemet rundt dem endres.
+
+Operating systems er blant de mest komplekse software systems som finnes.
+
+Det er derfor upraktisk å skrive et helt nytt OS hver gang ny hardware utvikles.
+
+```text
+Existing OS
+     ↓
+New Hardware
+     ↓
+Port existing OS
+
+instead of
+
+Rewrite entire OS
+```
+
+Successful operating systems har derfor ofte en levetid på flere tiår.
+
+For eksempel ble senere Microsoft Windows-systemer bygget videre på arbeid som startet med Windows NT på slutten av 1980-tallet, mens iOS ble utviklet fra MacOS X code base.
+
+---
+
+### Future-Proofing
+
+Et long-lived operating system må kunne støtte:
+
+```text
+Applications not yet written
+            +
+Hardware not yet invented
+```
+
+Dette gjør `future-proofing` viktig.
+
+Boka bruker MS-DOS som eksempel.
+
+MS-DOS ble designet med en assumption om at personal computers aldri ville trenge mer enn omtrent:
+
+```text
+640 KB memory
+```
+
+Dette virket rimelig i 1981, men ble senere en alvorlig limitation.
+
+> OS-design bør unngå unødvendige assumptions om dagens hardware limits.
+
+---
+
+### Abstract Virtual Machine
+
+For å gjøre applications portable tilbyr operating system et standardisert interface kalt:
+
+`Abstract Virtual Machine (AVM)`
+
+```text
+Application
+     ↑
+Abstract Virtual Machine
+     ↑
+Operating System
+     ↑
+Hardware
+```
+
+AVM er environmentet operating system presenterer til applications.
+
+Boka beskriver tre sentrale deler:
+
+1. `Application Programming Interface (API)`
+2. `Memory Access Model`
+3. `Legal Instructions`
+
+---
+
+#### Application Programming Interface
+
+`Application Programming Interface (API)` — Listen av function calls operating system tilbyr applications.
+
+```text
+Application
+     ↑
+API
+     ↑
+Operating System
+```
+
+Application programmeres mot API-et i stedet for direkte mot OS implementation eller physical hardware.
+
+Et godt AVM fungerer derfor som et **fixed point**:
+
+```text
+Applications can evolve
+          ↑
+         AVM
+          ↓
+OS and Hardware can evolve
+```
+
+Application og hardware kan dermed endres mer uavhengig av hverandre.
+
+Boka sammenligner dette med Internet Protocol:
+
+```text
+Applications
+     ↑
+IP
+     ↑
+Different Network Technologies
+```
+
+Email og web applications trenger ikke endres bare fordi den underliggende network technology går fra for eksempel Ethernet til WiFi eller optical networks.
+
+---
+
+#### Memory Access Model
+
+AVM definerer også hvordan application får tilgang til memory.
+
+Application trenger ikke arbeide direkte med physical memory.
+
+```text
+Application
+     ↑
+Memory Access Model
+     ↑
+Operating System
+     ↑
+Physical Memory
+```
+
+Hvordan dette implementeres kommer senere når vi lærer om address translation og virtual memory.
+
+---
+
+#### Legal Instructions
+
+AVM bestemmer også hvilke processor instructions applications har lov til å utføre.
+
+Noen instructions må bare kunne utføres av operating system.
+
+```text
+Application
+→ restricted execution
+
+Operating System
+→ privileged operations
+```
+
+En vanlig application skal for eksempel ikke selv kunne endre om processor kjører trusted operating-system code eller untrusted application code.
+
+Dette blir sentralt i Chapter 2:
+
+```text
+User Mode
+Kernel Mode
+Mode Transfer
+```
+
+---
+
+### Hardware Abstraction Layer
+
+Operating system trenger også selv å være portable.
+
+For dette brukes en:
+
+`Hardware Abstraction Layer (HAL)`
+
+```text
+Operating System
+       ↑
+HAL
+       ↑
+Physical Hardware
+```
+
+HAL skjuler hardware-specific details fra resten av operating system.
+
+Dermed kan store deler av OS-et implementeres uavhengig av den konkrete hardware platformen.
+
+---
+
+### AVM vs. HAL
+
+AVM og HAL har lignende mål: begge skjuler hardware-specific details.
+
+Forskjellen er **hvem abstractionen er laget for**.
+
+| | AVM | HAL |
+|---|---|---|
+| Fullt navn | Abstract Virtual Machine | Hardware Abstraction Layer |
+| Brukes av | Applications | Operating System |
+| Ligger mellom | Application ↔ OS | OS ↔ Hardware |
+| Abstraction | Restricted, virtualized og high-level | Nærmere actual hardware |
+
+```text
+Application
+     ↑
+    AVM
+     ↑
+Operating System
+     ↑
+    HAL
+     ↑
+Hardware
+```
+
+AVM må gjøre mer enn HAL.
+
+Applications kjører i et restricted og virtualized environment og trenger high-level common services.
+
+Operating system trenger derimot en procedural abstraction som ligger nærmere actual hardware.
+
+::: {.callout-important .semantic-information}
+## AVM vs. HAL
+
+```text
+Application
+    ↑
+   AVM
+    ↑
+Operating System
+    ↑
+   HAL
+    ↑
+Hardware
+```
+
+**AVM** → interface operating system presenterer til applications.
+
+**HAL** → interface operating system bruker for å skjule hardware-specific details.
+:::
+
+Linux er et eksempel boka trekker frem på et highly portable operating system. UNIX og senere Linux ble designet med portability og convenient programming abstractions som viktige egenskaper.
+
+---
+
+## Performance {.semantic-numbered}
+
+`Performance` er ikke én enkelt størrelse.
+
+Operating-system performance kan måles på flere forskjellige måter:
+
+| Metric | Betydning |
+|---|---|
+| **Overhead** | Ekstra resource cost ved å implementere en abstraction |
+| **Efficiency** | Hvor lite overhead abstractionen introduserer |
+| **Fairness** | Hvordan resources fordeles mellom applications/users |
+| **Response Time** | Hvor lang tid én task bruker |
+| **Throughput** | Hvor mange tasks systemet fullfører per tidsenhet |
+| **Predictability** | Hvor consistent performance er over tid |
+
+---
+
+### Overhead and Efficiency
+
+`Overhead` — Den ekstra resource cost-en operating system introduserer når det implementerer en abstraction.
+
+```text
+Application Work
+       +
+OS Overhead
+       =
+Total Resource Cost
+```
+
+`Efficiency` — Fraværet av unødvendig overhead.
+
+En måte å vurdere overhead på er å spørre:
+
+> Hvor mye raskere ville application vært dersom den kunne kjørt direkte på hardware uten operating-system abstraction?
+
+```text
+Overhead ↑
+→ Efficiency ↓
+
+Overhead ↓
+→ Efficiency ↑
+```
+
+Operating-system abstractions introduserer altså en cost, men gir samtidig viktige egenskaper som:
+
+```text
+resource sharing
+isolation
+security
+portability
+```
+
+---
+
+### Fairness
+
+Operating system må fordele begrensede resources mellom flere users og applications.
+
+`Fairness` handler om hvordan denne fordelingen gjøres.
+
+```text
+Application A ─┐
+Application B ─┼── Operating System ── Shared Resources
+Application C ─┘
+```
+
+Et sentralt spørsmål er:
+
+> Skal alle få like mye, eller skal enkelte tasks få preferential treatment?
+
+Noen tasks kan for eksempel ha høyere `priority` enn andre.
+
+Fairness betyr derfor ikke nødvendigvis at alle alltid får nøyaktig samme mengde resources.
+
+---
+
+### Response Time
+
+`Response time`, også kalt `delay`, er tiden fra en task starter til den er ferdig.
+
+```text
+Task Starts
+     │
+     │ Response Time
+     │
+     ▼
+Task Completes
+```
+
+Et synlig eksempel på desktop computers er tiden mellom:
+
+```text
+User moves mouse
+        ↓
+Pointer moves on screen
+```
+
+Et system med dårlig response time kan oppleves unusable selv om det totalt sett utfører mye arbeid.
+
+---
+
+### Throughput
+
+`Throughput` — Raten systemet fullfører tasks med.
+
+```text
+Throughput =
+Completed Tasks / Time
+```
+
+Forskjellen mellom response time og throughput er viktig:
+
+```text
+Response Time
+→ hvor lang tid én task tar
+
+Throughput
+→ hvor mange tasks som fullføres per tidsenhet
+```
+
+En design som forbedrer response time trenger ikke nødvendigvis forbedre throughput, og motsatt.
+
+---
+
+### Predictability
+
+`Performance predictability` — Hvor consistent systemets performance er over tid.
+
+Boka sammenligner to systems:
+
+```text
+System A
+→ usually instant
+→ 1% of the time: 10 seconds
+
+System B
+→ always: 0.1 seconds
+```
+
+Begge kan ha omtrent samme average response time.
+
+System B er likevel mer predictable.
+
+For users kan dette være viktigere enn best mulig average performance.
+
+```text
+Consistent Response Time
+          ↓
+Predictable System
+```
+
+---
+
+### Performance Metrics Are Tradeoffs
+
+Boka bruker trafikk som analogi.
+
+Hvis bare én bil fantes på veien:
+
+```text
+No traffic lights
+No stop signs
+No coordination
+        ↓
+Very low overhead
+```
+
+Når mange biler deler veien trengs coordination:
+
+```text
+Traffic Lights
+Stop Signs
+Shared Roads
+```
+
+Dette introduserer overhead for hver enkelt bil, men gjør resource sharing mulig.
+
+På samme måte introduserer operating system overhead for å kunne tilby:
+
+```text
+sharing
+isolation
+fairness
+coordination
+```
+
+Boka bruker også carpooling og mass transit for å vise at en løsning kan påvirke response time, throughput, fairness og predictability forskjellig.
+
+---
+
+## Adoption {.semantic-numbered}
+
+Et technically godt operating system blir ikke nødvendigvis widely adopted.
+
+`Network effect` — Verdien av en technology avhenger ikke bare av dens egne egenskaper, men også av hvor mange andre som bruker den.
+
+For operating systems oppstår en selvforsterkende cycle:
+
+```text
+More Users
+    ↓
+More Applications
+    ↓
+More Hardware Support
+    ↓
+Platform becomes more attractive
+    ↓
+More Users
+```
+
+Application developers og hardware manufacturers fokuserer ofte på platforms med mange users.
+
+Users foretrekker samtidig platforms med gode applications og billig eller godt støttet hardware.
+
+---
+
+### Designing for the Network Effect
+
+Et operating system kan gjøre adoption enklere ved å:
+
+- støtte new hardware
+- gjøre applications portable mellom versions
+- tilby stable interfaces
+
+Dette reduserer cost-en ved å bli med i ecosystemet.
+
+---
+
+### Open vs. Proprietary Systems
+
+Boka diskuterer også forskjellen mellom `open` og `proprietary` systems.
+
+| | Open System | Proprietary System |
+|---|---|---|
+| Source code | Public | Controlled by provider |
+| Changes | Kan gjøres av flere | Kontrolleres av én provider/company |
+| Eksempel | Linux | Windows, MacOS |
+
+Et `open system` gjør source code tilgjengelig slik at den kan inspiseres og endres.
+
+Et `proprietary system` kontrolleres av én provider som kan endre systemet etter behov.
+
+Ingen av modellene er automatisk bedre for adoption.
+
+---
+
+### Standards and Compatibility
+
+Open systems bruker ofte standardized APIs.
+
+Dette kan gi application developers trygghet for at interfaces ikke endres tilfeldig.
+
+```text
+Stable Standard
+      ↓
+Stable API
+      ↓
+Applications remain compatible
+```
+
+Men standards kan også gjøre det vanskeligere å introdusere nye features raskt.
+
+```text
+Stability
+    ↔
+Rapid Change
+```
+
+Open systems kan også splitte seg i flere incompatible versions, noe som kan svekke network effect.
+
+Proprietary systems kan lettere kontrollere hardware/software interaction, men dersom systemet begrenses til én hardware platform kan dette også begrense ecosystemet.
+
+Bokas hovedpoeng er:
+
+> Verken open eller proprietary systems er intrinsically best for adoption.
+
+---
+
+### Commercial Pressure
+
+Operating-system interfaces påvirkes ikke bare av technical considerations.
+
+Det finnes også commercial incentives.
+
+Det kan være fordelaktig å gjøre det enkelt å porte existing applications **til** et nytt operating system.
+
+Samtidig kan en provider ha et incentive til å gjøre det vanskeligere å porte applications **bort fra** platformen.
+
+Dette er en av grunnene til at real operating-system APIs ikke alltid er like clean eller uniform som idealiserte design principles skulle tilsi.
+
+---
+
+## Design Tradeoffs {.semantic-numbered}
+
+De forskjellige evaluation criteria kan ikke alltid maksimeres samtidig.
+
+```text
+Reliability
+Security
+Portability
+Performance
+Adoption
+      ↓
+must be balanced
+```
+
+Dette betyr at operating-system design ofte innebærer `tradeoffs`.
+
+Boka avslutter 1.2 med et konkret eksempel på en tradeoff mellom:
+
+```text
+Performance
+     ↔
+Complexity / Reliability
+```
+
+---
+
+### One Instruction Optimization
+
+Et research operating system fra slutten av 1980-tallet brukte et `type-safe language` for å redusere programmer errors.
+
+De mest performance-critical delene av systemet ble likevel skrevet i assembly.
+
+I én frequently used routine fant developers en optimization som sparte:
+
+```text
+one instruction
+```
+
+Problemet var at optimizationen bare fungerte så lenge operating system ikke vokste forbi en bestemt size.
+
+På tidspunktet var systemet langt unna denne grensen.
+
+Flere år senere:
+
+```text
+Operating System grows
+        ↓
+Hidden assumption becomes false
+        ↓
+System crashes unpredictably
+        ↓
+Weeks of debugging
+```
+
+Da problemet først ble funnet var fix-en enkel.
+
+Men den opprinnelige optimizationen hadde spart bare én instruction og samtidig introdusert en skjult reliability risk.
+
+Bokas spørsmål er derfor:
+
+> Var den lille performance improvement verdt den ekstra complexity og risikoen?
+
+Dette er kjernen i `design tradeoffs`.
+
+---
+
+## Main Idea {.semantic-numbered}
+
+Et operating system kan ikke vurderes ut fra bare én egenskap.
+
+```text
+Reliability & Availability
+Security
+Portability
+Performance
+Adoption
+        ↓
+Operating System Evaluation
+```
+
+En OS-design må balansere alle disse.
+
+```text
+Improvement in one dimension
+             ↓
+may introduce a cost
+             ↓
+in another dimension
+```
+
+::: {.callout-important .semantic-information}
+## Viktig å huske
+
+**Reliability**
+: Gjør systemet det det er designet til å gjøre?
+
+**Availability**
+: Hvor stor andel av tiden er systemet usable?
+
+**MTTF**
+: Mean Time To Failure. Høyere er bedre.
+
+**MTTR**
+: Mean Time To Repair. Lavere er bedre.
+
+**Security Policy**
+: Definerer hva som er tillatt.
+
+**Enforcement**
+: Sørger for at policy faktisk følges.
+
+**AVM**
+: Interface operating system presenterer til applications.
+
+**HAL**
+: Abstraction operating system bruker mot hardware.
+
+**Overhead**
+: Ekstra resource cost introdusert av en abstraction.
+
+**Fairness**
+: Hvordan shared resources fordeles.
+
+**Response Time**
+: Hvor lang tid én task tar.
+
+**Throughput**
+: Hvor mange tasks som fullføres per tidsenhet.
+
+**Predictability**
+: Hvor consistent performance er.
+
+**Network Effect**
+: En platform blir mer attraktiv når flere users, applications og hardware vendors støtter den.
+
+**Design Tradeoff**
+: En forbedring på ett område kan introdusere en kostnad på et annet.
+:::

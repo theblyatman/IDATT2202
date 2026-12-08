@@ -1,0 +1,549 @@
+
+---
+title: "File System API"
+toc-depth: 3
+---
+
+## The Unix File System API {.semantic-numbered}
+
+Et `file system` lar programmer arbeide med filer gjennom navn og logiske posisjoner, uten å kjenne den fysiske plasseringen på storage. For at et program skal kunne bruke en fil, trenger det likevel operasjoner for å opprette, åpne, lese, skrive og slette den. Unix tilbyr disse operasjonene gjennom et **File System API**.
+
+De fleste operasjonene utføres gjennom `system calls`. Programmet kjører i `user space` og bruker C-funksjoner som `open()`, `read()` og `write()`. Disse går normalt gjennom `libc` til kernel, som kontrollerer tilgangen til filen og utfører operasjonen.
+
+```text
+C Program (User Space)
+    │
+    │ open(), read(), write(), close()
+    ▼
+C Library / System Call Interface
+    │
+    ▼
+Kernel
+    ├── Find the file
+    ├── Check permissions
+    ├── Track open files and offsets
+    └── Read or update file data
+              │
+              ▼
+           File System
+```
+
+API-et kan deles inn i tre hovedtyper operasjoner:
+
+| Type | Operasjoner | Formål |
+|---|---|---|
+| **File management** | `creat()`, `link()`, `unlink()`, `mkdir()`, `rmdir()` | Opprette og fjerne filer, navn og directories |
+| **Opening and accessing files** | `open()`, `close()`, `read()`, `write()`, `lseek()` | Åpne filer og arbeide med innholdet |
+| **Other access mechanisms** | `mmap()`, `munmap()`, `fsync()` | Mappe filer til memory og synkronisere lagrede endringer |
+
+Det sentrale skillet er at **programmet bruker filenames for å finne filer, men file descriptors for å arbeide med filer som allerede er åpnet**. Dermed trenger ikke kernel å utføre en fullstendig pathname lookup hver gang programmet skal lese eller skrive.
+
+---
+
+## Opening Files and File Descriptors {.semantic-numbered}
+
+### `open()`: From Path to File Descriptor
+
+Før et program kan lese eller skrive en vanlig fil, åpner det den normalt med `open()`. Programmet oppgir en `path` og hvordan filen skal brukes. Kernel finner filen, kontrollerer nødvendige permissions og oppretter informasjon om den åpne filen.
+
+```c
+#include <fcntl.h>
+
+int fd = open("notes.txt", O_RDONLY);
+```
+
+Her betyr `O_RDONLY` at filen åpnes for lesing. Hvis operasjonen lykkes, returnerer `open()` en **file descriptor**. Hvis den feiler, returneres `-1`, og `errno` angir årsaken.
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+`File Descriptor (fd)` — Et ikke-negativt heltall som en process bruker for å referere til en åpen fil eller en annen I/O-resource. Tallet er en indeks i processens **file descriptor table**, ikke en adresse på disk.
+:::
+
+```text
+Process                          Kernel
+
+open("notes.txt", O_RDONLY)
+          │
+          ▼
+       fd = 3 ───────────► Open File Description
+                                  │
+                                  ▼
+                              notes.txt
+```
+
+File descriptors `0`, `1` og `2` brukes normalt til `stdin`, `stdout` og `stderr`. Derfor får den første filen et enkelt program åpner, ofte `fd = 3`. Dette er ikke garantert, siden kernel velger en ledig descriptor.
+
+**Hvorfor bruker vi file descriptors?** Når `open()` har funnet filen, trenger ikke programmet sende filnavnet på nytt ved hver operasjon. Kernel kan bruke `fd` til å finne den åpne filen direkte. Samtidig kan kernel lagre hvilken posisjon i filen programmet har kommet til.
+
+### Opening Modes, Flags and Permissions
+
+`open()` bruker `flags` til å bestemme hvordan filen skal åpnes, og hva som skal skje hvis den allerede finnes eller mangler.
+
+| Flag | Betydning |
+|---|---|
+| `O_RDONLY` | Åpne filen for lesing |
+| `O_WRONLY` | Åpne filen for skriving |
+| `O_RDWR` | Åpne for både lesing og skriving |
+| `O_CREAT` | Opprett filen hvis den ikke finnes |
+| `O_EXCL` | Sammen med `O_CREAT`: feile hvis filen allerede finnes |
+| `O_TRUNC` | Tøm en eksisterende regular file ved åpning for skriving |
+| `O_APPEND` | Legg hver skriveoperasjon til slutten av filen |
+
+Flags kan kombineres med `|` (bitwise OR):
+
+```c
+int fd = open("notes.txt", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+```
+
+Dette betyr at programmet åpner `notes.txt` for skriving. Hvis filen ikke finnes, blir den opprettet. Hvis den allerede finnes, blir innholdet tømt fordi vi brukte `O_TRUNC`.
+
+Det tredje argumentet, `0644`, angir ønskede permissions **hvis en ny fil opprettes**. Tallet er skrevet i octal og betyr at owner kan lese og skrive, mens group og others kan lese. Processens `umask` kan begrense disse rettighetene.
+
+```text
+open(path, flags, mode)
+          │
+          ▼
+    Kernel checks path
+    and access permissions
+          │
+          ├── Success → returns fd
+          │
+          └── Error   → returns -1
+```
+
+**`mode` endrer ikke permissions til en eksisterende fil.** Det brukes ved opprettelse. Det er også viktig å være forsiktig med `O_TRUNC`, siden et vellykket kall kan fjerne eksisterende filinnhold.
+
+### Why Combine Open and Create?
+
+Det kan virke naturlig å først sjekke om en fil finnes, deretter opprette den og til slutt åpne den. Problemet er at en annen process kan endre filesystemet mellom disse operasjonene.
+
+```text
+Process A                         Process B
+
+Check: "data.txt" does not exist
+       │
+       │                           Create "data.txt"
+       │                                  │
+       ▼                                  ▼
+Create "data.txt"  ─────────────►  Already exists!
+```
+
+Dette er en `race condition`. Resultatet avhenger av når de to processene utfører operasjonene. En sjekk som var riktig på ett tidspunkt, trenger ikke fortsatt være riktig når programmet skal bruke resultatet. Dette kalles et **Time-of-Check to Time-of-Use (TOCTOU)**-problem.
+
+Unix lar derfor programmet kombinere kontroll, opprettelse og åpning i samme `open()`-kall:
+
+```c
+int fd = open("data.txt", O_WRONLY | O_CREAT | O_EXCL, 0600);
+```
+
+Med `O_CREAT | O_EXCL` vil kernel **opprette filen bare hvis navnet ikke allerede finnes**, som én atomisk create-operasjon. Hvis filen finnes, feiler kallet i stedet for å åpne eller overskrive den.
+
+Dette er en viktig grunn til at `open()` har flere flags, i stedet for at programmet alltid må gjøre separate system calls for å sjekke, opprette og åpne filer.
+
+### How Kernel Tracks Open Files
+
+Når `open()` lykkes, holder kernel oversikt over den åpne filen. Det er nyttig å skille mellom tre nivåer:
+
+- **File Descriptor Table:** Processens tabell som kobler `fd`-verdier til åpne filer.
+- **Open File Description:** Kernel-state for én åpning, blant annet access mode og current file offset.
+- **File Metadata:** Informasjon om den underliggende filen, som størrelse, permissions og hvor dataene ligger.
+
+```text
+Process                            Kernel
+
+File Descriptor Table       Open File Description
+┌─────┬────────────┐         ┌─────────────────────┐
+│  3  │ reference ─┼────────►│ Offset = 0          │
+└─────┴────────────┘         │ Access = read-only  │
+                             └──────────┬──────────┘
+                                        ▼
+                                  Underlying File
+```
+
+`File Offset` — Posisjonen i en åpen fil der neste vanlige `read()` eller `write()` starter. For en ny åpning starter offset normalt på `0`.
+
+To separate `open()`-kall på samme fil gir normalt hver sin open file description, med egen file offset. Men hvis en process kopierer en descriptor med `dup()` eller oppretter en child med `fork()`, kan flere descriptors referere til **samme open file description og dermed dele offset**.
+
+Dette forklarer hvorfor filen, filnavnet, file descriptoren og open file description er forskjellige ting.
+
+---
+
+## Reading, Writing and File Offsets {.semantic-numbered}
+
+### `read()`: From File to Application Buffer
+
+`read()` ber kernel om å lese data fra en åpen fil og kopiere dem inn i en buffer i processens memory.
+
+```c
+#include <unistd.h>
+
+char buffer[100];
+ssize_t n = read(fd, buffer, sizeof(buffer));
+```
+
+Funksjonen har tre argumenter:
+
+| Argument | Betydning |
+|---|---|
+| `fd` | Hvilken åpen fil programmet vil lese fra |
+| `buffer` | Hvor dataene skal legges i processens memory |
+| `count` | Maksimalt antall bytes som skal leses |
+
+Kernel bruker file descriptoren til å finne den åpne filen og dens current offset. Deretter sørger den for at de aktuelle dataene kopieres til application-bufferen. Hvis dataene ikke finnes i RAM, kan kernel måtte hente dem fra storage først.
+
+```text
+Application
+read(fd, buffer, 100)
+          │
+          ▼
+Kernel finds open file
+and current offset
+          │
+          ▼
+Read file data
+          │
+          ▼
+Copy bytes to application buffer
+          │
+          ▼
+Return number of bytes read
+```
+
+`read()` returnerer en verdi av typen `ssize_t`:
+
+| Return value | Betydning |
+|---|---|
+| `n > 0` | Antall bytes som faktisk ble lest |
+| `n == 0` | End of File (`EOF`) for en regular file |
+| `n == -1` | Operasjonen feilet |
+
+En viktig detalj er at `read(fd, buffer, 100)` betyr **les opptil 100 bytes**, ikke at nøyaktig 100 bytes alltid returneres. Hvis filen bare har 20 bytes igjen, vil lesingen normalt returnere `20`.
+
+`read()` legger heller ikke automatisk til `\0` i bufferen. Hvis dataene skal brukes som en C-string, må programmet selv sørge for at det finnes plass til en nullterminator.
+
+### `write()`: From Application Buffer to File
+
+`write()` gjør det motsatte: Programmet sender bytes fra sin egen memory til kernel for å skrive dem til en åpen fil.
+
+```c
+const char message[] = "Hello\n";
+ssize_t n = write(fd, message, 6);
+```
+
+Den faktiske POSIX-signaturen er:
+
+```c
+ssize_t write(int fd, const void *buf, size_t count);
+```
+
+Her forteller `fd` hvilken fil det gjelder, `buf` peker til dataene som skal skrives, og `count` er antallet bytes programmet ønsker å skrive.
+
+```text
+Application Buffer
+       │
+       │ write(fd, data, size)
+       ▼
+Kernel
+       │
+       ├── Find open file
+       ├── Use current offset
+       └── Update file data
+       │
+       ▼
+write() returns bytes written
+```
+
+Når `write()` lykkes, returnerer den antallet bytes som faktisk ble skrevet. Også dette tallet kan være mindre enn antallet programmet ba om.
+
+For eksempel betyr `write(fd, buffer, 100)` ikke at alle 100 bytes garantert blir skrevet i ett kall. Programmet må undersøke return value og eventuelt skrive resten i en ny operasjon. Ved feil returneres `-1`.
+
+**En fullført `write()` betyr heller ikke nødvendigvis at dataene allerede ligger på persistent storage.** Kernel kan ha akseptert dataene i RAM og fullføre den fysiske lagringen senere. Dette skillet blir viktig når vi bruker `fsync()`.
+
+### How File Offsets Change
+
+Vanlige `read()`- og `write()`-kall starter ved den nåværende file offseten. Etter en vellykket overføring flyttes offset fremover med antallet bytes som faktisk ble lest eller skrevet.
+
+```text
+File:     H  e  l  l  o  !
+Offset:   0  1  2  3  4  5  6 (EOF)
+
+Initially: offset = 0
+
+read(fd, buffer, 2)
+    → reads "He"
+    → offset = 2
+
+read(fd, buffer, 3)
+    → reads "llo"
+    → offset = 5
+```
+
+Dette gjør `sequential access` enkelt. Programmet trenger ikke oppgi startposisjonen på nytt hver gang, siden kernel holder orden på den.
+
+Hvis programmet vil lese en annen del av filen, må det kunne endre offseten.
+
+### `lseek()`: Changing File Position
+
+`lseek()` brukes til å flytte current file offset uten å lese eller skrive data.
+
+```c
+lseek(fd, 0, SEEK_SET);
+```
+
+Her flyttes offset til starten av filen. Den faktiske funksjonen tar en file descriptor, en offset-verdi og et argument som bestemmer hvilket utgangspunkt offseten beregnes fra.
+
+| `whence` | Betydning |
+|---|---|
+| `SEEK_SET` | Beregn offset fra starten av filen |
+| `SEEK_CUR` | Beregn offset fra nåværende posisjon |
+| `SEEK_END` | Beregn offset fra slutten av filen |
+
+Eksempel:
+
+```c
+lseek(fd, 100, SEEK_SET);  // Flytt til byte 100
+lseek(fd, 0, SEEK_SET);    // Flytt til starten
+lseek(fd, 0, SEEK_END);    // Flytt til slutten
+```
+
+`lseek()` gjør det mulig å bruke **random access**, siden programmet kan hoppe direkte til en bestemt logisk posisjon i filen.
+
+Det er viktig at `lseek()` **bare endrer den logiske file offseten**. Den flytter ikke nødvendigvis et fysisk diskhode og utfører ingen dataoverføring i seg selv. Filesystemet må først finne de relevante dataene når programmet senere utfører `read()` eller `write()`.
+
+Ikke alle I/O-resources støtter `lseek()`. En pipe er for eksempel en strøm av bytes, ikke en fil der programmet kan hoppe mellom vilkårlige posisjoner.
+
+---
+
+## Creating, Linking and Removing Files {.semantic-numbered}
+
+Filesystemet må kunne administrere både innholdet i filer og navnene som brukes for å finne dem. Derfor finnes det egne operasjoner for å opprette filer, legge til eller fjerne navn og administrere directories.
+
+| Operation | Hva gjør den? |
+|---|---|
+| `creat(path, mode)` | Opprett eller åpne en fil for skriving, med truncation |
+| `link(old, new)` | Opprett en hard link til en eksisterende fil |
+| `unlink(path)` | Fjern et navn fra directory-en |
+| `mkdir(path, mode)` | Opprett en ny directory |
+| `rmdir(path)` | Fjern en tom directory |
+
+I en forenklet API-modell brukes ofte `create(path)` som navn på operasjonen som oppretter en ny fil. I faktisk POSIX C bruker vi vanligvis `open()` med `O_CREAT`, eller funksjonen `creat()`.
+
+```c
+int fd = open("notes.txt", O_WRONLY | O_CREAT, 0644);
+```
+
+Dette kan opprette både selve filen og en directory entry med navnet `notes.txt`. Kernel må derfor oppdatere både informasjonen om filen og directory-en som navnet ligger i.
+
+### `link()` and `unlink()`: Managing File Names
+
+En `hard link` er et ekstra navn som refererer til samme underliggende fil. Med `link()` kan programmet opprette et nytt navn uten å kopiere filens data.
+
+```c
+link("notes.txt", "backup.txt");
+```
+
+Etter et vellykket kall peker begge navnene til den samme filen. Endringer som gjøres gjennom det ene navnet, blir derfor synlige gjennom det andre.
+
+`unlink()` fjerner en directory entry:
+
+```c
+unlink("notes.txt");
+```
+
+Hvis filen har flere hard links, fjerner dette bare det ene navnet. Filen kan fortsatt åpnes gjennom `backup.txt`.
+
+```text
+Before unlink():
+
+"notes.txt" ──┐
+              ├──► Same File
+"backup.txt" ─┘
+
+After unlink("notes.txt"):
+
+"backup.txt" ─────► Same File
+```
+
+Det er også mulig at en fil fortsatt er åpen når det siste navnet fjernes. I så fall kan en process fortsette å bruke sin eksisterende file descriptor, selv om filen ikke lenger kan åpnes gjennom det slettede navnet.
+
+```text
+Before unlink():
+"notes.txt" ──► File ◄── fd = 3
+
+After unlink():
+                  File ◄── fd = 3
+                  (name removed)
+
+After final close(), with no links or other references:
+                  File resources can be freed
+```
+
+Dette forklarer hvorfor `unlink()` **fjerner et navn, men ikke nødvendigvis frigjør filens data umiddelbart**. Vanlige Unix filesystems frigjør ressursene når ingen hard links eller åpne referanser holder filen i bruk.
+
+### Directory Operations
+
+Directories opprettes og fjernes med egne system calls:
+
+```c
+mkdir("projects", 0755);
+rmdir("projects");
+```
+
+`mkdir()` oppretter en directory med ønskede permissions, påvirket av `umask`. `rmdir()` brukes til å fjerne en directory, men den må normalt være tom.
+
+Dette skiller seg fra `unlink()`, som brukes til å fjerne navn på filer og andre entries der operasjonen er tillatt. Vanlige programmer kan heller ikke fritt opprette hard links til directories, siden det kunne skapt sirkler og gjort directory-hierarkiet vanskeligere å håndtere.
+
+---
+
+## Durability and Memory-Mapped File Access {.semantic-numbered}
+
+### `fsync()`: Making File Updates Durable
+
+En vellykket `write()` betyr at kernel har akseptert et antall bytes, men ikke nødvendigvis at de er lagret på SSD eller HDD. Operativsystemet kan utsette fysisk I/O for å forbedre performance.
+
+`fsync(fd)` — Ber kernel om å fullføre pending writes for filens data og nødvendig metadata til persistent storage før funksjonen returnerer.
+
+```c
+if (fsync(fd) == -1) {
+    perror("fsync");
+}
+```
+
+Dette er nyttig når programmet trenger en **durability guarantee**, for eksempel etter å ha oppdatert viktig informasjon i en fil.
+
+| Operation | Betydning |
+|---|---|
+| `write()` | Kernel aksepterer bytes; fysisk lagring kan gjenstå |
+| `fsync()` | Synkroniserer filens data og nødvendig metadata med storage |
+| `close()` | Lukker file descriptoren og frigjør tilhørende referanser |
+
+`close()` betyr at programmet er ferdig med descriptoren, men er ikke en erstatning for `fsync()` når data må være durable før programmet fortsetter.
+
+Det er også mulig å bruke `fsync()` mellom to oppdateringer for å etablere en rekkefølge: Programmet kan sørge for at den første oppdateringen er gjort durable før det starter den neste.
+
+**Presisering:** `fsync()` på en fil garanterer ikke nødvendigvis at en nylig opprettet directory entry med filnavnet også overlever en crash. Det kan kreve synkronisering av den aktuelle directory-en. Hovedpoenget her er forskjellen mellom at `write()` har returnert, og at oppdateringen er lagret varig.
+
+Den detaljerte forklaringen av dirty pages, kernel buffering, write-back og forskjellen mellom `fflush()` og `fsync()` hører til `04-file-system-layers-and-caching.qmd`.
+
+### `mmap()`: Accessing Files Through Virtual Memory
+
+Vanlig `read()` og `write()` bruker system calls for å overføre bytes mellom filen og application-bufferen. Unix tilbyr også `mmap()`, som lar programmet mappe et område av en fil inn i sitt **virtual address space**.
+
+[Memory-Mapped File]{.term} — Et område i processens virtual memory som er koblet til et område i en fil. Når mappingen er opprettet, kan programmet bruke vanlige memory loads og stores for å lese eller endre dataene.
+
+```text
+read() / write():
+
+Application Buffer
+        │
+        ▼
+Kernel File Access
+        │
+        ▼
+File Data
+
+
+mmap():
+
+Application Virtual Address Space
+        │
+        ▼
+Mapped File Pages
+        │
+        ▼
+File Data
+```
+
+Når programmet leser fra en mapped memory address, kan CPU-en hente dataene fra en page som allerede ligger i RAM. Hvis pagen ikke er tilgjengelig, kan en `page fault` føre til at kernel henter nødvendig fildata fra storage.
+
+`munmap()` fjerner mappingen når programmet ikke lenger trenger den.
+
+Forskjellen er at **`read()` og `write()` eksplisitt overfører bytes gjennom system calls**, mens `mmap()` etablerer en mapping som gjør det mulig å arbeide med fildata gjennom memory accesses. Dette er ikke det samme som Memory-Mapped I/O (MMIO), som brukes for å kommunisere med hardware-registere.
+
+---
+
+## Putting the API Together {.semantic-numbered}
+
+Vi kan samle de viktigste operasjonene i et lite C-program. Programmet oppretter en fil, skriver data til den, flytter file offset tilbake til starten og leser innholdet igjen. Til slutt synkroniseres filen og descriptoren lukkes.
+
+```c
+#include <fcntl.h>
+#include <stdio.h>
+#include <unistd.h>
+
+int main(void) {
+    int fd = open("notes.txt", O_CREAT | O_TRUNC | O_RDWR, 0644);
+
+    if (fd == -1) {
+        perror("open");
+        return 1;
+    }
+
+    const char text[] = "Hello\n";
+
+    if (write(fd, text, sizeof(text) - 1) != sizeof(text) - 1) {
+        perror("write / short write");
+        close(fd);
+        return 1;
+    }
+
+    if (lseek(fd, 0, SEEK_SET) == -1) {
+        perror("lseek");
+        close(fd);
+        return 1;
+    }
+
+    char buffer[16];
+    ssize_t n = read(fd, buffer, sizeof(buffer) - 1);
+
+    if (n == -1) {
+        perror("read");
+        close(fd);
+        return 1;
+    }
+
+    buffer[n] = '\0';
+    printf("%s", buffer);
+
+    if (fsync(fd) == -1) {
+        perror("fsync");
+        close(fd);
+        return 1;
+    }
+
+    if (close(fd) == -1) {
+        perror("close");
+        return 1;
+    }
+
+    return 0;
+}
+```
+
+Når programmet starter, oppretter `open()` filen dersom den ikke finnes, eller tømmer den dersom den finnes. Kernel returnerer en file descriptor som brukes i de påfølgende operasjonene. Fordi filen er åpnet med `O_RDWR`, kan programmet både lese og skrive.
+
+`write()` lagrer seks bytes (`Hello\n`) i filen og flytter file offset fra `0` til `6`. Hvis vi deretter kalte `read()` uten å endre offset, ville lesingen startet ved slutten av filen og normalt returnert `0`. Derfor bruker vi `lseek(fd, 0, SEEK_SET)` til å flytte offset tilbake til starten.
+
+Etter `read()` inneholder application-bufferen de seks bytene. Programmet legger til `\0`, slik at de kan skrives ut som en C-string. `fsync()` sørger deretter for at filens endringer blir synkronisert med storage, før `close()` frigjør descriptoren.
+
+```text
+open()   → Find or create file, return fd
+   │
+   ▼
+write()  → Write bytes, advance offset
+   │
+   ▼
+lseek()  → Move offset back to 0
+   │
+   ▼
+read()   → Read bytes into application buffer
+   │
+   ▼
+fsync()  → Synchronize file changes to storage
+   │
+   ▼
+close()  → Release file descriptor
+```
+
+Legg merke til at programmet kan lese tilbake dataene det nettopp skrev, selv om de ennå ikke er gjort durable. Kernel kan allerede ha de oppdaterte dataene i RAM. **At data er synlige for programmet, og at de er lagret varig, er to forskjellige egenskaper.**
+
+Dette illustrerer hovedideen bak File System API: **`open()` bestemmer hvilken fil programmet arbeider med, file descriptoren identifiserer åpningen, `read()` og `write()` overfører bytes, `lseek()` styrer posisjonen, `fsync()` håndterer durability, og `close()` avslutter bruken av descriptoren.**

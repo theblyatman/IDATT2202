@@ -1,0 +1,574 @@
+---
+title: "Types of Mode Transfer"
+---
+
+## Types of Mode Transfer {.semantic-numbered}
+
+I forrige del etablerte vi `Dual-Mode Operation`:
+
+```text
+User Mode
+→ application execution
+→ limited privileges
+
+Kernel Mode
+→ operating system kernel
+→ full privileges
+```
+
+Dette gir oss protection, men skaper samtidig et nytt spørsmål:
+
+> **Hvordan kan execution sikkert bevege seg mellom User Mode og Kernel Mode?**
+
+Disse overgangene kalles `Mode Transfers`. Mode transfers skjer svært ofte.
+
+Applications trenger kontinuerlig services fra kernel, samtidig som hardware og program execution kan generere events som krever kernel sin oppmerksomhet.
+
+Derfor må mode transfer være:
+- Fast
+- Controlled
+- Safe
+
+---
+
+## Why Do We Need Mode Transfers? {.semantic-numbered}
+
+En application kjører vanligvis direkte på CPU-en i `User Mode`. Men User Mode har limited privileges. Application kan derfor ikke selv:
+
+```text
+access arbitrary devices
+modify kernel memory
+control memory protection
+perform protected I/O
+change its own privilege level
+```
+
+Likevel trenger application ofte kernel services for å utføre sin arbeid:
+
+```text
+read a file
+write a file
+send network data
+create a process
+access a device
+```
+
+Samtidig kan events skje uten at application selv ber om dem:
+
+```text
+timer expires
+disk operation finishes
+network packet arrives
+illegal instruction executes
+invalid memory access occurs
+```
+
+Vi trenger derfor `Controlled Transitions` for å kunne utføre arbeid på en rask og sikker måte:
+
+![User<->Kernel](images/USER%3C-%3EKERNEL.png){#fig-process-abstraction width=90% fig-align="center"}
+
+---
+
+## User Mode → Kernel Mode {.semantic-numbered}
+
+Boka beskriver **tre hovedgrunner** til at control blir overført fra User Mode til Kernel Mode:
+
+![User->Kernel](images/USER-%3EKERNEL){#fig-user-to-kernel width=90% fig-align="center"}
+
+
+En nyttig måte å tenke på det:
+
+```text
+Interrupt
+→ "Something happened outside the process"
+
+
+Exception
+→ "Something happened because of this instruction"
+
+
+System Call
+→ "The process intentionally needs kernel help"
+```
+---
+
+### Interrupts
+
+[Interrupt]{.term} — Er asynkrone hendelser, altså hendelser som ikke skyldes nødvendigvis noe current process gjorde i øyeblikket. 
+De kommer typisk fra maskinvaren som tastatur, mus, nettverk eller disk. Når et interrupt oppstår, CPUen stopper progammets execution, lagrer CPU State (for å kunne fortsette videre) og istedet kjøres det en dedikert Interrupt Handler i Kernel for å håndtere grunnen for Interrupt. Etter at Handler er ferdig, kan kernelen fortsette tidligere process eller bytte til en annen. 
+
+Typical interrupt sources er:
+
+```text
+Hardware Timer
+I/O Devices
+Other Processors
+```
+
+---
+
+**Asynchronous**
+
+Et interrupt er `asynchronous`.
+
+Det betyr at eventen kan oppstå uavhengig av instruction som application utfører akkurat da.
+
+```text
+Application:
+
+instruction 1
+instruction 2
+instruction 3  ← interrupt may arrive here
+instruction 4
+instruction 5
+```
+
+Processor-en oppdager interrupten og overfører control til kernel.
+
+
+[Interrupt Handler]{.term} — Kernel code som håndterer en bestemt type interrupt.
+
+---
+
+**Timer Interrupt**
+
+Dette kobler direkte tilbake til `Hardware Timer` fra Dual-Mode Operation.
+
+```text
+Kernel
+   ↓
+Configures timer
+   ↓
+User Process executes
+   ↓
+
+Instruction 30: Timer expires
+   ↓
+Timer Interrupt
+   ↓
+Kernel Mode
+   ↓
+Timer Interrupt Handler
+```
+
+Timer interrupts sørger blant annet for at kernel periodisk kan få control over CPU-en tilbake.
+
+Kernel kan da velge å fortsette samme prosess eller bytte til en annen.
+
+---
+
+**I/O Interrupt**
+
+Devices opererer ofte uavhengig av CPU-en.
+
+Når en Process A har sendt en forespørsel om data fra disken. 
+Så må CPUen vanligvis vente lenge på å få svaret, fordi Disk er så treig sammenlignet med CPU, i mellomtiden kan Process B utføre noen av sine instructions.
+Når Disken er ferdig med å hente ut data for Process A, så sendes det en Interrupt til Process B, som vil da gi vikeplikt for å fortsette Processen A (som hadde høyere prioritet)
+
+Devices som kan generere interrupts inkluderer blant annet:
+
+```text
+disk
+network card
+keyboard
+mouse
+```
+
+Kernel er som en Listener i Java, når den får en fireUpdate() så vil den utføre en handling (Handler).Dette gjør at CPU-en ikke trenger å sitte og vente kontinuerlig på device-en. 
+
+---
+
+**Interrupts vs. Polling**
+
+Et alternativ til interrupts er `polling`.
+
+```text
+Polling
+→ CPU/kernel repeatedly asks:
+  "Are you finished yet?"
+```
+
+Hovedforskjellen er at Kernel er ikke en Listener, men driver å spør hele tiden om update, ikke optimalt.
+
+---
+
+
+### Processor Exceptions
+
+`Processor Exceptions` — Er derimot synkrone, dvs oppstår som et følge av det programmet selv gjør. For eksempel et program prøvde å:
+
+- attempt privileged instruction in User Mode
+- access memory outside allowed region
+- divide by zero
+- write to read-only memory
+- misaligned memory access
+
+Dermed vil forløpet se slikt ut:
+
+```text
+Process executes instruction
+        ↓
+instruction 58 
+        ↓
+Hardware detects violation (&58)
+        ↓
+Processor Exception
+        ↓
+Kernel Mode
+        ↓
+Exception Handler
+```
+
+---
+
+**Exception Handler**
+
+Når exception oppstår:
+
+```text
+Hardware
+   ↓
+saves execution state
+   ↓
+enters Kernel Mode
+   ↓
+starts Exception Handler
+```
+
+Hva kernel gjør videre avhenger av typen exception. For en illegal operation kan kernel for eksempel stoppe processen.
+
+```text
+Invalid Operation
+      ↓
+Exception
+      ↓
+Kernel (Handler)
+      ↓
+terminate process
+```
+
+Men en exception trenger ikke alltid bety at processen må avsluttes.
+
+Exceptions brukes også til legitime mechanisms som:
+
+```text
+debugging
+virtual memory
+virtualization
+```
+
+---
+
+### System Calls
+
+`System Call` — En synkron, som betyr at den kommer som følge av koden i processen, request fra en user process om at kernel skal utføre en protected operation på processens vegne. Eksempler på dette kan være
+- read a file
+- write a file
+- create a process
+- send network data
+- receive network data
+
+```text
+Application needs protected service
+     ↓
+System Call
+     ↓
+Mode Transfer
+     ↓
+Kernel performs operation
+```
+
+---
+
+**C Example**
+
+Et program kan for eksempel lese data:
+
+```c
+char buffer[100];
+
+read(fd, buffer, 100); //syscal
+```
+
+Konseptuelt:
+
+```text
+C Program read(...)
+    ↓
+System Call
+    ↓
+Mode Transfer
+    ↓
+Kernel reads protected memory
+    ↓
+result returned
+```
+
+
+Application kan ikke selv kontrollere hardware direkte. Den derfor ber kernel utføre operationen.
+
+---
+
+**Syscall / Trap Instruction**
+
+`Trap` - Begrepet brukes ofte om en sykron(bassert på coden i processen) overgant fra User til Kernel Mode. System call ser ut som en normal function call fra application sitt perspektiv. Mange processors tilbyr derfor en special instruction:
+
+```text
+syscall
+trap
+```
+
+Forenklet:
+
+```text
+Application Code
+      ↓
+System Call Interface
+      ↓
+special syscall/trap instruction
+      ↓
+Mode Transfer
+      ↓
+Kernel Mode
+      ↓
+System Call Handler
+```
+
+Denne transition-en er `synchronous` fordi den skjer som direkte resultat av processens egen execution.
+
+Den er også `intentional`.
+
+```text
+Application:
+"I need kernel to do this for me"
+```
+
+---
+
+**Predefined Kernel Entry Point**
+
+Hvis user code kunne hoppe direkte inn midt i kernel code, kunne den potensielt hoppe over security checks.
+
+System calls går derfor gjennom **controlled entry points**.
+
+Hvordan disse entry points implementeres sikkert kommer i `Safe Mode Transfer`.
+
+Application må ikke få lov til å hoppe til hvilken som helst instruction inne i kernel.
+
+```text
+User Process
+      ↓
+System Call
+      ↓
+Predefined Kernel Entry Point
+      ↓
+Kernel Handler
+```
+
+---
+
+## Kernel Mode → User Mode {.semantic-numbered}
+
+Mode transfer skjer også andre veien. Når kernel har gjort arbeidet etter Interrupt, System Call eller Exception må CPU-en returnere til USER-level process. 
+Men Kernel har `4 ulike valg` den kan gjøre, som alle vil lede execution tilbake til USER 
+
+![User->Kernel](images/KERNEL-%3EUSER.png){#fig-kernel-to-user width=90% fig-align="center"}
+
+---
+
+### Start a New Process
+
+Kernel kan velge å starte en helt ny process.
+
+Forenklet:
+
+```text
+Kernel
+   ↓
+Crate Execution State (CPU)
+   ↓
+Create Memory Enviroment (RAM)
+   ↓
+Execute first instruction
+```
+
+Dette kobler direkte tilbake til `Program to Active Process`.
+
+---
+
+### Resume Current Process
+
+Anta at en process gjorde en system call og ledet exectution til Kernel. Når kernel er ferdig, ønsker Kernel at samme process skal fortsette som før:
+
+```text
+Kernel
+   ↓
+restore execution state
+   ↓
+restore Program Counter
+   ↓
+restore Registers
+   ↓
+switch to User Mode
+   ↓
+Process continues
+```
+
+Ved en system call fortsetter execution normalt ved instruction etter syscall/trap.
+
+Konseptuelt:
+
+```text
+instruction 1
+instruction 2
+trap instruction 
+      ↓
+   Kernel
+      ↓
+instruction 4
+instruction 5
+```
+
+Det samme grunnprinsippet brukes når kernel returnerer `etter interrupts og exceptions`, dersom processen skal fortsette.
+
+---
+
+### Switch to Another Process
+
+Kernel trenger ikke alltid returnere til samme process.
+
+Et `timer interrupt` kan for eksempel føre til at kernel bestemmer at en annen process skal få CPU-en.
+
+```text
+Process A
+    ↓
+Timer Interrupt
+    ↓
+Kernel
+    ↓
+save Process A state
+    ↓
+choose Process B
+    ↓
+load Process B state
+    ↓
+Process B
+```
+
+Her blir `Process Control Block (PCB)` viktig, Dersom man ønsker å bytte fra Process A til Process B, så lagrer man CPU State A inn i PCB, og laster opp CPU State B fra PCB og fortsettere utførelsen fra instruksjonen i CPU Staten til Process B sin Program Counter.
+
+Dette kalles en `context switch`.
+
+[Context Switch]{.term} — Kernel stopper execution av én process/thread og fortsetter execution av en annen ved å save og restore CPU state. Kernel kan returnere til **en annen process** enn den som opprinnelig gikk inn i kernel.
+
+![Context-Switch](images/Context-Switch.png){#fig-context-switch width=90% fig-align="center"}
+ 
+---
+
+### User-Level Upcall
+
+`User-Level Upcall` - Noen operating systems kan også levere en asynchronous notification fra kernel til user process. 
+Altså at kernel kan også varsle en user-process om en hendelse, forrutsatt at user-process har en user-level handler som kan ta imot varlsingen.
+Application kan i enkelte tilfeller installere en handler som kernel starter når signalet leveres.
+
+```text
+Kernel
+   ↓
+asynchronous event
+   ↓
+User-Level Upcall
+   ↓
+User Process Handler
+```
+
+Et viktig UNIX-eksempel er:
+
+```text
+Signal
+```
+
+For eksempel kan en process få:
+
+```text
+SIGTERM
+SIGINT
+SIGSEGV
+```
+
+Application kan i enkelte tilfeller installere en handler som kernel starter når signalet leveres.
+
+Konseptuelt:
+
+```text
+Normal User Execution
+        ↓
+Kernel has notification
+        ↓
+Kernel changes return state
+        ↓
+User Signal Handler
+        ↓
+return to normal execution
+```
+
+---
+
+## From Mode Transfer to Safe Mode Transfer {.semantic-numbered}
+
+Vi vet nå **hvorfor** User Mode og Kernel Mode trenger å bytte control:
+
+```text
+User → Kernel
+
+Interrupt
+Exception
+System Call
+```
+
+og hvordan kernel kan returnere til User Mode:
+
+```text
+Kernel → User
+
+Start Process
+Resume Process
+Switch Process
+User-Level Upcall
+```
+
+Men vi har fortsatt et viktig problem.
+
+Når processor går fra:
+
+```text
+User Mode
+    ↓
+Kernel Mode
+```
+
+må flere ting endres.
+
+Kernel trenger blant annet en annen:
+
+```text
+Program Counter
+Stack Pointer
+Privilege Mode
+Memory Protection State
+```
+
+Og current user execution state (CPU state) må bevares slik at processen senere kan fortsette.
+
+Dette må skje uten at user-process klarer å manipulere seg til et ugyldig tilstand mens transfer foregår.
+
+Spørsmålet blir derfor:
+
+> **Hvordan kan hardware endre processor state og overføre control til kernel på en sikker og kontrollert måte?**
+
+Dette er temaet i neste del:
+
+```text
+Implementing Safe Mode Transfer
+```
+
+---

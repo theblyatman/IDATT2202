@@ -1,0 +1,55 @@
+<script>
+// Quarto renders search in the sidebar and breadcrumbs in the page header.
+// Move the existing search control between Quarto's desktop and mobile headers.
+document.addEventListener("DOMContentLoaded", () => {
+  const search = document.getElementById("quarto-search");
+  const desktop = document.querySelector(".quarto-title-breadcrumbs");
+  const mobile = document.querySelector(".quarto-secondary-nav .quarto-page-breadcrumbs");
+  if (!search || !desktop || !mobile) return;
+
+  const desktopQuery = window.matchMedia("(min-width: 992px)");
+  let header;
+  function placeSearch() {
+    header = desktopQuery.matches ? desktop : mobile;
+    header.prepend(search);
+    document.documentElement.classList.add("search-header-ready");
+    positionDialog();
+  }
+  function positionDialog() {
+    if (!header) return;
+    const rect = header.getBoundingClientRect();
+    const root = document.documentElement.style;
+    root.setProperty("--header-search-left", `${rect.left}px`);
+    root.setProperty("--header-search-top", `${Math.max(8, rect.top)}px`);
+    root.setProperty("--header-search-width", `${rect.width}px`);
+  }
+  placeSearch();
+  desktopQuery.addEventListener("change", placeSearch);
+  window.addEventListener("resize", positionDialog);
+  window.addEventListener("scroll", positionDialog, { passive: true });
+  document.addEventListener("keydown", positionDialog, true);
+  search.addEventListener("click", positionDialog, true);
+  new MutationObserver(positionDialog).observe(document.body, { childList: true });
+});
+</script>
+<script>
+// Quarto 1.10 renders collapsible callout headers as non-focusable divs.
+// Keep Bootstrap's native click handling and expanded-state updates.
+document.addEventListener("DOMContentLoaded", () => {
+  const selector = ".semantic-solution .callout-header[data-bs-toggle='collapse']";
+  document.querySelectorAll(selector).forEach(header => {
+    header.tabIndex = 0;
+    header.setAttribute("role", "button");
+    const titleNode = header.querySelector(".callout-title-container")?.cloneNode(true);
+    titleNode?.querySelectorAll(".screen-reader-only").forEach(node => node.remove());
+    const title = titleNode?.textContent.trim();
+    if (title) header.setAttribute("aria-label", title);
+  });
+  document.addEventListener("keydown", event => {
+    if (event.defaultPrevented || event.repeat || !["Enter", " "].includes(event.key)) return;
+    if (!(event.target instanceof Element) || !event.target.matches(selector)) return;
+    event.preventDefault();
+    event.target.click();
+  });
+});
+</script>

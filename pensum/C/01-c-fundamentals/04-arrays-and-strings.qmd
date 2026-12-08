@@ -1,0 +1,411 @@
+---
+title: "Arrays and Strings"
+toc-depth: 3
+---
+
+## Arrays in C {.semantic-numbered}
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+Et **array** i C er en samling elementer av samme datatype som ligger sammenhengende i memory. Dette ligner på et vanlig array i Java, men C lagrer ikke en automatisk tilgjengelig lengde sammen med arrayet. Vi må derfor selv holde styr på hvor mange elementer det inneholder, og passe på at vi ikke leser eller skriver utenfor grensene.
+:::
+
+I Python kan en list vokse når vi bruker `append()`. Et eksisterende C-array har derimot en fast størrelse. Hvis vi trenger å endre størrelsen på et dynamisk allokert memory-område, må vi håndtere dette selv. Det kommer i kapittelet om Memory Management.
+
+### Declaration and Initialization
+
+```c
+int numbers[4] = {10, 20, 30, 40};
+int values[] = {5, 10, 15};
+int zeros[5] = {0};
+int partial[4] = {1, 2};
+```
+
+| Declaration | Resultat |
+|---|---|
+| `int numbers[4]` | Plass til fire `int`-elementer |
+| `int values[] = {5, 10, 15}` | Compiler utleder størrelsen fra initializer-listen |
+| `int zeros[5] = {0}` | Alle fem elementene initialiseres til 0 |
+| `int partial[4] = {1, 2}` | De to resterende elementene initialiseres til 0 |
+
+Elementene indekseres fra 0. `numbers[0]` har verdien 10 og `numbers[3]` har verdien 40. Vi kan endre et element med vanlig assignment, for eksempel `numbers[1] = 99;`. Et lokalt array som deklareres uten initializer, for eksempel `int numbers[4];`, har ikke automatisk verdien 0 i alle elementene. Vi må initialisere elementene før vi bruker verdiene deres.
+
+### Memory Layout
+
+På et system der `sizeof(int)` er 4 bytes, vil `int numbers[4]` bruke 16 bytes. Elementene ligger rett etter hverandre i memory, slik at compiler kan beregne hvor et bestemt element ligger ut fra index og størrelsen på datatypen.
+
+```text
+Index:       0        1        2        3
+         +--------+--------+--------+--------+
+numbers: |   10   |   20   |   30   |   40   |
+         +--------+--------+--------+--------+
+Address:    1000     1004     1008     1012
+```
+
+Adressene er illustrative. Forholdet er `start address + index * sizeof(element)`. Det er denne sammenhengen vi skal bygge videre på når vi lærer pointers og pointer arithmetic. Vi antar ikke at `int` alltid er 4 bytes på alle plattformer.
+
+### Array Length and Iteration
+
+Når vi har tilgang til selve arrayet, kan vi bruke `sizeof` til å finne antall elementer:
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int numbers[] = {10, 20, 30, 40};
+    size_t count = sizeof(numbers) / sizeof(numbers[0]);
+    int sum = 0;
+
+    for (size_t i = 0; i < count; i++) {
+        sum += numbers[i];
+    }
+
+    printf("Elements: %zu\n", count);
+    printf("Sum: %d\n", sum);
+    return 0;
+}
+```
+
+```text
+Elements: 4
+Sum: 100
+```
+
+`sizeof(numbers)` gir størrelsen på hele arrayet i bytes, mens `sizeof(numbers[0])` gir størrelsen på ett element. Vi deler derfor totalstørrelsen på elementstørrelsen. `size_t` er typen `sizeof` returnerer, og `%zu` brukes til å skrive ut en `size_t` med `printf()`.
+
+### Array Bounds
+
+Et array med fire elementer har gyldige indekser fra 0 til 3. C gjør normalt ingen automatisk bounds checking ved array access. Det er en viktig forskjell fra Java og Python, der tilgang utenfor grensene vanligvis fører til en exception.
+
+```c
+int numbers[4] = {10, 20, 30, 40};
+
+numbers[3] = 50;  // OK
+// numbers[4] = 60;  // Incorrect: out-of-bounds write
+```
+
+Tilgang utenfor arrayets grenser gir **undefined behaviour**. Programmet kan krasje, korrumpere annet memory eller tilsynelatende fungere. At et program kjører uten feil betyr derfor ikke at memory access er gyldig. En vanlig off-by-one error er å bruke `i <= count` i stedet for `i < count` i en loop.
+
+### Passing Arrays to Functions
+
+Når vi sender et array til en function, kopieres ikke hele arrayet. I de fleste uttrykk konverteres arrayet til en pointer til første element. En parameter deklarert som `int values[]` fungerer derfor som en pointer-parameter, selv om syntaksen ser ut som et array. Pointeren sendes by value, men funksjonen kan bruke den til å endre elementene i det opprinnelige arrayet.
+
+```c
+#include <stdio.h>
+
+void increment_all(int values[], size_t count) {
+    for (size_t i = 0; i < count; i++) {
+        values[i]++;
+    }
+}
+
+int main(void) {
+    int numbers[] = {10, 20, 30};
+    size_t count = sizeof(numbers) / sizeof(numbers[0]);
+
+    increment_all(numbers, count);
+    printf("%d %d %d\n", numbers[0], numbers[1], numbers[2]);
+    return 0;
+}
+```
+
+```text
+11 21 31
+```
+
+Vi må sende med `count` fordi funksjonen ikke automatisk kjenner lengden. Inne i `increment_all()` vil `sizeof(values)` gi størrelsen på pointeren, ikke størrelsen på arrayet. Det er derfor feil å bruke `sizeof(values) / sizeof(values[0])` til å beregne arraylengden der. Hvis funksjonen bare skal lese elementene, kan vi deklarere parameteren som `const int values[]`. Vi går grundigere gjennom dette i Pointers.
+
+### Multidimensional Arrays
+
+Et todimensjonalt array er et array der hvert element selv er et array. Dette er nyttig å kunne lese dersom vi møter tabeller eller matriser i simulator- og memory-oppgaver.
+
+```c
+int table[2][3] = {
+    {10, 20, 30},
+    {40, 50, 60}
+};
+
+int value = table[1][2];  // 60
+```
+
+C lagrer radene sammenhengende i **row-major order**: `10, 20, 30, 40, 50, 60`. Dette er ikke det samme som en array-of-references-struktur slik Java bruker for todimensjonale arrays. Vi trenger bare grunnleggende forståelse av dette i IDATT2202.
+
+## Strings in C {.semantic-numbered}
+
+C har ikke en egen innebygd `String`-type slik som Java. En C string er en sekvens av `char`-verdier som avsluttes med en **null terminator**, skrevet `\0`. Bibliotekfunksjoner som `strlen()` bruker denne verdien til å finne slutten av strengen.
+
+```c
+char word[] = "Hello";
+```
+
+```text
+Index:    0     1     2     3     4     5
+        +-----+-----+-----+-----+-----+-----+
+word:   | 'H' | 'e' | 'l' | 'l' | 'o' | '\0'|
+        +-----+-----+-----+-----+-----+-----+
+```
+
+Arrayet bruker 6 bytes, selv om selve strengen inneholder 5 tegn. Compiler legger automatisk til `\0` når vi initialiserer arrayet med en string literal. En C string kan også ligge i et større array, der bare en del av den tilgjengelige plassen er i bruk.
+
+| Syntax | Betydning |
+|---|---|
+| `'A'` | En enkelt character constant |
+| `"A"` | En string literal med `A` og null terminator |
+| `'\0'` | Null character, numerisk verdi 0 |
+| `'0'` | Tegnet 0, ikke null terminator |
+| `""` | Tom string, inneholder bare `\0` |
+| `NULL` | Null pointer constant; ikke det samme som en character i en string |
+
+I standard C har en vanlig character constant som `'A'` typen `int`, men den kan lagres i en `char` når verdien er representerbar. `char` er én C-byte; på vanlig Linux er dette 8 bits. Eksemplene bruker ASCII-tegn. Med UTF-8 kan ett synlig tegn bruke flere bytes, og `strlen()` teller bytes, ikke antall synlige tegn.
+
+### Character Arrays and String Literals
+
+```c
+char name[] = "Ada";
+name[0] = 'E';  // name now contains "Eda"
+
+const char *label = "Ada";
+```
+
+I første eksempel oppretter vi et skrivbart array med en kopi av string literalens innhold. I andre eksempel peker `label` på en string literal. Den skal ikke endres. `const char *` gjør det tydelig at vi ikke skal skrive gjennom denne pointeren. Å forsøke å endre en string literal gir undefined behaviour, selv om eldre C-kode noen ganger deklarerer den som `char *`. Pointer-syntaksen blir forklart i neste kapittel.
+
+Et array kan ikke tildeles en ny string med `name = "Eva";` etter deklarasjonen. Vi må kopiere tegnene inn i arrayet, med tilstrekkelig kapasitet, eller bruke en ny pointer dersom vi bare vil referere til en annen string literal.
+
+### String Length vs Buffer Capacity
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+int main(void) {
+    char buffer[16] = "Hello";
+
+    printf("Capacity: %zu bytes\n", sizeof(buffer));
+    printf("Length: %zu bytes\n", strlen(buffer));
+    printf("Text: %s\n", buffer);
+    return 0;
+}
+```
+
+```text
+Capacity: 16 bytes
+Length: 5 bytes
+Text: Hello
+```
+
+`sizeof(buffer)` forteller hvor mye memory arrayet har fått. `strlen(buffer)` teller hvor mange bytes som kommer før første `\0`. Null terminator regnes ikke med i string length. `%s` gjør at `printf()` leser fra starten av strengen til null terminator.
+
+En **buffer** er et memory-område som brukes til å holde data midlertidig, for eksempel brukerinput, data fra en fil eller en melding fra en socket. Ikke alle buffers inneholder strings. Et byte-buffer fra `read()` kan inneholde binære data og trenger ikke være null-terminert. Da må vi bruke antall bytes som faktisk ble lest, ikke `strlen()`.
+
+```text
+char buffer[16] = "Hello";
+
+[ H e l l o \0 | 0 0 0 0 0 0 0 0 0 0 ]
+  <--- 5 --->                      length = 5
+  <------------ 16 bytes ----------> capacity = 16
+```
+
+Et array med kapasitet 16 har plass til maksimalt 15 bytes med string content pluss `\0`. En `char`-sekvens som ikke har null terminator innenfor det gyldige memory-området, er ikke en gyldig C string. Å sende den til `strlen()` eller `%s` kan føre til lesing utenfor grensene.
+
+## Common String and Memory Functions {.semantic-numbered}
+
+C standard library inneholder funksjoner for å lese, sammenligne og manipulere strings og memory. De fleste funksjonene nedenfor deklareres i `<string.h>`. De som opererer på C strings, forutsetter at string-argumentene er korrekt null-terminert.
+
+| Function | Hva den gjør |
+|---|---|
+| `strlen(s)` | Returnerer antall bytes før `\0` |
+| `strcmp(a, b)` | Sammenligner to strings; 0 betyr likt innhold |
+| `strcpy(dest, src)` | Kopierer hele stringen, inkludert `\0`, uten å sjekke kapasitet |
+| `strcspn(s, reject)` | Returnerer lengden på starten av `s` frem til et tegn fra `reject` eller slutten |
+| `strtok(s, delim)` | Deler opp en skrivbar string i tokens ved å endre den |
+| `memset(buf, value, n)` | Setter de første `n` bytes til en byteverdi |
+| `memcpy(dest, src, n)` | Kopierer `n` bytes mellom ikke-overlappende memory-områder |
+
+`snprintf()` og `fgets()` deklareres i `<stdio.h>`, ikke `<string.h>`. Vi bruker dem kort her fordi de er relevante for bufferhåndtering. Selve input/output-API-et kommer i Standard I/O.
+
+### Comparing Strings
+
+I Python kan vi bruke `==` for å sammenligne innholdet i strings. I C vil `==` mellom string-pointers sammenligne adressene de inneholder, ikke tegnene. Bruk `strcmp()` når du ønsker å sjekke om to strings har samme innhold.
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+int main(void) {
+    char command[] = "exit";
+
+    if (strcmp(command, "exit") == 0) {
+        printf("Exit command received\n");
+    }
+    return 0;
+}
+```
+
+`strcmp()` returnerer 0 dersom innholdet er likt, en negativ verdi dersom første string kommer før den andre i leksikografisk byte-rekkefølge, og en positiv verdi dersom den kommer etter. Vi kan ikke anta at de to siste returverdiene alltid er akkurat -1 og 1.
+
+Dette mønsteret brukes i Programming API exercises, §2, for å sjekke om brukeren har skrevet `exit` i shell-programmet.
+
+### Copying Strings and Filling Buffers
+
+`strcpy()` kopierer frem til og med null terminator, men mottar ikke størrelsen på destination-bufferet. Programmereren må derfor sørge for at destination har nok plass. Hvis vi kopierer en for lang string, kan vi få buffer overflow. En praktisk måte å kopiere eller formatere tekst på med en eksplisitt kapasitetsgrense er `snprintf()`.
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+int main(void) {
+    char message[16];
+    int n = snprintf(message, sizeof(message), "%s", "Hello");
+
+    if (n < 0 || (size_t)n >= sizeof(message)) {
+        return 1;
+    }
+
+    char bytes[4];
+    memset(bytes, 'A', sizeof(bytes));
+
+    printf("Message: %s\n", message);
+    printf("Bytes: %c%c%c%c\n", bytes[0], bytes[1], bytes[2], bytes[3]);
+    return 0;
+}
+```
+
+```text
+Message: Hello
+Bytes: AAAA
+```
+
+`snprintf()` mottar destination, kapasiteten i bytes, en format string og eventuelle verdier. Ved en vellykket formatering med kapasitet større enn 0 sørger den for null termination. Return value er antall bytes den ville ha skrevet, uten null terminator. Hvis dette er større enn eller lik kapasiteten, ble teksten avkortet (truncated). En negativ verdi betyr feil.
+
+`memset()` jobber derimot på rå bytes. I eksempelet fylles `bytes` med fire `A`-tegn, uten null terminator. Vi kan derfor ikke skrive ut `bytes` med `%s`. `memset()` er også vanlig ved initialisering av større buffers i storage-øvinger. Merk at `memset(numbers, 1, sizeof(numbers))` på et `int`-array setter hver byte til 1, ikke hvert heltall til 1. Bruk en loop når du vil tildele en bestemt integer-verdi til hvert element.
+
+`memcpy()` er nyttig når vi vet hvor mange bytes som skal kopieres, for eksempel mellom to buffers. Funksjonen legger ikke til `\0` automatisk. Hvis memory-områdene overlapper, må vi bruke `memmove()` i stedet. Både source og destination må være gyldige for antallet bytes som oppgis.
+
+::: {.callout-note .semantic-warning title="Vanlig misforståelse"}
+`strncpy()` er ikke automatisk en sikker erstatning for `strcpy()`. Hvis source er for lang, kan resultatet mangle null terminator. For dette faget holder det å forstå hvorfor vi må sjekke kapasitet, og bruke funksjoner med en eksplisitt lengdegrense på riktig måte.
+:::
+
+### Reading and Cleaning a Line
+
+Når vi leser tekst fra terminalen, trenger vi et skrivbart character array som har plass til både teksten og null terminator. `fgets()` kan lese maksimalt `capacity - 1` bytes per kall og legger til `\0` ved vellykket lesing. Hvis den får plass til newline-tegnet fra input, beholder den det også.
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+int main(void) {
+    char line[32];
+
+    printf("Command: ");
+    fflush(stdout);
+
+    if (fgets(line, sizeof(line), stdin) == NULL) {
+        return 1;
+    }
+
+    line[strcspn(line, "\n")] = '\0';
+    printf("[%s]\n", line);
+    return 0;
+}
+```
+
+Eksempel ved kort input:
+
+```text
+Command: exit
+[exit]
+```
+
+Før vi bruker innholdet, sjekker vi om `fgets()` lyktes. Den returnerer `NULL` ved feil eller hvis EOF nås før noen bytes leses. `strcspn(line, "\n")` finner indexen til første newline, eller indexen til null terminator dersom ingen newline finnes. Assignment erstatter dermed newline med `\0`, uten å fjerne det siste vanlige tegnet dersom input ikke endte med newline.
+
+```text
+Before:  e  x  i  t  \n  \0
+After:   e  x  i  t  \0  \0
+```
+
+Hvis input er lengre enn det bufferet har plass til, kan `fgets()` lese bare første del av linjen. Resten kan fortsatt ligge i input-streamen. Denne enkle demonstrasjonen antar kort, vanlig tekstinput. En full shell må håndtere dette dersom den skal støtte vilkårlig lange kommandoer. `strcspn()` fjerner newline, men oppdager ikke truncation av input alene.
+
+Dette er det samme mønsteret som finnes i `03-programming-interface/06-practical.qmd` og i Programming API exercises, §2. Det er mer robust enn å alltid skrive `line[strlen(line) - 1] = '\0';`, som kan fjerne et gyldig tegn eller indeksere utenfor arrayet hvis strengen er tom.
+
+## Tokenizing Strings {.semantic-numbered}
+
+En shell må ofte dele opp en input-string i et kommandonavn og argumenter. `strtok()` kan brukes til enkel tokenization, omtrent som `split()` i Python, men det er en viktig forskjell: C-funksjonen endrer originalstrengen og returnerer pointers til tokens i samme buffer. Den lager ikke en ny list med separate string-objekter.
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+int main(void) {
+    char line[] = "ls -l /tmp";
+    char *token = strtok(line, " \t");
+
+    while (token != NULL) {
+        printf("%s\n", token);
+        token = strtok(NULL, " \t");
+    }
+    return 0;
+}
+```
+
+```text
+ls
+-l
+/tmp
+```
+
+Første kall mottar stringen som skal deles opp, og et sett med delimiter-tegn (her space og tab). Funksjonen finner første token, erstatter delimitere ved slutten av token med `\0` etter behov og returnerer en pointer til starten av token. Når vi kaller `strtok(NULL, " \t")`, fortsetter funksjonen der den slapp. Den returnerer `NULL` når det ikke finnes flere tokens.
+
+```text
+Original:  l s _ - l _ / t m p \0
+Modified:  l s \0 - l \0 / t m p \0
+           ^      ^      ^
+           ls     -l     /tmp
+```
+
+`_` representerer space i diagrammet. `line` må være skrivbar, så vi bruker `char line[]` og ikke en string literal direkte som argument. `strtok()` lagrer dessuten intern state mellom kallene, og passer ikke når flere tokenization-forløp skal kjøre om hverandre. Den POSIX-spesifikke varianten `strtok_r()` kan være relevant da, men er ikke nødvendig å memorere her. Vanlig `strtok()` håndterer heller ikke quotes eller escape-regler slik en ekte shell gjør.
+
+### Arrays of Strings
+
+I C representeres flere strings ofte med et array av pointers. Dette møter vi i `argv`, `execve()` og `execvp()`.
+
+```c
+const char *words[] = {"ls", "-l", "/tmp"};
+```
+
+Dette er tre pointer-elementer, ikke ett stort character array som inneholder all teksten. Ved `exec`-kall bruker vi normalt et array av `char *` som avsluttes med en ekstra `NULL`-pointer. Hver enkelt string avsluttes fortsatt med `\0`. Det er altså to ulike former for termination:
+
+```text
+args[0] --> "ls\0"
+args[1] --> "-l\0"
+args[2] --> "/tmp\0"
+args[3] --> NULL
+```
+
+I shell-oppgaven fra eksamen 2025, oppgave 22, deles input opp med `strtok()` og pointers til tokens legges i et argument-array. Vi bygger dette mønsteret fullt ut i kapitlene om Pointers, Command-Line Arguments og Implementing a Shell. Her er det viktigst å forstå at `NULL` avslutter argumentlisten, mens `\0` avslutter den enkelte strengen.
+
+## Exam Relevance {.semantic-numbered}
+
+::: {.callout-important .semantic-exam title="Viktig til eksamen"}
+Arrays og strings er først og fremst praktiske forkunnskaper. Vi må kunne deklarere og iterere over et array, håndtere character buffers, beregne kapasitet med `sizeof`, forstå null termination og sammenligne strings korrekt. Vi bør også kunne lese enkel kode som bruker `strtok()`, `strcspn()` og `memset()`. Det er ikke nødvendig å memorere hele `<string.h>` eller implementere et eget string-bibliotek.
+:::
+
+| Kilde | Relevant kompetanse |
+|---|---|
+| Eksamen 2023, oppgave 8 og 21 | Character arrays og konsekvenser av buffer overflow |
+| Eksamen 2025, oppgave 19 | Gjenkjenne en usikker input-funksjon (`gets()`) |
+| Eksamen 2025, oppgave 22–23 | Input buffers, tokenization, argument-arrays og strings |
+| OBL1, §1 oppgave 2 | Lese en string og skrive den ut flere ganger |
+| Programming API exercises, §2 | `fgets()`, `strcspn()`, `strlen()`, `strcmp()` og shell parsing |
+| Security exercises, §1 | Forstå hvorfor kapasitet må inkludere null terminator |
+
+`gets()` er fjernet fra C11 fordi funksjonen ikke kan begrense hvor mye den skriver inn i bufferet. Bruk ikke denne i egne programmer. Mer om memory corruption og defensive mechanisms kommer i Memory Safety. Vi trenger ikke kjenne en bestemt stack layout for å vite at en out-of-bounds write er feil.
+
+## Sources
+
+- `C Programming Exam Study Guide.rtf` – grunnleggende C, input, shell og memory safety.
+- `pensum-idatt2202-clean.txt`, `pensum/Operating Systems/03-programming-interface/06-practical.qmd` – minimal shell, string comparison, newline removal og bounded tokenization; `10-file-systems/16-storage-and-io-practical.qmd` – bufferhåndtering i file I/O.
+- `programming-api-exercises-2.pdf`, §2, særlig §§2.1 og 2.5 – shell skeleton og command parsing.
+- `01-c-programmering-solution.pdf` (OBL1), §1 oppgave 2 – character array, input og string output.
+- `security-exercises.pdf`, §1 – buffer bounds og usikker input; `lab-øvinger-idatt2202.pdf`, laboppgave 2 – shell input og argumenter.
+- `exam-h2023-solutions.pdf.pdf`, oppgave 8 og 21; `idatt2202-exam-h2025-suggested-solution.pdf`, oppgave 19 og 22–23.
+
+Kodeeksemplene er egenproduserte demonstrasjoner, basert på mønstre fra prosjektkildene. Presiseringer om array-to-pointer decay, UTF-8, `sizeof`, bounds og C11-bibliotekfunksjoner er supplerende språkkunnskap. De er tatt med for å forstå pensumkoden korrekt, ikke som separate offisielle eksamenskrav. Korte kodefragmenter forutsetter passende function context og headers.

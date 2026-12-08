@@ -1,0 +1,962 @@
+---
+title: "The Programming Interface"
+---
+
+## From Process Abstraction to Programming Interface {.semantic-numbered}
+
+I forrige kapittel så vi hvordan operating system kernel implementerer en **protected process abstraction**.
+
+Et program på disk blir gjort om til en process som kan kjøre direkte på CPU-en, men med begrensede rettigheter:
+
+```text
+Program
+   ↓
+Process
+   ↓
+Protected Execution
+   ↓
+CPU / Memory / Devices
+```
+
+Kernel bruker blant annet:
+
+```text
+user mode / kernel mode
+memory protection
+interrupts
+system calls
+process isolation
+```
+
+for å sørge for at application code kan kjøre effektivt uten å få ukontrollert tilgang til resten av systemet.
+
+Chapter 3 stiller et nytt spørsmål:
+
+> Nå som vi har en trygg process abstraction — **hvordan skal programmer faktisk bruke operating systemet?**
+
+Vi går altså fra:
+
+```text
+Chapter 2
+How can a program run safely?
+        │
+        ▼
+Protected Process Abstraction
+```
+
+til:
+
+```text
+Chapter 3
+What services should a process be able to request?
+        │
+        ▼
+Programming Interface
+```
+
+Dette **programming interface-et** er grensen mellom application code og funksjonaliteten operating systemet tilbyr.
+
+```text
+Application
+     │
+     │ requests OS functionality, syscall
+     ▼
+Programming Interface
+     │
+     ▼
+Operating System
+     │
+     ▼
+Hardware / Resources
+```
+
+En stor del av dette interface-et består av **system calls**.
+
+Men ikke all operating-system functionality må nødvendigvis ligge inne i kernel.
+
+Det leder til de to hovedspørsmålene i starten av Chapter 3:
+
+```text
+1. WHAT?
+   What functionality should the OS provide?
+
+2. WHERE?
+   Where should that functionality be implemented?
+```
+
+---
+
+## What Should an Operating System Provide? {.semantic-numbered}
+
+Applications trenger en rekke tjenester fra operating systemet.
+
+Boka deler disse inn i flere hovedområder.
+
+### Process Management
+
+Et program kan ha behov for å kontrollere andre processes.
+
+Eksempler på spørsmål operating systemet må kunne håndtere:
+
+```text
+Can a program create another process?
+
+Can it wait for that process?
+
+Can it stop or resume another process?
+
+Can it send an asynchronous notification?
+```
+
+Dette er området vi møter i **3.1 Process Management**.
+
+---
+
+### Input / Output
+
+Processes må kunne kommunisere med verden utenfor sitt eget address space.
+
+```text
+Process
+   ├── File
+   ├── Terminal
+   ├── Disk
+   ├── Network
+   ├── Device
+   └── Another Process
+```
+
+Operating systemet trenger derfor et interface for I/O.
+
+I UNIX møter vi blant annet:
+
+```c
+open();
+read();
+write();
+close();
+```
+
+Dette behandles i **3.2 Input/Output**.
+
+---
+
+### Other Operating System Services
+
+Et moderne operating system tilbyr langt mer enn bare process management og I/O.
+
+Boka nevner også:
+
+```text
+Thread Management
+Memory Management
+File Systems and Storage
+Networking and Distributed Systems
+Graphics and Window Management
+Authentication and Security
+```
+
+For eksempel:
+
+**Thread management**
+
+Operating systemet må kunne håndtere flere execution flows som deler resources.
+
+```text
+Process
+ ├── Thread 1
+ ├── Thread 2
+ └── Thread 3
+```
+
+**Memory management**
+
+Processes trenger mekanismer for å allokere, frigjøre og eventuelt dele memory.
+
+```text
+Process
+   │
+   └── Virtual Address Space
+            │
+            ▼
+        Physical Memory
+```
+
+**File systems and storage**
+
+Data må kunne overleve at process-en eller hele maskinen stopper.
+
+```text
+Process
+   ↓
+File System
+   ↓
+Persistent Storage
+```
+
+**Networking**
+
+Processes på forskjellige maskiner må kunne kommunisere.
+
+```text
+Process A
+    │
+ Network
+    │
+Process B
+```
+
+
+
+**Security**
+
+Operating systemet må kunne avgjøre:
+
+```text
+Who is the user?
+
+What is the program allowed to do?
+
+Which resources may it access?
+```
+
+Det bemerkelsesverdige er at UNIX kan tilby svært mye functionality gjennom et relativt lite sett med system calls.
+
+Mange av de grunnleggende UNIX-interface-ene ble designet tidlig i UNIX-historien, men de samme ideene brukes fortsatt i moderne UNIX-lignende operating systems.
+
+Det viser verdien av et **lite, stabilt og kraftig interface**.
+
+---
+
+## Where Should OS Functionality Live? {.semantic-numbered}
+
+Når vi har bestemt **hva** operating systemet skal tilby, kommer neste spørsmål:
+
+> Hvor skal funksjonaliteten faktisk implementeres?
+
+Det finnes flere muligheter.
+
+Boka viser fire hovedalternativer:
+
+
+![Process Abstraction](images/WhereFunctionality.png){#fig-process-abstraction width=90% fig-align="center"}
+
+Mer presist kan functionality ligge:
+
+```text
+1. In a user-level program
+
+2. In a user-level library
+
+3. Inside the kernel
+
+4. In a user-level server accessed through the kernel
+```
+
+Valget er ikke nødvendigvis synlig for application programmer.
+
+Så lenge programmet får et godt interface:
+
+```text
+Application
+    ↓
+Interface
+    ↓
+???
+```
+
+kan implementationen under interface-et i prinsippet endres.
+
+---
+
+### User-Level Program
+
+Noe operating-system functionality kan implementeres som et vanlig user program.
+
+```text
+User Space
+┌─────────────────────┐
+│ Application         │
+├─────────────────────┤
+│ OS Utility Program  │
+└─────────────────────┘
+
+Kernel
+┌─────────────────────┐
+│ Basic Mechanisms    │
+└─────────────────────┘
+```
+
+Boka bruker blant annet management av:
+
+```text
+user login
+user processes
+```
+
+som eksempler på functionality som kan implementeres gjennom user-level programs.
+
+Fordelen er at programmet kjører med samme type isolation som andre processes.
+
+En feil i programmet trenger derfor ikke nødvendigvis å skade kernel.
+
+---
+
+### User-Level Library
+
+Functionality kan også implementeres i et library som application linker mot.
+
+```text
+Application Process
+┌─────────────────────────────┐
+│ Application Code            │
+│                             │
+│ User-Level Library          │
+└─────────────────────────────┘
+```
+
+Application kan da bruke funksjonaliteten som vanlige function calls:
+
+```c
+some_library_function();
+```
+
+uten å måtte gå inn i kernel for hver operation.
+
+Dette kan være både fleksibelt og effektivt.
+
+Men library-et kjører fortsatt i **user mode**.
+
+Det betyr at det ikke kan håndheve security-regler mot application code som selv er malicious.
+
+---
+
+### Kernel
+
+Functionality kan implementeres direkte i kernel og gjøres tilgjengelig gjennom en **system call**.
+
+```text
+User Space
+┌─────────────────────┐
+│ Application         │
+└──────────┬──────────┘
+           │
+           │ system call
+           ▼
+Kernel Space
+┌─────────────────────┐
+│ Kernel Function     │
+└─────────────────────┘
+```
+
+Eksempler som boka trekker frem er:
+
+```text
+low-level process management
+file system
+network stack
+```
+
+Kernel har privileges som user-level programmer ikke har.
+
+Den kan derfor blant annet:
+
+```text
+access hardware
+modify protected kernel structures
+enforce permissions
+control process execution
+manage physical resources
+```
+
+Men dette gjør også kernel code spesielt sensitiv.
+
+En bug i kernel kan få konsekvenser for hele systemet.
+
+---
+
+### User-Level Server
+
+Et fjerde alternativ er å ha functionality i en egen **server process**.
+
+Application kontakter functionality gjennom operating systemet, men selve implementationen kjører i user space.
+
+```text
+Application
+     │
+     │ request
+     ▼
+   Kernel
+     │
+     │ communication
+     ▼
+Server Process
+```
+
+Boka bruker en **window manager** som eksempel på functionality som kan implementeres på denne måten.
+
+Dette mønsteret blir svært viktig når vi senere ser på **microkernels**.
+
+Da kan mye functionality flyttes ut av kernel:
+
+```text
+User Space
+┌────────────┐  ┌────────────┐  ┌────────────┐
+│ File       │  │ Network    │  │ Device     │
+│ Server     │  │ Server     │  │ Server     │
+└────────────┘  └────────────┘  └────────────┘
+         \          |          /
+          \         |         /
+           ────── Kernel ──────
+```
+
+---
+
+## Choosing Where Functionality Belongs {.semantic-numbered}
+
+Det finnes altså ikke én åpenbar plass hvor operating-system functionality alltid bør ligge.
+
+Boka beskriver valget som en tradeoff mellom fire egenskaper:
+
+
+![Process Abstraction](images/FunctionalityTradeoffs.png){#fig-functionality-tradeoffs width=75% fig-align="center"}
+
+### Flexibility
+
+Det er generelt enklere å endre functionality som ligger utenfor kernel.
+
+Anta at functionality ligger i et user-level library:
+
+```text
+Application
+    ↓
+Library v1
+```
+
+Vi kan lage:
+
+```text
+Library v2
+```
+
+og gradvis la nye applications begynne å bruke den.
+
+```text
+Old Application → Library v1
+
+New Application → Library v2
+```
+
+Dette er relativt enkelt fordi kernel-interface-et ikke trenger å endres.
+
+System call interface-et er derimot mye vanskeligere å endre.
+
+```text
+Thousands of Applications
+           │
+           ▼
+┌───────────────────────────┐
+│ System Call Interface     │
+└───────────────────────────┘
+           │
+           ▼
+         Kernel
+```
+
+Hvis system call interface-et endres kan eksisterende applications plutselig slutte å fungere.
+
+Da har operating systemet i praksis to valg:
+
+```text
+Change applications and kernel together
+```
+
+eller:
+
+```text
+Keep supporting the old interface
++
+introduce the new interface
+```
+
+Dette blir ekstra vanskelig fordi mange applications utvikles av tredjepartsutviklere som operating-system vendor ikke kontrollerer.
+
+Derfor er et **stabilt system call interface** svært verdifullt.
+
+---
+
+### The System Call Interface as a Thin Waist
+
+En av de viktigste designidéene i UNIX er at system call interface-et skal være:
+
+```text
+small
+simple
+powerful
+stable
+```
+
+Boka beskriver dette interface-et som en **thin waist**.
+
+```text
+          Many Applications
+
+      Compilers   Browsers
+      Databases   Servers
+      Shells      Editors
+             \     /
+              \   /
+               ▼
+       User-Level Libraries
+               │
+               ▼
+      ┌───────────────────┐
+      │ SYSTEM CALL       │
+      │ INTERFACE         │
+      └───────────────────┘
+               │
+               ▼
+              Kernel
+               │
+               ▼
+       Many Hardware Types
+
+        x86   ARM   ...
+        Disk  NIC   GPU
+```
+
+Den smale delen i midten er et stabilt interface som begge sider kan bygge mot.
+
+```text
+Applications
+     │
+     │
+     ▼
+═══════════════════════
+ System Call Interface    ← thin waist
+═══════════════════════
+     │
+     │
+     ▼
+Kernel + Hardware
+```
+
+Dette gjør at application software og hardware kan utvikles relativt uavhengig.
+
+For eksempel kan operating systemet porteres fra én processor architecture til en annen:
+
+```text
+          Application
+               │
+       same programming API
+               │
+               ▼
+       System Call Interface
+          /             \
+         ▼               ▼
+      Kernel A         Kernel B
+         │               │
+         ▼               ▼
+        x86             ARM
+```
+
+Application trenger ikke nødvendigvis skrives om fordi implementationen under interface-et endres.
+
+Dette er **portability**.
+
+Samtidig kan application developers lage nye typer programmer uten å kreve nye system calls for hver idé:
+
+```text
+Stable OS Interface
+        │
+        ├── old applications
+        ├── new applications
+        ├── new libraries
+        └── new abstractions
+```
+
+Mye innovation kan dermed skje i user space.
+
+::: {.callout-note .semantic-information}
+## Thin Waist
+
+Poenget med **thin waist** er ikke at system call interface-et skal kunne gjøre minst mulig.
+
+Det skal tilby et **lite sett med generelle og kraftige mechanisms** som mange forskjellige applications kan bygge videre på.
+
+```text
+Few stable primitives
+        ↓
+Many possible applications
+```
+
+Dette er en sentral del av UNIX-designfilosofien.
+:::
+
+---
+
+### Safety
+
+Flexibility er ikke det eneste hensynet.
+
+Noen operations må beskyttes mot malicious eller buggy application code.
+
+Anta at en permission check bare lå i et user-level library:
+
+```text
+Application
+     │
+     ├────→ Library
+     │        │
+     │        └── permission check
+     │
+     └────→ skip library
+```
+
+Application code kontrollerer sin egen user-level execution.
+
+Programmet kunne derfor bare unngå library-et.
+
+Dette betyr at security-critical protection ikke kan stole på user-level code.
+
+```text
+Untrusted Application
+        │
+        │ system call
+        ▼
+┌─────────────────────────┐
+│ Kernel                  │
+│                         │
+│ Validate request        │
+│ Check permissions       │
+│ Check arguments         │
+└────────────┬────────────┘
+             │
+             ▼
+      Protected Resource
+```
+
+Dette kobler direkte tilbake til Chapter 2:
+
+```text
+Application
+     │
+     │ limited rights
+     ▼
+User Mode
+     │
+     │ controlled mode transfer
+     ▼
+Kernel Mode
+     │
+     ▼
+Protected Operation
+```
+
+**Protection must be enforced somewhere the application cannot bypass it.**
+
+Derfor ligger resource management og protection i kernel.
+
+---
+
+### Reliability
+
+Kernel trenger store privileges for å kunne beskytte og administrere systemet.
+
+Men disse privilegiene gjør også bugs i kernel mer alvorlige.
+
+```text
+Bug in User Process
+        │
+        ▼
+Process may crash
+        │
+        ▼
+Other processes remain isolated
+```
+
+mot:
+
+```text
+Bug in Kernel
+        │
+        ▼
+Kernel data may be corrupted
+        │
+        ▼
+Entire system may fail
+```
+
+Kernel modules er vanligvis ikke isolert fra hverandre på samme måte som user processes.
+
+En bug i én del av kernel kan derfor påvirke:
+
+```text
+other kernel components
+other processes
+system resources
+the entire machine
+```
+
+Dette gir en viktig designfilosofi:
+
+> **What can be at user level, should be.**
+
+Tanken er å redusere mengden privileged code.
+
+```text
+Large Kernel
+┌─────────────────────────────┐
+│ File System                 │
+│ Networking                  │
+│ Drivers                     │
+│ Process Management          │
+│ Other Services              │
+└─────────────────────────────┘
+```
+
+kan i prinsippet erstattes med en modell der mer functionality isoleres:
+
+```text
+User Space
+┌─────────────┐   ┌─────────────┐
+│ File Server │   │ Other Server│
+└─────────────┘   └─────────────┘
+        │               │
+        └───────┬───────┘
+                ▼
+Kernel Space
+┌─────────────────────────────┐
+│ Small Core Kernel           │
+└─────────────────────────────┘
+```
+
+Den ekstreme varianten av dette kalles en **microkernel**.
+
+Vi går mye grundigere inn i dette i **Operating System Structure** senere i kapittelet.
+
+---
+
+### Performance
+
+Hvis user-level code gir bedre flexibility og isolation, hvorfor ikke flytte nesten alt ut av kernel?
+
+Fordi boundary crossings koster.
+
+En vanlig function call skjer inne i samme process:
+
+```text
+Application
+    │
+    │ function()
+    ▼
+Library
+    │
+    ▼
+Application continues
+```
+
+Dette er relativt billig.
+
+En system call krever derimot en kontrollert transfer mellom user mode og kernel mode:
+
+```text
+User Mode
+    │
+    │ system call
+    ▼
+Kernel Mode
+    │
+    │ kernel work
+    ▼
+User Mode
+```
+
+Dette innebærer mer arbeid.
+
+En user-level server kan kreve enda flere transfers:
+
+```text
+Application
+     │
+     ▼
+Kernel
+     │
+     ▼
+Server Process
+     │
+     ▼
+Kernel
+     │
+     ▼
+Application
+```
+
+Dermed får vi et generelt mønster:
+
+```text
+Procedure Call
+      ↓
+lowest boundary-crossing overhead
+
+System Call
+      ↓
+more overhead
+
+User-Level Server
+      ↓
+potentially even more communication
+```
+
+Hardware designers har redusert kostnaden ved slike boundary crossings, men kostnaden forsvinner ikke.
+
+Dette skaper en tradeoff:
+
+```text
+Move functionality OUT of kernel
+              │
+              ├── flexibility ↑
+              ├── isolation ↑
+              ├── reliability ↑
+              │
+              └── communication overhead ↑
+```
+
+mens:
+
+```text
+Move functionality INTO kernel
+              │
+              ├── boundary crossings ↓
+              ├── communication overhead ↓
+              │
+              └── impact of kernel bugs ↑
+```
+
+Derfor finnes det ingen universelt riktig plassering.
+
+Operating-system design handler ofte om å balansere:
+
+```text
+Flexibility
+     ↕
+Safety
+     ↕
+Reliability
+     ↕
+Performance
+```
+
+---
+
+## Application-Level Sandboxing {.semantic-numbered}
+
+De samme designproblemene finnes ikke bare i operating systems.
+
+Applications som selv kjører **untrusted third-party code** trenger også en beskyttet abstraction.
+
+Et web browser kan for eksempel kjøre script code som kommer fra en nettside.
+
+```text
+Operating System                 Browser
+
+Application                      Script
+     │                              │
+     ▼                              ▼
+System Call Interface           Sandbox API
+     │                              │
+     ▼                              ▼
+Kernel                         Browser Runtime
+     │                              │
+     ▼                              ▼
+System Resources               Browser Resources
+```
+
+I denne situasjonen spiller browser sandbox-en omtrent samme rolle som kernel gjør for ordinary processes.
+
+Sandbox-designet må avgjøre hvilke operations untrusted code får lov til å utføre.
+
+Eksempel:
+
+```text
+Can the code create another activity?
+
+Can it perform I/O?
+
+Can it run in the background?
+
+Can it store persistent data?
+
+Can it access the network?
+
+How are actions authenticated?
+```
+
+Dette ligner direkte på spørsmålene operating systemet må svare på.
+
+```text
+OS Process Interface
+        │
+        └── What may an application do?
+
+
+Application Sandbox
+        │
+        └── What may untrusted script code do?
+```
+
+Det oppstår også samme type tradeoff.
+
+Et svært begrenset interface:
+
+```text
+Small API
+   ↓
+Less functionality
+   ↓
+Smaller attack surface
+```
+
+Et kraftigere interface:
+
+```text
+Large API
+   ↓
+More functionality
+   ↓
+More opportunities for misuse
+```
+
+Dermed får vi:
+
+```text
+Developer Convenience
+         ↕
+Security / Attack Surface
+```
+
+Jo flere capabilities untrusted code får, desto viktigere blir det at interface-et er designet slik at det ikke kan misbrukes.
+
+::: {.callout-note .semantic-information}
+## Samme prinsipp på forskjellige nivåer
+
+Operating systems er ikke de eneste systemene som lager protected abstractions.
+
+Det samme mønsteret kan finnes inne i applications:
+
+```text
+Untrusted Code
+      ↓
+Restricted Interface
+      ↓
+Trusted Component
+      ↓
+Resources
+```
+
+Det grunnleggende designproblemet er det samme:
+
+> Hvordan gir vi code nyttige capabilities uten å gi den ukontrollert tilgang til systemet?
+:::
+
+---

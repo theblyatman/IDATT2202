@@ -1,0 +1,475 @@
+---
+title: "Standard I/O"
+toc-depth: 3
+---
+
+## Standard Streams {.semantic-numbered}
+
+Et C-program trenger en måte å motta input og sende output på, uten å måtte vite om dataene kommer fra et tastatur, en fil eller et annet program. C standard library gir oss derfor tre standard streams gjennom header file `<stdio.h>`. En **stream** er et grensesnitt for å lese eller skrive data i en sekvens. C-biblioteket holder blant annet styr på buffering og feilstatus for streamen.
+
+| Stream | Formål | Normal tilkobling i en Linux-terminal | File descriptor (POSIX) |
+|---|---|---|---:|
+| `stdin` | Standard input | Keyboard | 0 |
+| `stdout` | Vanlig output | Terminal | 1 |
+| `stderr` | Feilmeldinger og diagnostikk | Terminal | 2 |
+
+I C har disse uttrykkene typen `FILE *`. `FILE` er en type fra `<stdio.h>` som biblioteket bruker til å representere en stream. Vi trenger ikke kjenne den interne strukturen. Vi sender pointeren til riktig stream når vi kaller en I/O-funksjon.
+
+```text
+                    C program
+stdin  ────────────► input
+                     processing ──────────► stdout (result)
+                                └──────────► stderr (error)
+```
+
+På Linux er standard streams normalt knyttet til file descriptors 0, 1 og 2. En **file descriptor** er et heltall som kernel bruker til å identifisere en åpen I/O-resource for prosessen. `FILE *` og `int fd` er altså ikke det samme: `FILE *` tilhører C-bibliotekets stream-interface, mens file descriptors tilhører POSIX-interface-et. Vi går grundigere gjennom sistnevnte i File I/O.
+
+### Redirection
+
+Selv om `stdout` vanligvis går til terminalen, trenger ikke programmet å skrive til terminalen. Shell kan endre hvor streamene er koblet til før programmet starter. Programmet bruker fremdeles de samme C-funksjonene.
+
+```bash
+./program > output.txt
+./program 2> errors.txt
+./program < input.txt
+./program < input.txt > output.txt 2> errors.txt
+```
+
+| Operator | Hva shell gjør |
+|---|---|
+| `>` | Redirect stdout til fil (oppretter eller overskriver) |
+| `>>` | Append stdout til fil |
+| `2>` | Redirect stderr til fil |
+| `<` | Bruk en fil som stdin |
+| `\|` | Koble stdout fra ett program til stdin i et annet |
+
+Dette er grunnen til at vi bør sende resultater til `stdout` og feilmeldinger til `stderr`. Da kan brukeren lagre eller behandle resultatene videre uten å blande inn diagnostikk. Vi trenger ikke implementere redirection selv for å bruke det.
+
+## Formatted Output {.semantic-numbered}
+
+### printf() and fprintf()
+
+`printf()` brukes til å skrive formatert output til `stdout`. Den første parameteren er en **format string**, som beskriver hvordan de resterende argumentene skal representeres som tekst. `fprintf()` fungerer på samme måte, men tar i tillegg en stream som første parameter.
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int count = 3;
+    double time = 1.25;
+    const char *name = "Backup";
+
+    printf("Job: %s\n", name);
+    printf("Count: %d, time: %.2f s\n", count, time);
+    fprintf(stderr, "Diagnostic: job completed\n");
+    return 0;
+}
+```
+
+```bash
+gcc -std=c11 -Wall -Wextra output.c -o output
+./output > result.txt 2> diagnostic.txt
+cat result.txt
+cat diagnostic.txt
+```
+
+```text
+Job: Backup
+Count: 3, time: 1.25 s
+Diagnostic: job completed
+```
+
+De to første linjene lagres i `result.txt`, mens den siste lagres i `diagnostic.txt`. Dette demonstrerer at vi kan skille de to streamene uten å endre C-koden. `printf("...")` tilsvarer `fprintf(stdout, "...")` med de samme formatargumentene.
+
+### Format Specifiers
+
+En format specifier starter med `%` og forteller C-biblioteket hvilken type argument det skal lese, og hvordan verdien skal skrives ut. I motsetning til f-strings i Python må vi selv velge en specifier som passer til typen vi sender inn.
+
+| Specifier | Argumenttype / betydning | Eksempel på output |
+|---|---|---|
+| `%d` | `int` | `-12` |
+| `%u` | `unsigned int` | `12` |
+| `%ld` | `long` | `50000` |
+| `%zu` | `size_t`, f.eks. fra `sizeof` | `64` |
+| `%zd` | Signed type som svarer til `size_t` (Linux: `ssize_t`) | `-1` |
+| `%x` | `unsigned int` i hexadecimal | `ff` |
+| `%c` | Character (promotert til `int`) | `A` |
+| `%s` | Pointer til null-terminert C string | `Hello` |
+| `%f` | `double` (`float` blir promotert til `double`) | `3.140000` |
+| `%.2f` | `double` med to desimaler | `3.14` |
+| `%p` | `void *`, representasjon av en pointer | `0x7fff...` |
+| `%%` | Bokstavelig prosenttegn, ingen ekstra parameter | `%` |
+
+```c
+int x = 42;
+printf("Value: %d\n", x);
+printf("Address: %p\n", (void *)&x);
+printf("Size: %zu bytes\n", sizeof(x));
+```
+
+`%p` forventer en `void *`, så vi caster adressen ved utskrift. `sizeof` returnerer `size_t`, ikke nødvendigvis `int`. Eksempeladresser og typestørrelser er avhengige av plattform og execution.
+
+Vi kan også angi minimum field width og precision, for eksempel `%4d` (minst fire tegn), `%02d` (minst to tegn, fylt med nuller) og `%.3f` (tre desimaler). Det er nyttig når vi skriver tabeller og målinger i øvingsoppgaver. Escape sequences som `\n` og `\t` er derimot en del av selve C stringen og betyr newline og tab.
+
+**Format string og argumenttype må samsvare.** `printf()` tar et variabelt antall argumenter, og format stringen bestemmer hvordan biblioteket tolker dem. Feil type kan føre til undefined behaviour. GCC med `-Wall -Wextra` kan oppdage mange slike feil.
+
+```c
+// Wrong: %d expects an int, not a pointer.
+// printf("%d\n", &x);
+
+// Correct:
+printf("%p\n", (void *)&x);
+```
+
+`printf()` og `fprintf()` returnerer antall tegn som ble skrevet ved suksess, eller en negativ verdi ved feil. I korte eksamensprogrammer er det ofte nok å vise riktig bruk, men i et program hvor korrekt output er viktig bør vi håndtere feil.
+
+### Format Strings and User Input
+
+Vi må skille mellom teksten som bestemmer formatet og teksten som skal skrives ut. Hvis en string kommer fra brukeren, skal den behandles som data, ikke som en format string.
+
+```c
+const char *message = "Progress: 100%";
+
+// Wrong: interprets % in message as format syntax.
+// printf(message);
+
+// Correct:
+printf("%s\n", message);
+```
+
+Med `%s` leser `printf()` teksten frem til null terminator. Eventuelle `%`-tegn i `message` blir skrevet ut som vanlige tegn. Dette er særlig relevant for eksamen 2025, oppgave 23: løsningsforslaget bruker argumentet direkte som format string. Her bruker vi i stedet det sikre mønsteret `printf("%s", text)`.
+
+### snprintf(): Formatted Output to a Buffer
+
+`snprintf()` bruker de samme format specifierne som `printf()`, men skriver resultatet til et character array i memory i stedet for en stream. Vi bruker den når vi vil bygge en string før vi skriver den ut, lagrer den eller sender den til en annen funksjon.
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    char message[32];
+    int id = 7;
+
+    int n = snprintf(message, sizeof(message), "Job %d finished", id);
+    if (n < 0) {
+        fprintf(stderr, "Formatting failed\n");
+        return 1;
+    }
+    if ((size_t)n >= sizeof(message)) {
+        fprintf(stderr, "Message was truncated\n");
+        return 1;
+    }
+
+    printf("%s\n", message);
+    printf("Length: %d\n", n);
+    return 0;
+}
+```
+
+```text
+Job 7 finished
+Length: 14
+```
+
+De første parameterne er destination buffer, bufferets kapasitet i bytes og format string. `snprintf()` skriver maksimalt kapasiteten minus én byte med tekst og legger til `\0` så lenge kapasiteten er større enn null og formateringen lykkes. I motsetning til `sprintf()` kjenner funksjonen altså grensen som programmereren oppgir.
+
+Return value er antall tegn funksjonen **ville ha skrevet** dersom bufferet var stort nok, uten null terminator. En negativ verdi betyr feil. En ikke-negativ verdi som er større enn eller lik kapasiteten betyr truncation. Sjekk derfor negativ verdi før konvertering til `size_t`.
+
+```text
+char buffer[5]
+snprintf(buffer, sizeof(buffer), "%s", "Hello!")
+
+buffer:    H   e   l   l   \0
+return:    6 (required length, excluding \0)
+```
+
+`snprintf()` hindrer ikke feil dersom vi oppgir en kapasitet som er større enn det faktiske bufferet, eller bruker ugyldige formatargumenter. `sizeof(buffer)` er nyttig for et faktisk array, men ikke for en pointer til et buffer der størrelsen må overføres separat.
+
+## Reading Standard Input {.semantic-numbered}
+
+Når vi leser input i C må vi selv bestemme hvor dataene skal lagres. I Python gir `input()` oss en string som språket håndterer for oss. I C oppretter vi vanligvis et character buffer, sender dette til `fgets()` og sjekker om lesingen lyktes før vi bruker innholdet.
+
+### fgets(): Reading a Line
+
+`fgets(buffer, size, stream)` leser maksimalt `size - 1` tegn fra streamen. Den stopper når den har lest en newline, når grensen nås eller når EOF oppstår. Ved vellykket lesing terminerer den stringen med `\0`. Hvis en newline ble lest, beholdes den i bufferet.
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+int main(void) {
+    char name[64];
+
+    printf("Enter your name: ");
+    fflush(stdout);
+
+    if (fgets(name, sizeof(name), stdin) == NULL) {
+        fprintf(stderr, "No line could be read\n");
+        return 1;
+    }
+
+    name[strcspn(name, "\n")] = '\0';
+    printf("Hello, %s!\n", name);
+    return 0;
+}
+```
+
+```text
+Enter your name: Ada Lovelace
+Hello, Ada Lovelace!
+```
+
+`name` er et array med 64 bytes, altså plass til maksimalt 63 bytes tekst og null terminator. Arrayet konverteres til en pointer til første element når vi sender det til funksjonen. `sizeof(name)` gir kapasiteten fordi `name` her er et faktisk array, og `stdin` bestemmer hvor dataene skal leses fra.
+
+`fgets()` returnerer bufferpointeren ved suksess og `NULL` ved lesefeil eller hvis EOF nås før noe tegn leses. Vi sjekker derfor return value før vi bruker `name`. `strcspn(name, "\n")` finner indeksen til første newline, eller string length dersom ingen newline finnes. Å skrive `\0` på denne indeksen fjerner newline dersom den finnes, uten å fjerne siste faktiske tegn dersom den mangler.
+
+Dette er samme grunnmønster som i Programming API exercises, §2.1, hvor shell leser en command line med `fgets()` og fjerner newline. Eksempelet her behandler én kort inputlinje; et komplett shell må også håndtere for lange linjer.
+
+### Buffer Capacity and Long Lines
+
+Anta at vi leser `Hello` etterfulgt av Enter med `char buffer[8]`. Da vil newline og null terminator få plass sammen med de fem bokstavene.
+
+```text
+Index:    0    1    2    3    4    5    6    7
+Buffer:   H    e    l    l    o   \n   \0   ?
+```
+
+`?` betyr at denne byten ikke er skrevet av `fgets()` og ikke er en del av stringen. Dersom inputen er lengre enn bufferet, leser `fgets()` bare så mye som får plass. Resten av linjen blir liggende i input-streamen og kan leses ved neste kall. Dette er ikke buffer overflow, men det kan føre til at programmet behandler en ufullstendig linje.
+
+En manglende newline betyr ikke alltid at linjen var for lang: filen kan slutte uten newline, eller bufferet kan være nøyaktig fylt før newline. Hvis vi må lese hele linjer, må vi håndtere resten, eventuelt bruke en større eller dynamisk buffer. For de enkle eksamensoppgavene er det vanlig å oppgi en rimelig forutsetning om maksimal inputlengde.
+
+`gets()` må ikke brukes: funksjonen kan ikke begrense hvor mye den skriver til bufferet og ble fjernet fra C11. Dette er direkte relevant for eksamen 2025, oppgave 19. `fgets()` er et bedre valg så lenge vi oppgir riktig kapasitet og sjekker resultatet.
+
+### scanf(): Reading Formatted Input
+
+`scanf()` leser formatert input fra `stdin`. Format stringen beskriver hva funksjonen skal forsøke å lese, mens de etterfølgende argumentene normalt er pointers til variablene som resultatet skal lagres i. Dette skiller seg fra `printf()`, som får verdiene den skal skrive ut.
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int count;
+    double seconds;
+
+    printf("Enter count and seconds: ");
+    fflush(stdout);
+
+    if (scanf("%d %lf", &count, &seconds) != 2) {
+        fprintf(stderr, "Invalid input\n");
+        return 1;
+    }
+
+    printf("Count: %d, seconds: %.2f\n", count, seconds);
+    return 0;
+}
+```
+
+```text
+Enter count and seconds: 5 2.5
+Count: 5, seconds: 2.50
+```
+
+Eksempelet forutsetter at tallene som leses kan representeres av de valgte typene. For ukontrollert numerisk input er line-based input med kontrollert konvertering, som vist nedenfor, tryggere.
+
+| Type | `printf()` (output) | `scanf()` (input) |
+|---|---|---|
+| `int x` | `printf("%d", x)` | `scanf("%d", &x)` |
+| `float x` | `printf("%f", x)` | `scanf("%f", &x)` |
+| `double x` | `printf("%f", x)` | `scanf("%lf", &x)` |
+| `char x` | `printf("%c", x)` | `scanf(" %c", &x)` |
+| `char word[32]` | `printf("%s", word)` | `scanf("%31s", word)` |
+
+`&count` gir adressen til `count`, slik at `scanf()` kan skrive en ny verdi inn i variabelen. For `word` trenger vi ikke `&`, fordi arrayet konverteres til en pointer til første element. `%31s` begrenser lesingen til maksimalt 31 tegn før `\0` og leser bare ett whitespace-avgrenset ord.
+
+Returverdien fra `scanf()` forteller hvor mange inputverdier som faktisk ble konvertert og lagret. I eksempelet forventer vi to. Ved input som `5 abc` kan funksjonen returnere `1`, og da er `seconds` ikke nødvendigvis initialisert. Ved input failure før første konvertering returnerer funksjonen `EOF`.
+
+### Whitespace and Mixing Input Functions
+
+Numeriske conversions i `scanf()` hopper normalt over innledende whitespace, men lar ofte newline etter tallet bli liggende i `stdin`. `%c` hopper derimot ikke automatisk over whitespace. Et mellomrom foran `%c`, som i `" %c"`, ber `scanf()` hoppe over whitespace før den leser tegnet.
+
+```text
+Input stream:  4  2  \n  A  d  a  \n
+scanf("%d", &x)     -> reads 42
+Remaining:           \n  A  d  a  \n
+fgets(...)          -> reads "\n"
+```
+
+Dette forklarer hvorfor `fgets()` av og til ser ut til å hoppe over brukerinput etter `scanf()`. Den leser faktisk newline som allerede ligger i streamen. Ett enkelt `getchar()` er ikke en generell løsning, fordi det kan ligge flere tegn igjen på linjen. `fflush(stdin)` er heller ikke en gyldig generell løsning i standard C.
+
+For programmer som skal lese flere typer input er det ofte enklere å bruke `fgets()` konsekvent og konvertere teksten etterpå. Da behandler vi én linje av gangen i stedet for å blande line-based og token-based input.
+
+### Converting Text to Numbers
+
+Input fra `fgets()` er en string, selv om brukeren skriver et tall. `atoi()` fra `<stdlib.h>` konverterer en string til `int`, og brukes i OBL1 og eksamen 2025. Den er enkel når input er garantert gyldig og representerbar, men gir ikke en pålitelig måte å skille ugyldig input fra tallet null. Bruk `strtol()` når vi må validere input.
+
+```c
+#include <errno.h>
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+int main(void) {
+    char line[64];
+    char *end;
+
+    printf("Enter an integer: ");
+    fflush(stdout);
+    if (fgets(line, sizeof(line), stdin) == NULL) {
+        return 1;
+    }
+
+    errno = 0;
+    long value = strtol(line, &end, 10);
+    if (end == line || errno == ERANGE ||
+        value < INT_MIN || value > INT_MAX ||
+        (*end != '\n' && *end != '\0')) {
+        fprintf(stderr, "Invalid integer\n");
+        return 1;
+    }
+
+    int number = (int)value;
+    printf("Number: %d\n", number);
+    return 0;
+}
+```
+
+```text
+Enter an integer: 42
+Number: 42
+```
+
+`strtol()` leser et tall i valgt number base (her decimal, base 10) og setter `end` til stedet der konverteringen stoppet. `end == line` betyr at ingen digits ble konvertert, `ERANGE` betyr at resultatet var utenfor `long` sitt verdiområde, og `INT_MIN`/`INT_MAX` sjekker om verdien passer i `int`. Vi godtar her bare newline eller null terminator etter tallet. Eksempelet forutsetter én kort linje uten embedded null bytes, og avviser trailing spaces; fullstendig håndtering av vilkårlig lange linjer er ikke målet her.
+
+Vi kommer tilbake til `atoi()`, `strtol()` og argumentvalidering i Command-Line Arguments. På eksamen 2025, oppgave 23, er input uttrykkelig antatt gyldig, så den enklere konverteringen er tilstrekkelig der. Det er ikke en generell garanti for alle programmer.
+
+### getchar(), EOF and Input Errors
+
+`getchar()` leser ett tegn fra `stdin` og tilsvarer `fgetc(stdin)`. Return value har typen `int`, ikke `char`, fordi funksjonen må kunne representere både alle mulige verdier av `unsigned char` og den spesielle negative verdien `EOF`. Vi bør derfor ikke lagre returverdien i en `char` før vi har sjekket den.
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int ch;
+    while ((ch = getchar()) != EOF) {
+        if (putchar(ch) == EOF) {
+            return 1;
+        }
+    }
+    if (ferror(stdin)) {
+        fprintf(stderr, "Input error\n");
+        return 1;
+    }
+    if (fflush(stdout) == EOF) {
+        return 1;
+    }
+    return 0;
+}
+```
+
+```bash
+printf 'Hello\n' | ./copyinput
+```
+
+```text
+Hello
+```
+
+`putchar()` skriver ett tegn til `stdout`. Programmet kopierer input frem til EOF eller en feil. EOF er ikke det samme som `\0`: EOF er en statusverdi fra en inputfunksjon, mens `\0` er en byte med verdien null. På Linux-terminalen kan vi normalt gi EOF med Ctrl+D på en tom inputlinje. Ved redirection fra en fil oppstår EOF når det ikke er mer data å lese.
+
+`feof(stream)` forteller om streamens end-of-file indicator er satt, mens `ferror(stream)` forteller om en feil er registrert. Det er først etter et leseforsøk vi kan oppdage EOF. Derfor er `while ((ch = getchar()) != EOF)` et bedre mønster enn å bruke `while (!feof(stdin))` som eneste kontroll.
+
+## Stream Buffering and Flushing {.semantic-numbered}
+
+### Why Buffering Exists
+
+Det ville vært ineffektivt om C-biblioteket måtte be kernel om å skrive hver enkelt byte separat. Standard I/O bruker derfor ofte en **buffer** i user space, slik at flere små I/O-operasjoner kan samles før data sendes videre. Dette betyr at en vellykket `printf()` ikke nødvendigvis har ført til en `write()` system call med én gang.
+
+```text
+printf() / fprintf()
+        ↓
+C library stream buffer (user space)
+        ↓  when flushed
+write() / kernel I/O interface
+        ↓
+Terminal, pipe or file
+```
+
+| Buffering | Hva som skjer |
+|---|---|
+| Full buffering | Data samles typisk til bufferet er fullt eller flushes eksplisitt. |
+| Line buffering | Output sendes normalt videre når en newline skrives, eller bufferet blir fullt. |
+| Unbuffered | Output samles ikke i en vanlig stream-buffer før det sendes videre. |
+
+På Linux med vanlige libc-implementasjoner er `stdout` normalt line-buffered når den er koblet til en terminal, og fully buffered ved redirection til en vanlig fil eller pipe. `stderr` er som regel unbuffered (standard C krever at den ikke er fully buffered ved programstart). Det betyr at samme program kan vise output på ulike tidspunkter, avhengig av hvordan det kjøres.
+
+### fflush()
+
+`fflush(stdout)` ber C-biblioteket sende videre ventende output fra streamens buffer. Dette er nyttig når vi skriver en prompt uten newline og deretter venter på input. Vi bruker det eksplisitt i en shell for å sikre at prompten er synlig før `fgets()` blokkerer på input.
+
+```c
+printf("$ ");
+fflush(stdout);
+// Read next command with fgets(...).
+```
+
+Ved normal programavslutning flushes åpne output streams. Det er likevel ikke tilstrekkelig dersom brukeren trenger å se prompten mens programmet kjører, eller dersom programmet avsluttes unormalt. `fflush()` returnerer `0` ved suksess og `EOF` ved feil. `fflush(NULL)` flusher alle åpne output streams som har ventende output.
+
+Det er også viktig å skille `fflush()` fra `fsync()`. `fflush()` sender data fra libc-bufferen til det underliggende I/O-interface-et; det garanterer ikke at filens data er varig lagret på disk. `fsync()` er en POSIX-funksjon som ber kernel synkronisere data og nødvendig metadata for en åpen fil mot lagring. Vi går gjennom dette i File I/O og Storage Systems. `fflush()` skal ikke brukes som en erstatning for `fsync()`.
+
+En ekstra sammenheng vi møter i Process Management er at `fork()` kan kopiere user-space stream buffers sammen med resten av address space. Hvis output ligger i bufferet før `fork()` og begge prosesser senere flusher hver sin kopi, kan output bli gjentatt. Dette er enda en grunn til å forstå forskjellen på å formatere tekst, å sende den til kernel og å se den på terminalen.
+
+## Standard I/O in Operating Systems Code {.semantic-numbered}
+
+`FILE *` kan representere både standard streams og streams vi selv åpner med `fopen()`. Vi kan derfor bruke `fprintf()` på en fil på samme måte som på `stderr`, så lenge streamen er gyldig og åpen for skriving. Dette er mønsteret i eksamen 2024, oppgave 22.
+
+| Funksjon | Interface | Formål |
+|---|---|---|
+| `printf()` | Standard C, `<stdio.h>` | Formatert output til stdout |
+| `fprintf()` | Standard C, `<stdio.h>` | Formatert output til valgt stream |
+| `snprintf()` | Standard C, `<stdio.h>` | Formatert tekst i et memory buffer |
+| `fgets()` | Standard C, `<stdio.h>` | Bounded input fra en stream |
+| `scanf()` | Standard C, `<stdio.h>` | Formatert input fra stdin |
+| `getchar()`, `putchar()` | Standard C, `<stdio.h>` | Lese/skrive ett tegn |
+| `fflush()` | Standard C, `<stdio.h>` | Flushe output buffer |
+| `atoi()`, `strtol()` | Standard C, `<stdlib.h>` | Konvertere tekst til tall |
+| `read()`, `write()` | POSIX, `<unistd.h>` | Byte-oriented I/O via file descriptor |
+
+`printf()`, `fprintf()` og `fgets()` er library functions, ikke system calls i seg selv. C-biblioteket kan bruke POSIX-I/O underveis, men kan også håndtere hele kallet med data som allerede ligger i en user-space buffer. Detaljer om `open()`, `read()`, `write()`, `close()` og `fopen()` kommer i System Programming.
+
+For syntaks, parametere og return values kan vi slå opp funksjonene i Linux man pages:
+
+```bash
+man 3 printf
+man 3 fgets
+man 3 scanf
+man 3 fflush
+man 3 strtol
+man 2 write
+```
+
+## Exam Relevance {.semantic-numbered}
+
+::: {.callout-important .semantic-exam title="Viktig til eksamen"}
+Jeg bør kunne bruke standard streams, skrive formatert output med riktige specifiers, lese en string inn i et buffer med `fgets()`, sjekke return values og forstå hvorfor en prompt kan trenge `fflush(stdout)`. Jeg bør også kunne lese enkel `scanf()`-kode, vite hvorfor den bruker pointers, og kjenne forskjellen mellom `atoi()` og kontrollert konvertering.
+:::
+
+| Kilde | Hva den tester eller bruker |
+|---|---|
+| OBL1, §1 oppgave 2 (`printx.c`) | Brukerinput fra stdin, repetisjon med `printf()` og integer conversion |
+| Programming API exercises, §2.1 | Shell prompt, `fflush(stdout)`, `fgets()` og newline removal |
+| Eksamen 2024, oppgave 22 (10 poeng) | Formatert output til fil med `fprintf()` |
+| Eksamen 2025, oppgave 19 (2 poeng) | Gjenkjenne usikker input med `gets()` |
+| Eksamen 2025, oppgave 22 (10 poeng) | Bruk av standard I/O i en enkel shell |
+| Eksamen 2025, oppgave 23 (10 poeng) | Skrive et program med string output og integer conversion |
+
+Vi trenger ikke memorere alle format specifiers eller implementere et eget buffered I/O-bibliotek. Det viktigste er å kunne bruke de vanlige funksjonene selvstendig i korte programmer, med riktig argumenttype og bufferkapasitet. Mer omfattende validering er god programmeringspraksis, men dybden må tilpasses hva eksamensoppgaven faktisk ber om.
+
+## Sources
+
+- `C Programming Exam Study Guide.rtf` – eksplisitte krav om stdin, stdout, stderr, input, `printf()`, `snprintf()` og `fprintf()`.
+- `pensum-idatt2202-clean.txt`, `pensum/Background/03-linux-unix/04-redirection-pipes.qmd`; `pensum/Operating Systems/03-programming-interface/02-input-output.qmd`, `03-implementing-a-shell.qmd` og `06-practical.qmd` – streams, file descriptors, UNIX I/O og praktisk shell-programmering.
+- `01-c-programmering-solution.pdf` (OBL1), §1 oppgave 2; `programming-api-exercises-2.pdf`, §2.1 – input, output, flushing og shell.
+- `idatt2202-exam-h2024-solutions.pdf.pdf`, oppgave 22; `idatt2202-exam-h2025-suggested-solution.pdf`, oppgave 19, 22–23 og vedlagte `atoi(3)`-manual.
+
+Kodeeksemplene er egne demonstrasjoner basert på prosjektkildene. Detaljene om formattyper, `snprintf()`-returverdi, EOF, whitespace, sikker inputkonvertering og stream buffering er supplerende C/POSIX-kunnskap for å forstå pensumkoden. Der tidligere eksempler bruker en ukontrollert format string eller ikke sjekker input, viser dette kapittelet sikrere alternativer. Korte kodefragmenter forutsetter passende headers og function context.

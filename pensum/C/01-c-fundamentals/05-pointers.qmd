@@ -1,0 +1,444 @@
+---
+title: "Pointers"
+toc-depth: 3
+---
+
+## Memory Addresses and Pointers {.semantic-numbered}
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+En vanlig variabel som `int x = 42;` representerer et objekt som inneholder heltallet 42. Objektet har også en plassering i memory. En **pointer** er en variabel som kan lagre en adresse til et annet objekt, slik at vi kan få tilgang til objektet indirekte. Typen til pointeren forteller compiler hvilken type objekt vi forventer å finne på adressen.
+:::
+
+I Java er vi vant til references til objekter, mens Python håndterer references til objekter for oss. C lar oss i større grad arbeide direkte med adresser, også adresser til primitive typer som `int` og `char`. Vi må selv passe på at adressen peker til et gyldig objekt, at objektet fortsatt eksisterer, og at vi har lov til å lese eller skrive der.
+
+### Address-of and Dereferencing
+
+```{.c .code-source}
+int x = 42;
+int *ptr = &x;
+```
+
+`&x` (address-of) gir oss adressen til `x`, mens deklarasjonen `int *ptr` sier at `ptr` er en pointer til `int`. Pointeren inneholder ikke en kopi av heltallet 42, men en adresse som vi kan bruke for å finne heltallet.
+
+```{.text .code-model}
+ Illustrative addresses:
+
+ Address 2000                 Address 1000
+ +----------------+           +------------+
+ | ptr: 1000      | --------> | x: 42      |
+ +----------------+           +------------+
+
+ &ptr = 2000       ptr = 1000       *ptr = 42
+```
+
+For å lese eller endre objektet som pointeren peker på, bruker vi `*ptr`. Dette kalles **dereferencing**. Når vi skriver `*ptr = 99;`, endrer vi verdien til `x`, ikke adressen som ligger i `ptr`.
+
+| Expression | Betydning | Type i eksempelet |
+|---|---|---|
+| `x` | Verdien til `x` | `int` |
+| `&x` | Adressen til `x` | `int *` |
+| `ptr` | Adressen lagret i pointeren | `int *` |
+| `*ptr` | Objektet pointeren peker på | `int` |
+| `&ptr` | Adressen til selve pointeren | `int **` |
+
+```{.c .code-source}
+#include <stdio.h>
+
+int main(void) {
+    int x = 42;
+    int *ptr = &x;
+
+    printf("Before: %d\n", *ptr);
+    *ptr = 99;
+    printf("After: %d\n", x);
+    printf("Same address: %d\n", ptr == &x);
+    return 0;
+}
+```
+
+```{.text .code-output}
+Before: 42
+After: 99
+Same address: 1
+```
+
+`*` har forskjellig betydning avhengig av kontekst: i en deklarasjon angir den en pointer-type, i uttrykket `*ptr` derefererer den en pointer, og mellom to tall kan den være multiplikasjon. `&` er address-of når den står foran et objekt, men bitwise AND når den står mellom to heltall (se Data Types and Operators).
+
+### Pointer Types and Addresses
+
+```{.c .code-source}
+int number = 10;
+char letter = 'A';
+int *p = &number;
+char *q = &letter;
+```
+
+`int *` og `char *` er forskjellige typer. Compiler bruker typen når den genererer instruksjoner for blant annet dereferencing og pointer arithmetic. En pointer til `int` leser eller skriver et `int`-objekt når den derefereres; en pointer til `char` gir tilgang til et `char`-objekt. Størrelsen på selve pointeren er ikke det samme som størrelsen på objektet den peker på.
+
+For å vise en adresse med `printf()` bruker vi `%p` og konverterer object pointeren til `void *`. `%d` er beregnet på `int`-verdier, ikke adresser.
+
+```{.c .code-source}
+printf("Address of number: %p\n", (void *)&number);
+printf("Value of number: %d\n", *p);
+printf("Pointer size: %zu\n", sizeof(p));
+printf("Object size: %zu\n", sizeof(*p));
+```
+
+På vanlig 64-bit Linux er object pointers typisk 8 bytes, mens `int` typisk er 4 bytes. Bruk `sizeof` i stedet for å anta bestemte størrelser. Adressene vi ser i et vanlig Linux-program er **virtual addresses** i prosessens address space, ikke direkte adresser i fysisk RAM. Address translation og ASLR forklares i OS-pensumet.
+
+Vær også oppmerksom på at `int *a, b;` deklarerer én pointer (`a`) og én vanlig `int` (`b`). Skriv gjerne én deklarasjon per linje for å unngå denne misforståelsen.
+
+## Pointer Assignment and Aliasing {.semantic-numbered}
+
+En pointer kan endres til å peke på et annet objekt.
+
+Assignment mellom pointers kopierer adressen, ikke innholdet i objektet. Hvis flere pointers peker på samme objekt, kalles dette **aliasing**.
+
+```{.c .code-source}
+#include <stdio.h>
+
+int main(void) {
+    int a = 10;
+    int b = 20;
+    int *p = &a;
+    int *q = p;
+
+    *q = 30;   // Changes a
+    p = &b;    // Changes only the address in p
+    *p = 40;   // Changes b
+
+    printf("a = %d, b = %d\n", a, b);
+    printf("*p = %d, *q = %d\n", *p, *q);
+    return 0;
+}
+```
+
+```{.text .code-output}
+a = 30, b = 40
+*p = 40, *q = 30
+```
+
+`q` fortsetter å peke på `a` selv om vi endrer `p` til å peke på `b`. Det er to separate pointer-variabler. Å endre adressen i én av dem endrer ikke automatisk den andre.
+
+## Pointers as Function Parameters {.semantic-numbered}
+
+### Pass by Value and Indirect Modification
+
+Som vi så i forrige kapittel, bruker C **pass by value**. En funksjon får en kopi av argumentets verdi. Hvis vi sender inn et vanlig heltall, vil en endring av parameteren ikke endre variabelen som ble brukt i funksjonskallet.
+
+Ved å sende en adresse i stedet kan funksjonen endre objektet hos caller. Pointeren blir fortsatt kopiert, men begge pointer-verdiene peker på samme objekt. Dette ligner på hvordan vi kan endre innholdet i et objekt gjennom en Java-reference, men i C kan vi også gjøre det med en vanlig `int`.
+
+```{.c .code-source}
+#include <stdio.h>
+
+void increase_value(int value) {
+    value += 1;
+    printf("Local copy: %d\n", value);
+}
+
+void increase_at_address(int *value) {
+    *value += 1;
+}
+
+int main(void) {
+    int x = 10;
+    increase_value(x);
+    printf("x = %d\n", x);
+
+    increase_at_address(&x);
+    printf("x = %d\n", x);
+    return 0;
+}
+```
+
+```text
+Local copy: 11
+x = 10
+x = 11
+```
+
+`increase_at_address()` mottar en `int *`. Derfor sender vi `&x`, og funksjonen bruker `*value` for å endre `x`. Her forutsetter funksjonen at argumentet peker på en gyldig, skrivbar `int`.
+
+### Output Parameters
+
+En funksjon kan også bruke pointers til å gi caller flere resultater. Den vanlige `return value` kan for eksempel angi om operasjonen lyktes, mens resultatet skrives til et objekt gjennom en pointer. Dette mønsteret brukes ofte i systemprogrammering.
+
+```{.c .code-source}
+#include <stdio.h>
+
+int divide(int a, int b, int *result) {
+    if (b <= 0 || result == NULL) {
+        return -1;
+    }
+    *result = a / b;
+    return 0;
+}
+
+int main(void) {
+    int answer = 0;
+    if (divide(20, 4, &answer) == 0) {
+        printf("Result: %d\n", answer);
+    }
+    return 0;
+}
+```
+
+Output er `Result: 5`. For enkelhets skyld godtar funksjonen bare positive divisorer. Parameteren `result` er en **output parameter**. `return 0` angir her success, mens `*result` brukes til å levere selve svaret.
+
+Vi møter det samme prinsippet i POSIX-funksjoner, for eksempel `waitpid(pid, &status, 0)`. Funksjonen kan returnere en process ID og samtidig skrive statusinformasjon til variabelen `status`. Hvordan vi tolker denne statusen, kommer i Process Management.
+
+## Arrays and Pointer Arithmetic {.semantic-numbered}
+
+### Array-to-Pointer Decay
+
+I Arrays and Strings så vi at array-elementer ligger sammenhengende i memory. Når et array-navn brukes i de fleste uttrykk, konverteres det automatisk til en pointer til første element. Dette kalles **array-to-pointer decay**.
+
+```{.c .code-source}
+int values[] = {10, 20, 30, 40};
+int *p = values;       // Equivalent to &values[0]
+```
+
+Et array er likevel ikke en pointer-variabel. `values` representerer hele array-objektet; `p` er et separat objekt som lagrer en adresse. `sizeof(values)` gir størrelsen på hele arrayet, mens `sizeof(p)` gir størrelsen på pointeren. Array-navnet kan ikke tildeles en ny adresse med assignment slik `p` kan.
+
+### Pointer Arithmetic
+
+Når vi legger 1 til en pointer, flytter vi oss én plass frem i et array av objekter av typen pointeren peker på. Det betyr ikke nødvendigvis én byte. På en maskin med 4-byte `int` vil `p + 1` peke fire bytes etter `p`.
+
+```text
+Index:       0        1        2        3
+         +--------+--------+--------+--------+
+values:  |   10   |   20   |   30   |   40   |
+         +--------+--------+--------+--------+
+Address:    1000     1004     1008     1012
+Pointer:     p       p+1      p+2      p+3
+```
+
+| Expression | Resultat |
+|---|---|
+| `p` | Adresse til første element |
+| `*p` | 10 |
+| `p + 2` | Adresse til tredje element |
+| `*(p + 2)` | 30 |
+| `p[2]` | 30 (samme som `*(p + 2)`) |
+| `p++` | Flytter pointeren ett element frem |
+
+```{.c .code-source}
+#include <stdio.h>
+
+int main(void) {
+    int values[] = {10, 20, 30, 40};
+    size_t count = sizeof(values) / sizeof(values[0]);
+    int *p = values;
+
+    for (size_t i = 0; i < count; i++) {
+        printf("%d ", *(p + i));
+    }
+    printf("\n");
+    return 0;
+}
+```
+
+Output er `10 20 30 40` (med et avsluttende mellomrom). Pointer arithmetic er bare gyldig innenfor samme array, inkludert en pointer akkurat én plass etter siste element (**one-past-the-end**). Sistnevnte kan brukes som en sluttmarkør, men må ikke derefereres. En pointer til et enkelt objekt behandles som et array med ett element for disse reglene.
+
+Vær obs på operator precedence: `(*p)++` øker verdien i objektet, mens `*p++` betyr `*(p++)` og bruker den gamle adressen før pointeren flyttes frem. Bruk parenteser hvis hensikten ellers blir uklar.
+
+### Passing Arrays to Functions
+
+```{.c .code-source}
+#include <stdio.h>
+
+void double_values(int *values, size_t count) {
+    for (size_t i = 0; i < count; i++) {
+        values[i] *= 2;
+    }
+}
+
+int main(void) {
+    int numbers[] = {1, 2, 3};
+    size_t count = sizeof(numbers) / sizeof(numbers[0]);
+    double_values(numbers, count);
+    printf("%d %d %d\n", numbers[0], numbers[1], numbers[2]);
+    return 0;
+}
+```
+
+Output: `2 4 6`. Funksjonen mottar en pointer til det første elementet i det opprinnelige arrayet, ikke en kopi av hele arrayet. Derfor blir endringene synlige i `main()`. Som funksjonsparameter betyr `int values[]` det samme som `int *values`; begge trenger en separat lengde dersom funksjonen ikke har en annen måte å vite hvor mange elementer den kan bruke. `sizeof(values)` inne i funksjonen gir pointer-størrelsen, ikke arrayets kapasitet.
+
+## Character Pointers and const {.semantic-numbered}
+
+En C string er en sekvens av `char`-elementer som avsluttes med `\0`. Vi kan arbeide med den via et array eller en pointer til første tegn. Det er viktig å skille mellom et skrivbart character array og en string literal.
+
+```{.c .code-source}
+char text[] = "Hello";
+char *p = text;
+p[0] = 'Y';             // text now contains "Yello"
+
+const char *message = "Hello";
+// message[0] = 'Y';    // ERROR: read-only access through message
+```
+
+`const char *message` lar oss lese tegnene gjennom pointeren, men ikke endre dem gjennom den. Vi kan endre hvilken string `message` peker på. En string literal skal aldri modifiseres, selv om C kan tillate at vi lagrer adressen i en `char *` uten `const`.
+
+| Declaration | Kan endre pointeren? | Kan skrive gjennom pointeren? |
+|---|---|---|
+| `int *p` | Ja | Ja |
+| `const int *p` | Ja | Nei |
+| `int *const p = &x` | Nei | Ja |
+| `const int *const p = &x` | Nei | Nei |
+
+Tabellen forutsetter at pointeren peker på et gyldig objekt. `const` på datatypen er nyttig for funksjoner som bare trenger å lese data. En funksjon som mottar `const char *text` kan for eksempel lese stringen uten å endre tegnene gjennom `text`. Det er først og fremst de to første variantene vi trenger å beherske i dette faget.
+
+## Generic Pointers (void \*) {#generic-pointers-void .semantic-numbered}
+
+`void *` er en generell object pointer-type. Den kan holde adressen til et objekt uten at typen til objektet er spesifisert. Dette er nyttig når en funksjon skal kunne motta data av forskjellige typer, for eksempel et generelt buffer eller et argument til en thread function.
+
+```{.c .code-source}
+#include <stdio.h>
+
+int main(void) {
+    int number = 42;
+    void *data = &number;
+
+    int *p = data;
+    printf("%d\n", *p);
+    return 0;
+}
+```
+
+Output: `42`. Vi kan ikke lese en verdi direkte med `*data` som om `data` hadde en kjent object type. Først må vi konvertere adressen til en passende typed pointer. C tillater implicit conversion mellom `void *` og andre object pointer-typer, så en eksplisitt cast er ikke nødvendig i eksempelet. `*(int *)data` ville gitt samme verdi her.
+
+En cast endrer hvordan compiler tolker pointer-uttrykket, men den endrer ikke objektet i memory. Det er programmererens ansvar at typen passer til objektet. Å caste en pointer til en vilkårlig type gjør ikke en dereference trygg. Standard C tillater heller ikke pointer arithmetic på `void *`; GCC har en extension for dette, som vi ikke trenger å bruke.
+
+Typiske eksempler i pensum er `malloc()` som returnerer `void *`, `read()` som mottar et `void *`-buffer, og `pthread_create()` som kan sende en `void *` videre til en thread function. Vi kommer tilbake til selve API-ene i senere kapitler.
+
+## Pointers to Pointers {.semantic-numbered}
+
+En pointer er selv et objekt. Derfor kan vi også ta adressen til en pointer og lagre den i en annen pointer. En `int **` er en pointer til en `int *`, ikke direkte til en `int`.
+
+```text
+ int **pp            int *p             int x
+ +--------+          +--------+          +-----+
+ | &p     | -------> | &x     | -------> | 42  |
+ +--------+          +--------+          +-----+
+
+ *pp = p's value (address of x)
+ **pp = x's value
+```
+
+Dette er spesielt nyttig når en funksjon skal endre selve pointeren hos caller, i stedet for bare objektet den peker på.
+
+```{.c .code-source}
+#include <stdio.h>
+
+void redirect(int **target, int *new_address) {
+    *target = new_address;
+}
+
+int main(void) {
+    int a = 10;
+    int b = 20;
+    int *p = &a;
+
+    redirect(&p, &b);
+    printf("*p = %d\n", *p);
+    return 0;
+}
+```
+
+Output: `*p = 20`. Hvis `redirect()` bare hadde mottatt `int *target` og gjort assignment til `target`, ville den kun endret sin lokale kopi av pointeren. Ved å sende `&p` får funksjonen mulighet til å endre `p` hos caller.
+
+### Arrays of Pointers
+
+Fra forrige kapittel kjenner vi arrays av strings. Et argument-array kan for eksempel bestå av pointers til hver av strengene, med en avsluttende null pointer.
+
+```{.c .code-source}
+const char *args[] = {"ls", "-l", NULL};
+const char **p = args;
+```
+
+Her konverteres `args` til en pointer til første element, som selv er en `const char *`. `p[0]` er en pointer til stringen `"ls"`, mens `p[0][0]` er tegnet `'l'`. `p[2]` er en null pointer. Det er derfor `char **argv` kan brukes til å representere kommandolinjeargumentene i `main()`; den nærmere gjennomgangen kommer i Command-Line Arguments.
+
+Et todimensjonalt `int`-array er derimot ikke en `int **`. Radene i eksempelvis `int grid[2][3]` ligger sammenhengende, mens et array av pointers inneholder separate adresser. Vi trenger hovedsakelig å kunne gjenkjenne forskjellen.
+
+## Pointer Validity and Common Mistakes {.semantic-numbered}
+
+En pointer må peke på et gyldig objekt som fortsatt eksisterer, før vi kan bruke den til å lese eller skrive. C utfører ikke automatisk en generell sjekk av dette. En ugyldig dereference gir **undefined behaviour**: programmet kan krasje, korrumpere data eller tilsynelatende fungere.
+
+### Null Pointers
+
+`NULL` representerer en null pointer constant (tilgjengelig fra blant annet `<stddef.h>` og `<stdio.h>`). Den kan brukes til å angi at en pointer ikke peker på noe objekt.
+
+```{.c .code-source}
+int *p = NULL;
+if (p != NULL) {
+    printf("%d\n", *p);
+}
+```
+
+En NULL-sjekk er nyttig når en funksjon kan returnere en null pointer eller et argument er valgfritt. Den garanterer ikke at enhver annen adresse er gyldig. `NULL` er heller ikke det samme som tegnet `\0`: førstnevnte brukes her som en null pointer, sistnevnte som null character i strings.
+
+### Lifetime and Invalid Pointers
+
+| Feil (ikke kjør) | Hvorfor det er feil |
+|---|---|
+| `int *p; *p = 5;` | Lokal pointer er ikke initialisert til en gyldig adresse |
+| `int *p = NULL; *p = 5;` | Dereferencing av en null pointer |
+| `int a[3]; a[3] = 5;` | Skriving utenfor arrayets grenser |
+| `char *p = "Hi"; p[0] = 'X';` | Forsøker å modifisere en string literal |
+
+En **dangling pointer** er en pointer til et objekt som ikke lenger eksisterer. Et typisk eksempel er å forsøke å returnere adressen til en vanlig lokal variabel fra en funksjon:
+
+```{.c .code-source}
+// INCORRECT: do not use
+int *bad_address(void) {
+    int value = 42;
+    return &value;
+}
+```
+
+Objektet `value` har automatic storage duration og slutter å eksistere når funksjonen returnerer. Adressen kan derfor ikke brukes til å hente en gyldig verdi etterpå. Vi kan i stedet returnere selve heltallet, la caller gi oss en adresse å skrive til, eller bruke dynamisk allokert memory når det er nødvendig. Dette kommer i neste kapittel.
+
+## Recognizing Pointers in Operating Systems Code {.semantic-numbered}
+
+Vi trenger ikke kunne alle systemfunksjonene ennå. Men vi bør kunne lese pointer-syntaksen og forstå hvorfor funksjonene trenger en adresse.
+
+| Eksempel fra typen kode i pensum | Hva pointeren brukes til |
+|---|---|
+| `scanf("%d", &number)` | Gir funksjonen adressen der heltallet skal lagres |
+| `read(fd, buffer, size)` | Gir funksjonen tilgang til et skrivbart buffer |
+| `write(fd, buffer, size)` | Gir funksjonen tilgang til bytes som skal skrives |
+| `int *p = malloc(sizeof(*p))` | Lagrer adressen til dynamisk allokert memory; returverdien må sjekkes før bruk |
+| `waitpid(pid, &status, 0)` | Gir funksjonen et sted å skrive exit-statusinformasjon |
+| `pthread_create(&thread, NULL, worker, &arg)` | Leverer adresse for thread-ID, en function pointer og et argument til threaden |
+| `pthread_join(thread, &retval)` | Gir funksjonen adressen til en `void *retval` der den kan lagre threadens returverdi |
+
+Dette er illustrerende fragmenter, ikke fullstendige programmer. De nødvendige typene, headers, initialization og error checks behandles i de tilhørende API-kapitlene. Function pointers har en annen rolle enn object pointers og får en egen gjennomgang sammen med structs.
+
+## Exam Relevance {.semantic-numbered}
+
+::: {.callout-important .semantic-exam title="Viktig til eksamen"}
+C Programming Exam Study Guide nevner eksplisitt pointers og dereferencing med `*` og `&`. På eksamen bør vi kunne følge adressen og verdien til en variabel gjennom flere assignments og function calls, forstå forskjellen mellom en pointer og objektet den peker på, og kjenne igjen de vanligste pointer-feilene. Vi bør også kunne lese `void *`, `char **` og `void **`, fordi disse typene brukes direkte i eksamensoppgaver om threads og shell-programmering.
+:::
+
+| Kilde | Relevant kompetanse |
+|---|---|
+| OBL1, §2 | Skille mellom plasseringen av en pointer og objektet den peker på |
+| OBL2, §2 | Pthread-argumenter og returverdier gjennom pointers |
+| Eksamen 2023, oppgave 10–11 og 14 | Dynamisk allokering, thread function og pointer-parametere |
+| Eksamen 2024, oppgave 23 | Lese og fylle ut pthread-kode med `void *` og `&retval` |
+| Eksamen 2025, oppgave 22 | `char *`, `char **`, tokenization og argument-arrays |
+| Programming API exercises, §2 | Character buffers og argument-arrays i en shell |
+| Address translation exercises, §§1 og 3 | Virtual addresses og process address space |
+
+Noen eldre løsningsforslag bruker `%x` eller `%d` til pointer-verdier, og enkelte pthread-eksempler caster en pointer til en heltallsvariabel for å motta en thread-returverdi. Vi bør ikke kopiere disse mønstrene ukritisk. Bruk `%p` med en `void *` for object addresses, og en faktisk `void *`-variabel når en API forventer å skrive en `void *` gjennom en `void **`. En cast alene gjør ikke en inkompatibel output parameter korrekt.
+
+## Sources
+
+- `C Programming Exam Study Guide.rtf` – eksplisitte krav om pointers og dereferencing.
+- `01-c-programmering-solution.pdf` (OBL1), §2 – address space og forskjellen mellom pointerens og objektets plassering.
+- `02-kernel_threads_processes-solution.pdf` (OBL2), §2 – pthread-argumenter og returverdier.
+- `programming-api-exercises-2.pdf`, §2 – shell, buffers og argument-arrays; `address-translation-exercises (3).pdf`, §§1 og 3 – virtual addresses.
+- `pensum-idatt2202-clean.txt`: `02-kernel-abstraction/02-process.qmd`, `03-programming-interface/02-input-output.qmd`, `03-programming-interface/06-practical.qmd`, `04-concurency-threads/03-simple-thread-api.qmd`, `06-caching/06-memory-mapped-files.qmd` (alle under `pensum/Operating Systems/`).
+- `exam-h2023-solutions.pdf.pdf`, oppgave 10–11 og 14; `idatt2202-exam-h2024-solutions.pdf.pdf`, oppgave 23; `idatt2202-exam-h2025-suggested-solution.pdf`, oppgave 22.
+
+Kodeeksemplene er egenproduserte demonstrasjoner. Regler for pointer arithmetic, const, implicit conversion, array-to-pointer decay og object lifetime er supplerende C11-kunnskap som er nødvendig for å lese og anvende kildenes kode korrekt. De er ikke egne dokumenterte eksamenskrav utover den generelle pointer-kompetansen.

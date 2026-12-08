@@ -1,0 +1,324 @@
+---
+title: "Control Flow and Functions"
+toc-depth: 3
+---
+
+## Control Flow in C {.semantic-numbered}
+
+Control flow bestemmer hvilke statements programmet utfører, og i hvilken rekkefølge. Logikken er stort sett den samme som i Python, Java og TypeScript. I C bruker vi parenteser rundt conditions og curly braces (`{}`) rundt blokker, slik som i Java. Indentation gjør koden lettere å lese, men bestemmer ikke hvilke statements som tilhører en blokk.
+
+En condition trenger ikke ha typen `bool`. I C tolkes `0` som false og alle andre heltallsverdier som true. Vi kan derfor skrive både `if (count != 0)` og `if (count)`, men den første varianten kan være tydeligere når vi lærer språket.
+
+## Conditionals {.semantic-numbered}
+
+### `if`, `else if` and `else`
+
+```c
+int result = -1;
+
+if (result < 0) {
+    printf("Error\n");
+} else if (result == 0) {
+    printf("No progress\n");
+} else {
+    printf("Success\n");
+}
+```
+
+Programmet velger den første blokken der condition er true. Her blir output `Error`. Mønsteret er nyttig i systemprogrammering, hvor vi ofte bruker return values til å avgjøre om en operasjon lyktes. Hva en bestemt returverdi betyr, avhenger imidlertid av funksjonen som returnerte den.
+
+C tillater at vi utelater braces dersom blokken består av ett statement. Det er likevel lurt å bruke dem konsekvent, slik at vi ikke ved et uhell plasserer en ekstra linje utenfor condition.
+
+```c
+// Incorrect if both statements are intended to be conditional
+if (result < 0)
+    printf("Error\n");
+    printf("Stopping\n");
+```
+
+Den siste `printf()`-linjen kjøres alltid, uavhengig av `result`. En annen vanlig feil er å skrive `if (result = 0)` i stedet for `if (result == 0)`. Den første setter verdien til 0 og evalueres som false; den andre sammenligner verdien med 0.
+
+### `switch`
+
+`switch` er praktisk når én integer- eller character-verdi skal sammenlignes med flere konstante alternativer. Det fungerer omtrent som en klassisk `switch` i Java.
+
+```c
+char command = 'q';
+
+switch (command) {
+    case 'r':
+        printf("Read\n");
+        break;
+    case 'q':
+        printf("Quit\n");
+        break;
+    default:
+        printf("Unknown command\n");
+        break;
+}
+```
+
+Her skrives `Quit`. `break` avslutter switch-blokken. Uten `break` fortsetter programmet inn i neste `case`, selv om denne verdien ikke matcher. Dette kalles **fall-through**. `default` håndterer verdier som ikke matcher noen `case`. Vi trenger ikke kunne avansert bruk av `switch` på eksamensnivået i dette faget; grunnleggende `if`-setninger er viktigere i de vedlagte oppgavene.
+
+## Loops {.semantic-numbered}
+
+| Loop | Syntaks | Når brukes den? |
+|---|---|---|
+| `for` | `for (int i = 0; i < n; i++) { ... }` | Når vi har en counter eller kjent antall repetisjoner |
+| `while` | `while (condition) { ... }` | Når vi fortsetter så lenge en condition er true |
+| `do-while` | `do { ... } while (condition);` | Når kroppen skal kjøres minst én gang |
+
+### `for`
+
+En `for`-loop i C har tre deler: initialization, condition og update. I motsetning til Python sin `for`-loop over `range()`, må vi selv skrive alle tre delene. Dette er samme mønster som i Java.
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int sum = 0;
+
+    for (int i = 1; i <= 5; i++) {
+        sum += i;
+    }
+
+    printf("Sum: %d\n", sum);
+    return 0;
+}
+```
+
+```text
+Sum: 15
+```
+
+`int i = 1` kjøres én gang. Før hver iteration sjekkes `i <= 5`. Etter hver iteration økes `i` med én gjennom `i++`. Når `i` blir 6, avsluttes løkken. Variabelen `i` er bare tilgjengelig innenfor `for`-setningen, inkludert loop body.
+
+Pass på forskjellen mellom `i < n` og `i <= n`. Starter vi på 0 og vil kjøre n ganger, bruker vi vanligvis `i < n`. Starter vi på 1 og vil inkludere n, bruker vi `i <= n` (forutsatt at counteren kan økes uten overflow).
+
+### `while` and `do-while`
+
+`while` sjekker condition før hver iteration. Dersom condition er false fra starten, kjøres ikke kroppen. `do-while` sjekker condition etter kroppen og kjører derfor alltid minst én gang.
+
+```c
+int remaining = 3;
+while (remaining > 0) {
+    printf("%d\n", remaining);
+    remaining--;
+}
+```
+
+Output blir 3, 2 og 1 på hver sin linje. Samme countdown kunne vært skrevet med `for`, men `while` er spesielt nyttig når antall iterations avhenger av input eller resultatet av en funksjon.
+
+I shell- og server-eksemplene i pensum brukes ofte `while (1)` for en loop som fortsetter til programmet selv velger å avslutte. Det betyr ikke nødvendigvis busy waiting: hva som skjer inne i løkken, avgjør om programmet bruker CPU kontinuerlig eller blokkerer mens det venter på noe.
+
+### `break` and `continue`
+
+`break` avslutter den innerste løkken (eller en `switch`). `continue` hopper over resten av den aktuelle iterationen og fortsetter med neste. I en `for`-loop kjøres update-uttrykket før condition sjekkes på nytt. I en `while`-loop går vi direkte tilbake til condition; pass derfor på at `continue` ikke hopper over en nødvendig oppdatering av counteren.
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    for (int i = 0; i < 6; i++) {
+        if (i == 2) {
+            continue;
+        }
+        if (i == 4) {
+            break;
+        }
+        printf("%d\n", i);
+    }
+    return 0;
+}
+```
+
+```text
+0
+1
+3
+```
+
+I Programming API-øvingen (§2) brukes samme mønster i en enkel shell: `continue` når brukeren skriver en tom linje, og `break` ved avslutning eller når input tar slutt. Vi kommer tilbake til selve input-koden og system calls i senere kapitler.
+
+## Functions {.semantic-numbered}
+
+En function i C er en navngitt blokk med kode som kan motta parametere og eventuelt returnere en verdi. Siden C er et prosedyrorientert språk, ligger vanlige funksjoner utenfor classes. Funksjonene har en eksplisitt return type, og hver parameter har en deklarert type.
+
+### Declaration, Definition and Call
+
+```c
+#include <stdio.h>
+
+int add(int a, int b);  // Function declaration (prototype)
+
+int main(void) {
+    int result = add(3, 4);  // Function call
+    printf("%d\n", result);
+    return 0;
+}
+
+int add(int a, int b) {  // Function definition
+    return a + b;
+}
+```
+
+```text
+7
+```
+
+| Del | Betydning |
+|---|---|
+| `int add(int a, int b);` | Declaration som forteller compiler navn, return type og parametertyper |
+| `int add(int a, int b) { ... }` | Definition som inneholder implementasjonen |
+| `add(3, 4)` | Call med argumentene 3 og 4 |
+| `return a + b;` | Avslutter funksjonen og returnerer resultatet til den som kalte den |
+
+Compiler må kjenne til funksjonens deklarasjon før den brukes. Dersom definition står før `main()`, fungerer den også som declaration, og vi trenger ikke en separat prototype. Header files inneholder ofte slike declarations, mens implementasjonene kan ligge i andre `.c`-filer eller et library som linkes inn. Dette bygger videre på compilation-prosessen fra forrige kapittel om introduksjon til C.
+
+### Return Types and `void`
+
+En funksjon som returnerer `int`, må normalt returnere en gyldig integer-verdi på alle paths som når en return til caller. En funksjon som har return type `void`, returnerer derimot ingen verdi. Den kan avsluttes med `return;` eller ved at execution når slutten av blokken.
+
+```c
+void print_message(void) {
+    printf("Ready\n");
+}
+```
+
+Den første `void` betyr at funksjonen ikke returnerer en verdi. Den andre, inne i parentesene, betyr at den ikke tar noen parametere. I C11 er `int f(void)` en eksplisitt declaration av en funksjon uten parametere, mens `int f()` som declaration ikke gir samme informasjon om parameterlisten. Bruk derfor `(void)` når funksjonen ikke skal ta argumenter.
+
+`main()` er et spesielt tilfelle: `return 0;` betyr at programmet avsluttes med success status. I moderne standard C tilsvarer det å nå slutten av `main()` også å returnere 0, men vi skriver gjerne `return 0;` eksplisitt. `return` fra en vanlig funksjon avslutter bare denne funksjonen, ikke hele programmet.
+
+### Pass by Value
+
+I C sendes alle argumenter **by value**. Det betyr at funksjonens parameter får en kopi av verdien vi sender inn. Hvis funksjonen endrer parameteren, endrer den ikke automatisk variabelen hos caller.
+
+```c
+#include <stdio.h>
+
+int increment(int value) {
+    value++;
+    return value;
+}
+
+int main(void) {
+    int x = 5;
+    int y = increment(x);
+
+    printf("x = %d, y = %d\n", x, y);
+    return 0;
+}
+```
+
+```text
+x = 5, y = 6
+```
+
+`value` får en kopi av `x`. Når funksjonen øker `value`, forblir `x` lik 5. Vi kan bruke return value til å oppdatere `x` ved å skrive `x = increment(x);`. Dersom funksjonen i stedet skal endre et objekt direkte, kan vi sende adressen til objektet gjennom en pointer. Også da kopieres selve argumentverdien (adressen). Dette er temaet i *Pointers*.
+
+I pensum møter vi funksjoner som `void *worker(void *arg)` i pthread-programmer. Dette er fortsatt en vanlig function declaration, men parameteren og return value er pointers. Vi trenger ikke forstå denne syntaksen fullt ut før pointer-kapittelet.
+
+## Scope and Lifetime {.semantic-numbered}
+
+**Scope** beskriver hvor i kildekoden et navn er tilgjengelig. **Lifetime** beskriver hvor lenge selve objektet eksisterer mens programmet kjører. Dette er to forskjellige ting. En variabel kan ha et navn som bare er synlig inne i en funksjon, selv om objektet eksisterer gjennom hele programmet.
+
+```c
+#include <stdio.h>
+
+int total = 0;  // File scope
+
+void record_call(void) {
+    int local = 0;
+    static int calls = 0;
+
+    local++;
+    calls++;
+    total++;
+
+    printf("local=%d, calls=%d, total=%d\n", local, calls, total);
+}
+
+int main(void) {
+    record_call();
+    record_call();
+    return 0;
+}
+```
+
+```text
+local=1, calls=1, total=1
+local=1, calls=2, total=2
+```
+
+| Variabel | Scope | Lifetime |
+|---|---|---|
+| `local` | Inne i function block | Opprettes på nytt ved hvert kall og opphører når blokken avsluttes |
+| `calls` | Inne i function block | Beholder verdien mellom kall; eksisterer gjennom hele programmet |
+| `total` | Fra declaration til slutten av denne kildefilen | Eksisterer gjennom hele programmet |
+
+`local` har automatic storage duration. `calls` og `total` har static storage duration, selv om `calls` har lokalt scope. En global variabel kan også gjøres tilgjengelig i andre `.c`-filer gjennom en passende `extern` declaration. `static` på en global declaration begrenser derimot linkage til den aktuelle translation unit (i praksis kildefilen etter preprocessing). Vi trenger ikke gå dypere inn i linkage nå.
+
+En variabel deklarert i en inner block kan skjule en variabel med samme navn i en ytre block (shadowing). Unngå dette når det gjør koden vanskeligere å følge. Forskjellen mellom scope og lifetime blir spesielt viktig når vi sender adresser til andre funksjoner eller threads. Hvordan automatic og static objects normalt plasseres i memory, gjennomgås i *Memory Management*.
+
+## Recursion and the Call Stack {.semantic-numbered}
+
+Recursion betyr at en funksjon kaller seg selv. Hvert kall får egne parametere og lokale variabler med automatic storage duration. På et vanlig Linux-system brukes call stack til å holde styr på aktive function calls, blant annet informasjonen som trengs for å returnere til riktig sted. Compiler kan optimalisere bort enkelte stack frames, så dette er en konseptuell modell, ikke en garanti om fysisk layout.
+
+```c
+#include <stdio.h>
+
+void countdown(int n) {
+    if (n <= 0) {
+        return;
+    }
+    printf("%d\n", n);
+    countdown(n - 1);
+}
+
+int main(void) {
+    countdown(3);
+    return 0;
+}
+```
+
+```text
+3
+2
+1
+```
+
+```text
+main()
+  -> countdown(3)
+       -> countdown(2)
+            -> countdown(1)
+                 -> countdown(0)  // base case, returns
+```
+
+Når base case nås, returnerer funksjonene i motsatt rekkefølge av kallene. Uten en termination condition kan en vanlig, ikke-optimalisert rekursiv funksjon etter hvert bruke opp tilgjengelig stack space. OBL1, §4, demonstrerer nettopp stack overflow ved gjentatte function calls. Her bruker vi en avgrenset variant; detaljene om stack og memory protection kommer senere.
+
+## Exam Relevance {.semantic-numbered}
+
+::: {.callout-important .semantic-exam title="Viktig til eksamen"}
+På eksamen bør vi kunne skrive korte `if`-setninger, `for`- og `while`-loops og egne funksjoner uten å måtte slå opp grunnleggende syntaks. Det viktigste er å kunne følge execution steg for steg, særlig når en returverdi avgjør hvilken code path som kjøres.
+:::
+
+| Kilde | Relevant kompetanse |
+|---|---|
+| Eksamen 2023, oppgave 10–11 | Lokale variabler, funksjonskall og summering i en loop |
+| Eksamen 2024, oppgave 21–23 | Control flow med `fork()`, skrive til fil og loops i pthread-kode |
+| Eksamen 2025, oppgave 21–23 | Conditions, venteløkker, shell-loop, repetisjon og funksjoner |
+| OBL1, §§1, 2 og 4 | Loops, local/global/static variables og recursion |
+
+Vi trenger ikke memorere avanserte control-flow constructs eller skrive store rekursive algoritmer. `switch`, `do-while`, prototypes og linkage er her forkunnskap eller støttekompetanse; de er ikke dokumentert som egne store eksamensoppgaver. Pointers, arrays, input og concurrency kommer i de respektive kapitlene.
+
+## Sources
+
+- `C Programming Exam Study Guide.rtf` – eksplisitte krav til control flow, conditionals og enkle C-programmer.
+- `pensum-idatt2202-clean.txt`, `pensum/Operating Systems/03-programming-interface/06-practical.qmd` – shell-loop, `break`, `continue` og betinget execution; `04-concurency-threads/07-concurrency-and-threads-practical.qmd` – thread functions og loops; `02-kernel-abstraction/11-practical.qmd` – conditions og return values i system call-eksempler.
+- `01-c-programmering-solution.pdf` (OBL1), §1 oppgave 2, §2 oppgave 3 og §4 – repetisjon, variabler og stack.
+- `programming-api-exercises-2.pdf`, §2 – minimal shell; `threading-exercises-1.pdf`, §1 – funksjoner og loop-baserte oppgaver.
+- `Operativsystemer_alle_quizer_oppdatert.pdf`, Quiz 02.2 spørsmål 8 og Quiz 04 spørsmål 6 – lokale variabler og thread function som forkunnskap.
+- `exam-h2023-solutions.pdf.pdf`, oppgave 10–11; `idatt2202-exam-h2024-solutions.pdf.pdf`, oppgave 21–23; `idatt2202-exam-h2025-suggested-solution.pdf`, oppgave 21–23 – kalibrering av eksamensnivå.
+
+Kodeeksemplene er egenproduserte for å isolere de aktuelle C-konseptene. Presiseringer om C11-syntaks, scope, lifetime, linkage og pass by value er supplerende språkkunnskap, ikke egne offisielle eksamenskrav. De korte fragmentene forutsetter at nødvendige headers og en function context er på plass.

@@ -1,0 +1,581 @@
+---
+title: "Thread Data Structures"
+toc-depth: 3
+---
+
+## Thread Data Structures {.semantic-numbered}
+
+I 4.2 så vi at scheduler kan suspendere en thread og senere resume den:
+
+```text
+Thread A
+RUNNING
+   ↓
+suspend
+   ↓
+Thread B runs
+   ↓
+resume Thread A
+```
+
+Det gir et nytt spørsmål:
+
+> **Hvordan kan Thread A fortsette akkurat der den slapp?**
+
+Operating systemet må lagre `execution state-en` til hver thread mens den ikke kjører.
+
+Samtidig finnes det state som alle threads i samme process deler. Dette er hovedideen i 4.4.
+
+![Process Abstraction](images/ThreadDataStructures.png){#fig-process-abstraction width=95% fig-align="center"}
+
+---
+
+## Why Does a Thread Need State? {.semantic-numbered}
+
+En running thread bruker CPU registers, stack og annen informasjon som beskriver hvor langt execution har kommet.
+
+Anta at Thread A kjører:
+
+```text
+CPU
+ │
+ ├── Instruction Pointer → A's next instruction
+ ├── Stack Pointer       → A's stack
+ └── Registers           → A's current values
+```
+
+Hvis scheduler vil kjøre Thread B, kan ikke denne informasjonen bare forsvinne.
+
+```text
+Thread A RUNNING
+       ↓
+save Thread A state
+       ↓
+run Thread B
+       ↓
+restore Thread A state
+       ↓
+Thread A resume
+```
+
+Operating systemet trenger derfor **persistent per-thread state** som kan lagres mens thread-en ikke bruker CPU-en.
+
+Det er dette `Thread Control Block (TCB)` brukes til.
+
+---
+
+## Per-Thread State vs. Shared State {.semantic-numbered}
+
+En multi-threaded process består både av informasjon som tilhører **hver enkelt thread** og informasjon som **deles av alle threads**.
+
+![Process Abstraction](images/ThreadStates.png){#fig-thread-states width=75% fig-align="center"}
+
+Den viktigste forskjellen er:
+
+```text
+Shared by threads in the process:
+→ program code
+→ global / static variables
+→ heap
+
+Separate for each thread:
+→ stack
+→ processor register state
+→ thread metadata
+```
+
+Denne oppdelingen gjør at `threads kan kjøre forskjellige execution sequence`s, samtidig som de arbeider `i samme process og address space`.
+
+---
+
+## Thread Control Block (TCB) {.semantic-numbered}
+
+Operating systemet representerer hver thread med en **Thread Control Block**, vanligvis forkortet `TCB`.
+
+> En `TCB` er data structure-en som holder informasjonen systemet trenger for å representere og administrere én thread.
+
+```text
+Thread A → TCB A
+Thread B → TCB B
+Thread C → TCB C
+```
+
+Boka deler informasjonen i TCB-en i to hovedgrupper:
+
+```text
+                    TCB
+                     │
+          ┌──────────┴──────────┐
+          ▼                     ▼
+   Computation State         Metadata
+          │                     │
+     Stack pointer            Thread ID
+     Registers                Priority
+                              Status
+                              Owner
+                              Resource usage
+```
+
+`Computation state` gjør det mulig å stoppe og senere fortsette execution.
+
+`Metadata` brukes av operating systemet til å administrere thread-en.
+
+---
+
+## Computation State {.semantic-numbered}
+
+### Stack
+
+Hver thread trenger sin **egen stack**.
+
+Anta at Thread A har følgende function calls:
+
+```c
+main()
+→ foo()
+→ bar()
+```
+
+Stack-en kan da konseptuelt inneholde:
+
+```text
+Thread A Stack
+
+┌─────────────────┐
+│ bar()           │
+│ local variables │
+│ arguments       │
+│ return address  │
+├─────────────────┤
+│ foo()           │
+│ local variables │
+│ arguments       │
+│ return address  │
+├─────────────────┤
+│ main()          │
+└─────────────────┘
+```
+
+Samtidig kan Thread B være et helt annet sted:
+
+```text
+Thread A                    Thread B
+
+main()                      main()
+  ↓                           ↓
+foo()                       worker()
+  ↓                           ↓
+bar()                       calculate()
+```
+
+Derfor kan ikke threadene bruke samme stack.
+
+```text
+Thread A → Stack A
+Thread B → Stack B
+Thread C → Stack C
+```
+
+Når en ny thread opprettes, må systemet derfor `opprette en ny stack og lagre en pointer til den som del av thread-ens state`.
+
+```text
+thread_create()
+      ↓
+allocate stack
+      ↓
+store stack pointer
+      ↓
+new thread can execute
+```
+
+Stack frames inneholder blant annet:
+
+```text
+local variables
+function arguments
+return addresses
+```
+
+Dette gjør stack-en til en sentral del av thread-ens current computation state.
+
+---
+
+### Processor Registers
+
+CPU registers inneholder state som bare eksisterer direkte i processor-en mens thread-en kjører.
+
+Dette inkluderer blant annet:
+
+```text
+General-purpose registers
+→ intermediate computation values
+
+Instruction Pointer
+→ address of next instruction
+
+Stack Pointer
+→ current position in thread's stack
+```
+
+Når Thread A kjører, inneholder CPU-en Thread A sin register state:
+
+```text
+CPU Registers
+     │
+     ├── Instruction Pointer → Thread A code
+     ├── Stack Pointer       → Stack A
+     └── General Registers   → Thread A values
+```
+
+Hvis scheduler skal bytte til Thread B:
+
+```text
+Thread A RUNNING
+       ↓
+save A's registers
+       ↓
+     TCB A
+       ↓
+load B's registers
+       ↓
+      CPU
+       ↓
+Thread B RUNNING
+```
+
+Senere kan systemet restore Thread A:
+
+```text
+TCB A
+  ↓
+restore registers
+  ↓
+CPU
+  ↓
+Thread A continues
+```
+
+Det er derfor transparent suspension fra 4.2 fungerer:
+
+```text
+4.2
+Thread can be suspended and resumed
+               ↓
+4.4
+OS saves and restores thread state
+```
+
+Boka påpeker at implementationen kan variere. Noen systems lagrer register state direkte i TCB-en, mens andre lagrer deler av den på thread-ens stack og lar TCB-en peke dit.
+
+Den konseptuelle modellen er likevel den samme:
+
+> **Thread state må lagres et sted når thread-en ikke kjører.**
+
+---
+
+### How Big Should a Thread Stack Be?
+
+En thread stack må være stor nok til deepest function-call nesting thread-en trenger.
+
+```text
+Too small
+   ↓
+stack overflow
+
+Too large × many threads
+   ↓
+wasted memory
+```
+
+Dette blir spesielt relevant dersom systemet har hundreds eller thousands of threads.
+
+Kernel stacks er derfor vanligvis relativt små, og kernel code unngår typisk å lagre local data structures på stack-en.
+
+User-level thread stacks ligger normalt i virtual memory og kan være større, men også disse har en begrensning.
+
+POSIX thread libraries lar derfor programmer konfigurere stack size dersom default size ikke er passende.
+
+Hovedpoenget er:
+
+> **Hver thread trenger sin egen stack, så stack size påvirker hvor mye memory et stort antall threads krever.**
+
+---
+
+## Thread Metadata {.semantic-numbered}
+
+TCB-en inneholder også informasjon som ikke beskriver selve instruction execution, men som `operating systemet trenger for å administrere thread-en`.
+
+Eksempler fra boka:
+
+```text
+Thread ID
+Scheduling Priority
+Status
+Owner
+Resource Consumption
+```
+
+Dermed kan vi skille mellom:
+
+```text
+TCB
+ │
+ ├── Computation State -> where execution currently is
+ │
+ └── Metadata -> how OS manages the thread
+```
+
+For eksempel kan scheduler bruke thread status og priority når den velger hvilken thread som skal kjøre.
+
+De detaljerte thread states og overgangene mellom dem kommer i neste del om **Thread Life Cycle**.
+
+---
+
+## Shared State {.semantic-numbered}
+
+Threads i samme process har egne execution states, men deler store deler av processens address space.
+
+Boka trekker spesielt frem:
+
+```text
+Program Code
+Global / Static Variables
+Heap
+```
+
+En enkel modell:
+
+![Process Abstraction](images/ThreadMemorySegments.png){#fig-thread-memory-segments width=75% fig-align="center"}
+
+Dette er en av de viktigste forskjellene mellom threads og separate processes:
+
+```text
+Threads in same process
+        ↓
+share address space
+        ↓
+can directly access common data
+```
+
+### Code
+
+Alle threads kan execute instructions fra det samme program code-segmentet.
+
+```text
+Thread A ─┐
+Thread B ─┼──→ Same Program Code
+Thread C ─┘
+```
+
+Threadene kan likevel befinne seg på forskjellige steder i code samtidig fordi hver thread har sin egen instruction pointer.
+
+---
+
+### Global / Static Data
+
+Global og static variables ligger i processens shared address space.
+
+```c
+int counter = 0;
+
+void *worker(void *arg) {
+    counter++;
+    return NULL;
+}
+```
+
+Her er counter shared by all threads:
+
+Thread A og Thread B refererer altså til **samme `counter`**, ikke hver sin kopi.
+
+Dette er effektivt for communication mellom threads, men betyr også at concurrent access senere må håndteres korrekt med synchronization.
+
+---
+
+### Heap
+
+Heap-en er også logisk shared.
+
+```c
+int *value = malloc(sizeof(int));
+```
+
+Objectet som `value` peker på ligger på heap-en:
+
+```text
+Thread A
+   │
+malloc()
+   ↓
+Heap Object
+   ↑
+   │ pointer passed
+Thread B
+```
+
+Det er derfor helt normalt at én thread:
+
+```text
+allocates object
+      ↓
+passes pointer
+      ↓
+another thread uses object
+```
+
+Dette er en viktig kontrast til stack-en:
+
+```text
+Heap
+→ designed to contain objects that may be shared
+
+Thread Stack
+→ normally contains private execution state
+```
+
+Boka nevner at heap implementations internt kan bruke per-thread regions for bedre performance, men den **logiske heap-en er fortsatt shared** mellom threads i process-en.
+
+---
+
+## Thread-Local State {.semantic-numbered}
+
+Noen typer data passer ikke naturlig som global shared state, men bør heller ikke være local til én enkelt function.
+
+Da kan systemet bruke **thread-local variables**.
+
+En thread-local variable har:
+
+```text
+global-like scope
+        +
+one separate value per thread
+```
+
+```text
+Thread A → variable A
+Thread B → variable B
+Thread C → variable C
+```
+
+### `errno`
+
+Bokas viktigste eksempel er UNIX `errno`.
+
+En system call kan for eksempel returnere:
+
+```c
+int n = read(fd, buffer, size);
+
+if (n == -1) {
+    // errno describes the error
+}
+```
+
+`read()` returnerer `-1` ved error, mens `errno` inneholder mer informasjon om hva som gikk galt.
+
+I et single-threaded program kunne én global `errno` fungere:
+
+```text
+System call fails
+      ↓
+errno = error code
+      ↓
+program reads errno
+```
+
+Men med flere threads kan dette gå galt:
+
+```text
+Thread A system call fails
+        ↓
+errno = ERROR_A
+
+Thread B system call fails
+        ↓
+errno = ERROR_B
+
+Thread A reads errno
+        ↓
+would see ERROR_B
+```
+
+Derfor må hver thread ha sin egen logical `errno`:
+
+```text
+Thread A → errno A
+Thread B → errno B
+Thread C → errno C
+```
+
+På moderne UNIX systems fungerer `errno` derfor som thread-local state.
+
+---
+
+## Private Does Not Mean Protected {.semantic-numbered}
+
+Det finnes en viktig forskjell mellom `conceptually private` og `hardware protected`. En thread sin stack er **konseptuelt privat**:
+
+```text
+Thread A → Stack A
+Thread B → Stack B
+```
+
+Men threads i samme process deler address space.
+
+Operating systemet beskytter derfor vanligvis ikke Stack A mot Thread B på samme måte som det beskytter address spaces til forskjellige processes.
+
+En buggy pointer i Thread A kan derfor peke inn i Thread B sin stack:
+
+```text
+Thread A
+   │
+bad pointer
+   ↓
+Thread B Stack
+   ↓
+memory corruption
+```
+
+Dette kan gi svært vanskelige bugs.
+
+Et annet farlig tilfelle er å dele en pointer til en local variable:
+
+```c
+void worker(void) {
+    int value = 42;
+
+    // another thread receives &value
+}
+```
+
+`value` ligger på worker-threadens stack.
+
+```text
+Thread A Stack
+      │
+   value = 42
+      ↑
+      │
+pointer given to Thread B
+```
+
+Hvis Thread A senere returnerer fra function-en, kan stack location-en bli gjenbrukt.
+
+Hvis Thread A avsluttes, er pointer-en enda mindre meningsfull som reference til den gamle local variable-en.
+
+Dermed kan Thread B sitte igjen med en pointer til memory som ikke lenger representerer det den forventer.
+
+Hovedregelen er derfor:
+
+```text
+Designed to be shared
+→ global variables
+→ objects on heap
+
+Normally designed to be private
+→ local / automatic variables on a thread's stack
+```
+
+Men denne oppdelingen er i stor grad en **programming discipline**, ikke isolation mellom threads.
+
+---

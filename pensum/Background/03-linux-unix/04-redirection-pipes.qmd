@@ -1,0 +1,422 @@
+---
+title: "Redirection and Pipes"
+---
+
+## Redirection {.semantic-numbered}
+
+Når et program kjører i shell, bruker det vanligvis standard streams:
+
+```text
+stdin
+stdout
+stderr
+```
+
+Som standard kommer `stdin` ofte fra keyboard, mens `stdout` og `stderr` vises i terminalen.
+
+Med **redirection** kan vi endre hvor input kommer fra og hvor output skal sendes.
+
+Forenklet:
+
+```text
+normal execution:
+
+keyboard → stdin → program → stdout → terminal
+                         └→ stderr → terminal
+```
+
+Med redirection kan vi for eksempel sende `stdout` til en fil i stedet for terminalen.
+
+---
+
+### Redirect stdout with `>`
+
+Operatoren:
+
+```bash
+>
+```
+
+sender `stdout` til en fil.
+
+Eksempel:
+
+```bash
+echo "hello" > output.txt
+```
+
+I stedet for å skrive:
+
+```text
+hello
+```
+
+til terminalen, blir teksten skrevet til:
+
+```text
+output.txt
+```
+
+Forenklet:
+
+```text
+echo "hello"
+      ↓
+    stdout
+      ↓
+ output.txt
+```
+
+Hvis filen allerede finnes, overskriver `>` normalt innholdet.
+
+Eksempel:
+
+```bash
+echo "one" > file.txt
+echo "two" > file.txt
+```
+
+Etterpå inneholder filen bare:
+
+```text
+two
+```
+
+---
+
+### Append with `>>`
+
+Hvis vi vil legge output til slutten av en fil uten å overskrive eksisterende innhold, bruker vi:
+
+```bash
+>>
+```
+
+Eksempel:
+
+```bash
+echo "one" > file.txt
+echo "two" >> file.txt
+```
+
+Da blir resultatet:
+
+```text
+one
+two
+```
+
+Forskjellen er:
+
+```text
+>
+→ overwrite
+
+>>
+→ append
+```
+
+---
+
+### Redirect stdin with `<`
+
+Operatoren:
+
+```bash
+<
+```
+
+brukes til å sende innholdet fra en fil inn som `stdin` til et program.
+
+Eksempel:
+
+```bash
+sort < names.txt
+```
+
+Her leser `sort` input fra:
+
+```text
+names.txt
+```
+
+i stedet for keyboard.
+
+Forenklet:
+
+```text
+names.txt → stdin → sort → stdout → terminal
+```
+
+---
+
+### Redirect stderr
+
+`stderr` er separat fra `stdout`.
+
+I Linux er standard file descriptors:
+
+```text
+0 = stdin
+1 = stdout
+2 = stderr
+```
+
+Derfor kan vi redirecte `stderr` med:
+
+```bash
+2>
+```
+
+Eksempel:
+
+```bash
+ls does-not-exist 2> errors.txt
+```
+
+Feilmeldingen blir da skrevet til:
+
+```text
+errors.txt
+```
+
+i stedet for terminalen.
+
+---
+
+### Redirect stdout and stderr separately
+
+Vi kan sende vanlig output og errors til forskjellige filer.
+
+Eksempel:
+
+```bash
+command > output.txt 2> errors.txt
+```
+
+Da får vi:
+
+```text
+stdout → output.txt
+stderr → errors.txt
+```
+
+Dette er nyttig dersom vi vil holde vanlig output og error messages separate.
+
+---
+
+### Redirect stderr to stdout
+
+Vi kan også sende `stderr` til samme sted som `stdout`.
+
+```bash
+command > output.txt 2>&1
+```
+
+Her betyr:
+
+```text
+> output.txt
+→ redirect stdout til output.txt
+
+2>&1
+→ redirect stderr til samme sted som stdout
+```
+
+Resultatet blir:
+
+```text
+stdout ─┐
+        ├→ output.txt
+stderr ─┘
+```
+
+En vanlig moderne Bash-syntax for det samme er:
+
+```bash
+command &> output.txt
+```
+
+---
+
+### Redirection cheat sheet
+
+| Syntax | Meaning |
+|---|---|
+| `>` | Redirect stdout, overwrite file |
+| `>>` | Redirect stdout, append |
+| `<` | Redirect file to stdin |
+| `2>` | Redirect stderr |
+| `2>>` | Append stderr |
+| `2>&1` | Send stderr til samme destination som stdout |
+| `|` | Send stdout fra command 1 til stdin til command 2 |
+
+Den viktigste modellen er:
+
+```text
+File → stdin → Program → stdout → File / Pipe / Terminal
+                     └→ stderr → File / Terminal
+```
+
+
+---
+
+
+## Pipes {.semantic-numbered}
+
+En **pipe** kobler `stdout` fra ett program direkte til `stdin` til et annet program.
+
+Pipe-operatoren er:
+
+```bash
+|
+```
+
+For eksempel:
+
+```bash
+ls | less
+```
+
+Her skjer:
+
+```text
+ls
+ │
+ │ stdout
+ ▼
+pipe
+ │
+ │ stdin
+ ▼
+less
+```
+
+Output fra `ls` går altså ikke direkte til terminalen. Den brukes som input til `less`.
+
+---
+
+### Combining commands with pipes
+
+Pipes blir spesielt nyttige sammen med programmer som filtrerer eller behandler text.
+
+Eksempel:
+
+```bash
+ps aux | grep firefox
+```
+
+Her skjer:
+
+```text
+ps aux
+   ↓
+stdout
+   ↓
+pipe
+   ↓
+stdin
+   ↓
+grep firefox
+   ↓
+matching lines
+```
+
+`ps aux` produserer en liste over processes, mens `grep firefox` filtrerer listen og viser linjer som inneholder `firefox`.
+
+Et annet eksempel:
+
+```bash
+cat file.txt | sort
+```
+
+Her sendes innholdet fra `cat` inn til `sort`.
+
+I mange tilfeller kan programmet lese filen direkte:
+
+```bash
+sort file.txt
+```
+
+så en pipe er ikke alltid nødvendig. Pipes er mest nyttige når output fra ett program skal behandles videre av et annet program.
+
+---
+
+### Chaining multiple pipes
+
+Flere programmer kan kobles sammen:
+
+```bash
+cat logfile.txt | grep ERROR | sort
+```
+
+Forenklet:
+
+```text
+cat logfile.txt
+       ↓
+      pipe
+       ↓
+  grep ERROR
+       ↓
+      pipe
+       ↓
+     sort
+       ↓
+   terminal
+```
+
+Dette er en sentral idé i UNIX:
+
+```text
+small programs
+      ↓
+combined with pipes
+      ↓
+more complex operations
+```
+
+---
+
+### Useful examples
+
+| Oppgave | Command | Resultat |
+|---|---|---|
+| Skriv output til fil | `echo hello > file.txt` | Oppretter/overskriver `file.txt` |
+| Legg output til fil | `echo hello >> file.txt` | Legger til på slutten |
+| Bruk fil som stdin | `sort < names.txt` | `sort` leser fra fil |
+| Redirect errors | `command 2> errors.txt` | `stderr` går til fil |
+| Redirect stdout og stderr | `command > out.txt 2> err.txt` | Separate output-filer |
+| Samle stdout og stderr | `command > all.txt 2>&1` | Begge går til samme fil |
+| Pipe mellom programmer | `ls | less` | `ls` output blir input til `less` |
+| Filtrer output | `ps aux | grep bash` | Viser linjer som matcher `bash` |
+| Flere pipes | `cat file | grep word | sort` | Output behandles i flere steg |
+
+---
+
+### Standard file descriptors
+
+Det er nyttig å kjenne de tre standard file descriptors allerede nå:
+
+| File descriptor | Stream | Meaning |
+|---|---|---|
+| `0` | `stdin` | Standard input |
+| `1` | `stdout` | Standard output |
+| `2` | `stderr` | Standard error |
+
+Derfor betyr:
+
+```bash
+2> errors.txt
+```
+
+bokstavelig:
+
+```text
+redirect file descriptor 2
+→ errors.txt
+```
+
+Vi skal senere se mye nærmere på **file descriptors** når vi kommer til UNIX programming interface.
+
+---

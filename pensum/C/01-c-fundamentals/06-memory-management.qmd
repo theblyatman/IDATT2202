@@ -1,0 +1,472 @@
+---
+title: "Memory Management"
+toc-depth: 3
+---
+
+## Memory Management in C {.semantic-numbered}
+
+I Python og Java sørger en garbage collector for å frigjøre objekter som ikke lenger er i bruk. I C har vi ingen tilsvarende automatisk garbage collection for dynamisk allokert memory. Compiler håndterer levetiden til vanlige lokale variabler, men når vi selv allokerer memory med `malloc()`, må vi også sørge for at det frigjøres når vi er ferdige med det.
+
+Det betyr at vi må holde styr på to ting: hvor et objekt befinner seg, og hvor lenge det er gyldig å bruke det. En pointer kan for eksempel være en lokal variabel, samtidig som objektet den peker på er dynamisk allokert og kan eksistere lenge etter at funksjonen returnerer.
+
+## Process Memory Layout {.semantic-numbered}
+
+Når et C-program kjøres, etablerer operating system et virtuelt address space for prosessen. Dette har flere områder med forskjellige formål. Vi bruker her den samme forenklede modellen som i Kernel Abstraction, men ser på hvordan de forskjellige områdene oppstår fra C-koden vi skriver.
+
+```text
+High virtual addresses
++------------------------+
+| Stack                  |  Local variables, function calls
++------------------------+
+            ↓
+
+       Other mappings
+       and unused space
+
+            ↑
++------------------------+
+| Heap                   |  Dynamically allocated memory
++------------------------+
+| BSS                    |  Zero-initialized static data
++------------------------+
+| Data                   |  Initialized writable static data
++------------------------+
+| Read-only data         |  E.g. string literals
++------------------------+
+| Text                   |  Machine instructions
++------------------------+
+Low virtual addresses
+```
+
+Dette er en **conceptual memory layout**, ikke en nøyaktig oversikt over alle adressene i en Linux-process. Stack vokser typisk mot lavere adresser, og det tradisjonelle heap-området mot høyere adresser. Dynamiske allokeringer kan også ligge i separate memory mappings. Compiler kan dessuten plassere lokale variabler i CPU-registers eller optimalisere dem bort. Adressene vi skriver ut med `%p` er virtuelle adresser, ikke fysiske RAM-adresser.
+
+| Area | Typisk innhold i et C-program |
+|---|---|
+| Text | Compilerte machine instructions fra funksjonene våre |
+| Read-only data | String literals og annen data som ikke skal endres |
+| Data (`.data`) | Global/static writable variables med initialverdi ulik null |
+| BSS (`.bss`) | Global/static writable variables uten eksplisitt initialisering eller med initialverdi null |
+| Stack | Function calls, parametere og vanlige lokale variabler |
+| Heap | Memory som programmet allokerer dynamisk |
+
+### Scope, Storage Duration and Lifetime
+
+`Scope` handler om hvor i source code et navn er tilgjengelig. **Storage duration** handler om hvor lenge objektets storage eksisterer. `Lifetime` beskriver perioden der objektet eksisterer og kan brukes. En variabel kan ha et lokalt scope selv om objektet eksisterer gjennom hele programkjøringen.
+
+| Storage duration | Eksempel | Lifetime |
+|---|---|---|
+| Automatic | `int local = 5;` inne i en funksjon | Fra blokken aktiveres til den forlates (for en vanlig lokal variabel) |
+| Static | `int global = 5;` utenfor funksjoner | Hele programkjøringen |
+| Static | `static int count = 0;` inne i en funksjon | Hele programkjøringen, selv med lokalt scope |
+| Allocated | Memory returnert fra `malloc()` | Fra vellykket allokering til memory frigjøres eller erstattes av en vellykket `realloc()` |
+
+Global og static variables blir automatisk initialisert til null dersom vi ikke oppgir en initialverdi. En vanlig lokal `int` uten initialisering får derimot ingen garantert startverdi. Den må få en verdi før vi leser den. Dette gjelder også dynamisk memory fra `malloc()`.
+
+C har også thread storage duration, men det trenger vi ikke gå nærmere inn på her.
+
+## Stack Memory {.semantic-numbered}
+
+Stack brukes til å holde styr på function calls. Når en funksjon kalles, kan det opprettes et **stack frame** med plass til lokale variabler, informasjon som trengs for å returnere til caller, og eventuelt lagrede registers og parametere. Nøyaktig hva som ligger i et frame, avhenger av arkitektur og compiler.
+
+```c
+#include <stdio.h>
+
+void print_value(void) {
+    int value = 20;
+    printf("Inside: %d\n", value);
+}
+
+int main(void) {
+    int value = 10;
+    print_value();
+    printf("Outside: %d\n", value);
+    return 0;
+}
+```
+
+```text
+Inside: 20
+Outside: 10
+```
+
+De to `value`-variablene er separate objekter. Mens `print_value()` kjører, kan stacken illustreres slik:
+
+```text
+Before call       During call        After return
+                  +-------------+
+                  | print_value |
+                  | value = 20  |
++-------------+   +-------------+   +-------------+
+| main        |   | main        |   | main        |
+| value = 10  |   | value = 10  |   | value = 10  |
++-------------+   +-------------+   +-------------+
+```
+
+Når funksjonen returnerer, opphører lifetime til dens vanlige lokale objekter. Vi trenger ikke kalle `free()` på dem. Dette betyr ikke at bytes nødvendigvis blir overskrevet eller nullstilt med en gang; de er bare ikke lenger gyldige å bruke som det gamle objektet.
+
+### Stack Limitations
+
+Stack har en begrenset størrelse. Store lokale arrays eller svært dyp recursion kan derfor føre til stack overflow. På Linux kan vi undersøke soft limit for stackstørrelsen med `ulimit -s` i terminalen (verdien oppgis normalt i KiB i Bash). Den faktiske grensen og thread stacks kan variere.
+
+**Feil kode – ikke bruk:**
+
+```c
+int *get_value(void) {
+    int value = 42;
+    return &value;
+}
+```
+
+Funksjonen returnerer adressen til et lokalt objekt som slutter å eksistere når funksjonen returnerer. Caller kan ikke bruke denne pointeren til å lese verdien 42. Compiler vil ofte advare om dette. Returner heller selve verdien, skriv til et gyldig objekt som caller sender inn, eller alloker memory dynamisk dersom objektet må leve videre.
+
+## Heap Memory and Dynamic Allocation {.semantic-numbered}
+
+Vi bruker dynamisk allokering når vi for eksempel trenger et buffer med en størrelse som først blir kjent under execution, eller når et objekt må eksistere på tvers av function calls. `malloc()`, `calloc()`, `realloc()` og `free()` er standard C library functions og deklareres i `<stdlib.h>`.
+
+| Function | Formål |
+|---|---|
+| `malloc(size)` | Allokerer `size` bytes uten å initialisere innholdet |
+| `calloc(count, size)` | Allokerer plass til `count` elementer på `size` bytes og nullstiller alle bytes |
+| `realloc(ptr, size)` | Endrer størrelsen på en eksisterende dynamisk allokering |
+| `free(ptr)` | Frigjør en dynamisk allokering |
+
+De tre allokeringsfunksjonene returnerer en `void *`, altså en generic object pointer. Vi kan tilordne denne direkte til en kompatibel object pointer-type i C, uten en eksplisitt cast. Hvis en allokering med positiv størrelse feiler, returneres `NULL`.
+
+### Allocating Memory with malloc()
+
+`malloc()` tar antall bytes som argument. Hvis vi trenger plass til én `int`, kan vi bruke `sizeof(int)`, eller `sizeof(*ptr)` for å la compiler finne størrelsen ut fra pointerens type.
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+int main(void) {
+    int *ptr = malloc(sizeof(*ptr));
+    if (ptr == NULL) {
+        fprintf(stderr, "Allocation failed\n");
+        return EXIT_FAILURE;
+    }
+
+    *ptr = 42;
+    printf("Value: %d\n", *ptr);
+    free(ptr);
+    return 0;
+}
+```
+
+```text
+Value: 42
+```
+
+Her skjer to separate ting: deklarasjonen `int *ptr` oppretter en lokal pointer, mens `malloc(sizeof(*ptr))` allokerer en egen memory-blokk med plass til en `int`. `sizeof(*ptr)` bruker typen til uttrykket, ikke verdien som ligger på adressen. For denne typen evalueres ikke `*ptr`, så det er trygt å bruke uttrykket i selve initialiseringen.
+
+```text
+Stack                         Heap
++----------------+            +----------------+
+| ptr: address   | ---------> | int: 42        |
++----------------+            +----------------+
+```
+
+Vi sjekker først at `malloc()` lyktes, og skriver deretter en verdi til memory før vi leser den. `free(ptr)` frigjør blokken på heap, ikke den lokale pointer-variabelen. Den lokale variabelen eksisterer fremdeles frem til blokken den er deklarert i, avsluttes.
+
+Eksamen 2023, oppgave 10, spør blant annet hvordan vi allokerer 256 bytes til heap. Selve allokeringen kan uttrykkes kort slik:
+
+```c
+void *mem = malloc(256);
+```
+
+Dette er et kodefragment. I et komplett program må vi inkludere `<stdlib.h>`, kontrollere returverdien før bruk og frigjøre blokken etterpå.
+
+### Dynamic Arrays
+
+En dynamisk array er i praksis en dynamisk allokering som er stor nok til å inneholde flere elementer av en bestemt type. Vi bruker vanlig array indexing gjennom pointeren, akkurat som i forrige kapittel. Pointeren inneholder likevel ingen informasjon om hvor mange elementer som er allokert; den lengden må vi holde styr på selv.
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+int main(void) {
+    size_t n = 5;
+    int *values = malloc(n * sizeof(*values));
+    if (values == NULL) {
+        fprintf(stderr, "Allocation failed\n");
+        return EXIT_FAILURE;
+    }
+
+    for (size_t i = 0; i < n; i++) {
+        values[i] = (int)(i + 1) * 10;
+        printf("%d\n", values[i]);
+    }
+
+    free(values);
+    return 0;
+}
+```
+
+```text
+10
+20
+30
+40
+50
+```
+
+Hvis en `int` er 4 bytes, allokerer `malloc(5 * sizeof(*values))` 20 bytes. Dette er størrelsen programmet ber om; allocator kan bruke mer memory internt. Vi må ikke bruke `sizeof(values)` til å finne lengden etterpå, fordi `values` er en pointer og `sizeof(values)` derfor gir størrelsen på pointeren.
+
+For et fast, lite antall elementer som her er det egentlig enklere å bruke en vanlig lokal array. Poenget er at `n` også kan bestemmes under execution, og at allokeringen kan leve videre etter at funksjonen som opprettet den, returnerer.
+
+::: {.callout-note .semantic-warning}
+## Allocation Size
+
+Når `n` kommer fra input, må vi kontrollere at det er en gyldig, positiv størrelse før allokering. Ved `malloc(n * sizeof(*values))` kan multiplikasjonen overflowe hvis `n` er svært stor. For en validert `size_t n` kan vi kontrollere `n > SIZE_MAX / sizeof(*values)` før multiplikasjonen (`SIZE_MAX` fra `<stdint.h>`). Ellers risikerer vi å allokere færre bytes enn planlagt. Dette er en supplerende sikkerhetsregel, ikke en egen beregningsoppgave fra tidligere eksamener.
+:::
+
+### Initializing Memory with calloc()
+
+`calloc()` er nyttig når vi ønsker at memory skal være nullstilt fra starten. I motsetning til `malloc()` tar den antall elementer og størrelsen på hvert element separat. Den skal feile dersom den forespurte totalstørrelsen ikke kan allokeres, fremfor å gi en for liten blokk som følge av overflow i en multiplikasjon som vi selv har utført.
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+int main(void) {
+    size_t n = 4;
+    int *counts = calloc(n, sizeof(*counts));
+    if (counts == NULL) {
+        fprintf(stderr, "Allocation failed\n");
+        return EXIT_FAILURE;
+    }
+
+    printf("Initial count: %d\n", counts[2]);
+    counts[2]++;
+    printf("Updated count: %d\n", counts[2]);
+    free(counts);
+    return 0;
+}
+```
+
+```text
+Initial count: 0
+Updated count: 1
+```
+
+For integer arrays som dette får vi verdien 0 i alle elementene. Mer presist setter `calloc()` alle bytes til null; det er ikke en generell garanti for at nullstilte bytes representerer en null pointer eller floating-point zero på enhver C-plattform. `malloc()` gir ingen tilsvarende garanti om innholdet.
+
+### Resizing Memory with realloc()
+
+Hvis vi har allokert plass til fem elementer, men senere trenger ti, kan vi bruke `realloc()`. Funksjonen kan utvide blokken der den ligger, eller opprette en ny blokk og flytte eksisterende innhold. Data opp til den minste av gammel og ny størrelse bevares; nye bytes er ikke initialisert.
+
+Det er viktig å bruke en midlertidig pointer til returverdien. Hvis `realloc()` feiler ved en positiv ny størrelse, er den gamle blokken fremdeles gyldig. Hvis vi overskriver vår eneste pointer direkte med `NULL`, mister vi adressen og får en memory leak.
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+int main(void) {
+    size_t n = 2;
+    int *values = malloc(n * sizeof(*values));
+    if (values == NULL) {
+        return EXIT_FAILURE;
+    }
+    values[0] = 10;
+    values[1] = 20;
+
+    size_t new_n = 4;
+    int *tmp = realloc(values, new_n * sizeof(*values));
+    if (tmp == NULL) {
+        free(values);
+        return EXIT_FAILURE;
+    }
+
+    values = tmp;
+    n = new_n;
+    values[2] = 30;
+    values[3] = 40;
+
+    for (size_t i = 0; i < n; i++) {
+        printf("%d\n", values[i]);
+    }
+    free(values);
+    return 0;
+}
+```
+
+```text
+10
+20
+30
+40
+```
+
+```text
+realloc(old, new_size > 0)
+    |
+    +-- Success --> Use returned pointer; old object no longer valid
+    |
+    +-- Failure --> NULL; old allocation still valid
+```
+
+Etter en vellykket `realloc()` må vi bruke den returnerte pointeren. Andre pointers til det gamle objektet eller dets elementer må også regnes som ugyldige, selv om adressen ser ut til å være uendret. I denne guiden bruker vi bare positive allokeringsstørrelser; når vi ønsker å frigjøre en blokk helt, bruker vi `free()` fremfor `realloc(ptr, 0)`.
+
+## Ownership and free() {.semantic-numbered}
+
+**Ownership** er et nyttig begrep for å beskrive hvem som har ansvaret for å frigjøre en allokering. Dette er en avtale vi lager i programmet, ikke noe C-typen automatisk holder styr på. Dersom en funksjon returnerer en dynamisk allokert pointer, kan den overføre dette ansvaret til caller.
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+int *create_value(void) {
+    int *value = malloc(sizeof(*value));
+    if (value != NULL) {
+        *value = 42;
+    }
+    return value;
+}
+
+int main(void) {
+    int *result = create_value();
+    if (result == NULL) {
+        return EXIT_FAILURE;
+    }
+    printf("Result: %d\n", *result);
+    free(result);
+    return 0;
+}
+```
+
+```text
+Result: 42
+```
+
+Dette fungerer fordi det er selve pointer-verdien som returneres fra `create_value()`. Den lokale pointer-variabelen forsvinner når funksjonen returnerer, men det allokerte objektet eksisterer fortsatt. `main()` overtar ansvaret for å frigjøre det. Dette er annerledes enn å returnere `&value` når `value` er en vanlig lokal `int`.
+
+`free()` kan kalles med `NULL` uten at det skjer noe. Ellers må argumentet være en gyldig pointer returnert fra en allokeringsfunksjon, som ennå ikke er frigjort. Vi kan ikke kalle `free()` på adressen til en lokal variabel eller på en pointer til et element midt i en allokert array.
+
+### Common Memory Errors
+
+| Feil | Hva skjer? | Hvordan unngå det? |
+|---|---|---|
+| Memory leak | En allokering blir aldri frigjort, f.eks. fordi siste pointer til den overskrives | Behold ownership og frigjør memory på alle relevante code paths |
+| Uninitialized read | Programmet leser data før det har fått en gyldig verdi | Initialiser før lesing, eller bruk `calloc()` der det passer |
+| Use-after-free | Programmet aksesserer et objekt etter `free()` | Ikke bruk pointers til det frigjorte objektet |
+| Double free | Samme allokering frigjøres flere ganger | Én tydelig owner og én frigjøring per allokering |
+| Invalid free | `free()` får f.eks. en stack-adresse eller en interior pointer | Frigjør bare den opprinnelige allokeringen |
+| Buffer overflow | Programmet skriver utenfor det allokerte området | Hold styr på kapasitet og kontroller indeksene |
+
+Et vanlig mønster er å sette pointeren til `NULL` etter `free(ptr)` dersom variabelen skal brukes videre. Dette kan redusere risikoen for at vi bruker akkurat den pointeren på nytt. Det nullstiller ikke selve memory-blokken, og andre pointers til samme objekt blir ikke automatisk oppdatert.
+
+```text
+Before free:     p --------+
+                          +----> [ allocated int ]
+                 q --------+
+
+After free(p):   p and q no longer refer to a live object
+After p = NULL:  p is NULL; q is still invalid to use
+```
+
+Invalid access og double free kan føre til **undefined behaviour**. Vi kan ikke anta at programmet alltid krasjer; det kan også se ut til å fungere eller ødelegge andre data. Memory Safety-kapittelet går mer inn på konsekvenser og defensive tiltak.
+
+På Linux kan vi bruke GCC med AddressSanitizer til å oppdage mange slike feil under testing, for eksempel:
+
+```bash
+gcc -std=c11 -Wall -Wextra -g -fsanitize=address -o program program.c
+./program
+```
+
+Verktøyet kan oppdage blant annet mange out-of-bounds accesses og use-after-free-feil som faktisk oppstår under kjøring. Det er et hjelpemiddel, ikke en garanti for at programmet er feilfritt.
+
+## Seeing Memory Regions in a C Program {.semantic-numbered}
+
+I OBL1 §2 og Kernel exercises, part 1 §1, undersøker vi hvor forskjellige variabler er plassert. Her er en tilpasset variant med kontroll av allokeringen og korrekt formatspesifikator for pointer-adresser.
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+int global_value = 10;
+int zero_value;
+
+int main(void) {
+    static int saved = 20;
+    int local = 30;
+    int *heap_ptr = malloc(sizeof(*heap_ptr));
+    if (heap_ptr == NULL) {
+        return EXIT_FAILURE;
+    }
+    *heap_ptr = 40;
+
+    printf("Global: %p -> %d\n", (void *)&global_value, global_value);
+    printf("Zero:   %p -> %d\n", (void *)&zero_value, zero_value);
+    printf("Static: %p -> %d\n", (void *)&saved, saved);
+    printf("Local:  %p -> %d\n", (void *)&local, local);
+    printf("Pointer variable: %p\n", (void *)&heap_ptr);
+    printf("Heap object:      %p -> %d\n", (void *)heap_ptr, *heap_ptr);
+
+    free(heap_ptr);
+    return 0;
+}
+```
+
+```bash
+# Save the program as memory_layout.c
+gcc -std=c11 -Wall -Wextra -O0 -g -o memory_layout memory_layout.c
+./memory_layout
+size memory_layout
+```
+
+Verdiene er henholdsvis 10, 0, 20, 30 og 40. De konkrete adressene og seksjonsstørrelsene vil variere mellom maskiner, compiler-innstillinger og programkjøringer. `size` viser blant annet størrelsen på text, data og BSS i executable-filen; det viser ikke hvor mye stack og heap programmet bruker under execution.
+
+| Expression | Typisk plassering av objektet |
+|---|---|
+| `global_value` | Data |
+| `zero_value` | BSS |
+| `saved` | Data, selv om navnet har lokalt scope |
+| `local` | Stack |
+| `heap_ptr` | Stack (selve pointer-variabelen) |
+| `*heap_ptr` | Heap (det allokerte objektet) |
+
+Vi må altså skille mellom `&heap_ptr`, som er adressen til pointer-variabelen, og `heap_ptr`, som er adressen til det allokerte objektet. `%p` forventer en `void *`, derfor caster vi object pointers til denne typen ved utskrift. Adressene er virtuelle og kan endre seg mellom kjøringer, blant annet på grunn av ASLR.
+
+## Memory Allocation and the Operating System {.semantic-numbered}
+
+`malloc()` og `free()` tilhører libc og er ikke direkte system calls. Allocator i libc holder styr på dynamiske memory-blokker og kan gjenbruke blokker den allerede har fått tilgang til. På Linux kan den hente mer virtuelt memory fra kernel med mekanismer som `brk()` eller `mmap()`. Det betyr ikke at hvert kall til `malloc()` trenger en mode switch, eller at hvert kall til `free()` umiddelbart gir memory tilbake til kernel.
+
+```text
+C program -- malloc()/free() --> libc allocator
+                                      |
+                           when more memory is needed
+                                      v
+                                 OS kernel
+```
+
+En vellykket allokering betyr heller ikke nødvendigvis at alle tilsvarende fysiske pages allerede er tilgjengelige i RAM. I Caching and virtual memory exercises §1 observerer vi dette gjennom et stort statisk buffer som først blir skrevet til under execution. Detaljene om first touch, page faults, zero-on-reference og virtual memory kommer i OS-pensumet. Her er det viktigste å forstå at dynamisk allokert memory og fysisk RAM ikke er det samme.
+
+## Exam Relevance {.semantic-numbered}
+
+::: {.callout-important .semantic-exam title="Viktig til eksamen"}
+På eksamen må vi kunne forklare forskjellen mellom stack og heap, identifisere hvor vanlige C-variabler og dynamiske objekter normalt befinner seg, og skrive korte kodefragmenter som allokerer memory med `malloc()`. Vi bør også kunne kontrollere allokeringen før bruk og frigjøre memory riktig. Dette er nødvendig når vi senere bruker buffers, pointers til thread arguments og memory-mapped files.
+:::
+
+| Kilde | Relevant kompetanse |
+|---|---|
+| Eksamen 2023, oppgave 10 (10 poeng) | Forklare stack og heap, deklarere en lokal `int`, allokere 256 bytes |
+| Eksamen 2024, oppgave 3–4 | Kjenne formålet med heap og stack |
+| Eksamen 2023, oppgave 21 | Forstå konsekvensene av buffer overflow på stack og heap |
+| Quiz 02.1, spørsmål 3–4 | Skille dynamic memory fra local variables |
+| OBL1, §2 og Kernel exercises part 1, §1 | Identifisere memory regions og forskjellen mellom pointer og pointed-to object |
+| Caching and virtual memory exercises, §1 | Forstå sammenhengen mellom program memory og fysisk memory |
+
+`calloc()`, `realloc()`, ownership og overflow-kontroll er nyttige supplerende C-ferdigheter. De er ikke nevnt individuelt i Study Guide, og kildene gir ikke grunnlag for å si at de er egne obligatoriske eksamensoppgaver. Vi trenger ikke implementere en allocator eller lære detaljer om allocator metadata i dette kapittelet.
+
+## Sources
+
+- `C Programming Exam Study Guide.rtf` – eksplisitte krav om `malloc()`, `free()`, pointers og stack layout.
+- `pensum-idatt2202-clean.txt`: `02-kernel-abstraction/02-process.qmd` og `06-caching/07-virtual-memory.qmd` under `pensum/Operating Systems/` – process memory layout og virtual memory.
+- `kernel-exercises-3.pdf` (In-class exercises: the kernel abstraction, part 1), §1 – compilation, pointers and memory.
+- `01-c-programmering-solution.pdf` (OBL1), §2 – process memory and segments; §3 – program code; §4 – the stack.
+- `caching-and-virtual-memory-exercises-2 (1).pdf`, §1 – first touch and resident set.
+- `Operativsystemer_alle_quizer_oppdatert.pdf`, Quiz 02.1, spørsmål 3–4.
+- `exam-h2023-solutions.pdf.pdf`, oppgave 10 og 21; `idatt2202-exam-h2024-solutions.pdf.pdf`, oppgave 3–4 og 7 (ASLR).
+
+Kodeeksemplene er egne demonstrasjoner eller tilpassede varianter av øvingene. Forklaringene av C11 storage duration, `calloc()`, `realloc()`, ownership og memory errors supplerer prosjektkildene. Noen av de eldre løsningsforslagene bruker feil formatspesifikator for pointers eller beskriver `malloc()`/`free()` som enkle wrappers rundt `brk()`/`sbrk()`. Her er disse punktene teknisk presisert. Det samme gjelder classroom-øvingens omtale av pointer-adresser som fysiske adresser: i vanlige user programs er dette virtuelle adresser.

@@ -1,0 +1,412 @@
+---
+title: "Compiling and Debugging"
+---
+
+## Compiling C programs {.semantic-numbered}
+
+C source code kan ikke kjøres direkte av CPU-en. Programmet må først **compiles** til machine code.
+
+En enkel modell er:
+
+```text
+C source code
+     ↓
+Compiler
+     ↓
+Executable
+     ↓
+Program runs
+```
+
+I Linux brukes ofte `gcc` til å compile C-programmer.
+
+Hvis vi har:
+
+```text
+main.c
+```
+
+kan vi compile med:
+
+```bash
+gcc main.c -o main
+```
+
+Her betyr:
+
+```text
+gcc
+→ compiler
+
+main.c
+→ source file
+
+-o main
+→ navnet på executable-filen som skal opprettes
+```
+
+Etter compilation kan programmet kjøres med:
+
+```bash
+./main
+```
+
+---
+
+## Useful GCC options {.semantic-numbered}
+
+Når du jobber med C er det svært nyttig å aktivere compiler warnings.
+
+```bash
+gcc -Wall -Wextra main.c -o main
+```
+
+`-Wall` aktiverer mange vanlige warnings, mens `-Wextra` aktiverer flere ekstra warnings.
+
+Warnings betyr ikke nødvendigvis at programmet ikke kan compiles, men de kan avsløre bugs eller mistenkelig kode.
+
+For debugging bør programmet compiles med:
+
+```bash
+gcc -g main.c -o main
+```
+
+`-g` legger til debugging information som blant annet `gdb` kan bruke.
+
+Under utvikling er en nyttig kombinasjon:
+
+```bash
+gcc -Wall -Wextra -g main.c -o main
+```
+
+---
+
+## Compilation cheat sheet {.semantic-numbered}
+
+| Command | Forklaring | Eksempel | Resultat |
+|---|---|---|---|
+| `gcc file.c` | Compile C source | `gcc main.c` | Lager vanligvis `a.out` |
+| `gcc file.c -o name` | Velg navn på executable | `gcc main.c -o main` | Lager `main` |
+| `gcc -Wall` | Aktiver vanlige warnings | `gcc -Wall main.c -o main` | Viser flere potensielle problemer |
+| `gcc -Wextra` | Aktiver ekstra warnings | `gcc -Wextra main.c -o main` | Enda flere warnings |
+| `gcc -g` | Legg til debugging information | `gcc -g main.c -o main` | Gjør debugging med `gdb` enklere |
+| `./program` | Kjør executable fra current directory | `./main` | Starter programmet |
+
+---
+
+## Multiple source files {.semantic-numbered}
+
+Et C-program kan bestå av flere source files.
+
+For eksempel:
+
+```text
+main.c
+math.c
+math.h
+```
+
+Disse kan compiles sammen:
+
+```bash
+gcc main.c math.c -o program
+```
+
+Compiler og linker lager da én executable:
+
+```text
+main.c ──┐
+         ├──→ gcc ──→ program
+math.c ──┘
+```
+
+For større programmer brukes ofte `make` slik at vi slipper å skrive lange compile commands manuelt hver gang.
+
+---
+
+## Make {.semantic-numbered}
+
+`make` brukes til å automatisere compilation og andre build-steps.
+
+`make` leser vanligvis en fil som heter:
+
+```text
+Makefile
+```
+
+Et enkelt eksempel kan være:
+
+```makefile
+program: main.c
+	gcc -Wall -Wextra -g main.c -o program
+```
+
+Deretter kan vi skrive:
+
+```bash
+make
+```
+
+eller:
+
+```bash
+make program
+```
+
+`make` undersøker hvilke filer som har blitt endret og bygger det som er nødvendig.
+
+Dette blir spesielt nyttig når et prosjekt inneholder mange source files.
+
+---
+
+## Debugging with GDB {.semantic-numbered}
+
+`gdb` står for **GNU Debugger** og brukes til å undersøke et program mens det kjører.
+
+Compile først med debugging information:
+
+```bash
+gcc -Wall -Wextra -g main.c -o main
+```
+
+Start deretter debuggeren:
+
+```bash
+gdb ./main
+```
+
+Inne i `gdb` kan vi blant annet:
+
+```text
+starte programmet
+sette breakpoints
+kjøre én linje om gangen
+se variable values
+undersøke call stack
+```
+
+---
+
+### Common GDB commands
+
+| Command | Forklaring |
+|---|---|
+| `run` | Start programmet |
+| `break main` | Sett breakpoint ved `main` |
+| `break 20` | Sett breakpoint på linje 20 |
+| `continue` | Fortsett execution |
+| `next` | Kjør neste source line |
+| `step` | Kjør neste source line og gå inn i functions |
+| `print x` | Vis verdien til `x` |
+| `backtrace` | Vis function call stack |
+| `list` | Vis source code rundt current position |
+| `quit` | Avslutt GDB |
+
+Eksempel:
+
+```bash
+gdb ./main
+```
+
+Deretter:
+
+```text
+(gdb) break main
+(gdb) run
+(gdb) next
+(gdb) print x
+```
+
+---
+
+### Segmentation faults
+
+Hvis et program prøver å bruke memory på en ugyldig måte kan det krasje med:
+
+```text
+Segmentation fault
+```
+
+For eksempel kan dette skje ved ugyldig pointer access.
+
+```c
+int *p = NULL;
+*p = 10;
+```
+
+Hvis programmet krasjer kan `gdb` brukes til å finne hvor feilen oppstod.
+
+Eksempel:
+
+```bash
+gdb ./program
+```
+
+Deretter:
+
+```text
+(gdb) run
+```
+
+Når programmet krasjer:
+
+```text
+(gdb) backtrace
+```
+
+kan vise hvilke functions som førte frem til feilen.
+
+---
+
+### Observing system calls with `strace`
+
+`strace` brukes til å observere hvilke **system calls** et program gjør.
+
+Eksempel:
+
+```bash
+strace ./main
+```
+
+Output kan blant annet inneholde:
+
+```text
+openat(...)
+read(...)
+write(...)
+close(...)
+```
+
+Dette gjør `strace` svært nyttig i operativsystemfaget fordi vi kan observere kommunikasjonen mellom et user program og kernel.
+
+Forenklet:
+
+```text
+C program
+    ↓
+library / system call interface
+    ↓
+Kernel
+```
+
+`strace` lar oss observere mye av denne kommunikasjonen.
+
+Vi kommer tilbake til system calls mye mer detaljert senere i OS-pensumet.
+
+---
+
+### Useful `strace` examples
+
+| Command | Forklaring |
+|---|---|
+| `strace ./program` | Vis system calls programmet gjør |
+| `strace ls` | Observer system calls fra `ls` |
+| `strace -o trace.txt ./program` | Lagre output i fil |
+| `strace -e trace=openat,read,write ./program` | Vis bare bestemte system calls |
+
+For eksempel:
+
+```bash
+strace -e trace=read,write ./program
+```
+
+kan være nyttig hvis vi hovedsakelig vil observere I/O.
+
+---
+
+### Shared libraries with `ldd`
+
+Mange Linux-programmer bruker **shared libraries**.
+
+Vi kan se hvilke libraries en executable er koblet mot med:
+
+```bash
+ldd ./program
+```
+
+Eksempel:
+
+```text
+libc.so.6
+ld-linux-x86-64.so.2
+```
+
+Dette viser hvilke shared libraries programmet trenger når det kjører.
+
+For C-programmer vil vi ofte se:
+
+```text
+libc
+```
+
+som er C standard library.
+
+---
+
+### Useful development workflow
+
+En enkel arbeidsflyt for C-programmer i Linux kan være:
+
+```text
+1. Write code
+      ↓
+2. Compile
+      ↓
+3. Fix warnings
+      ↓
+4. Run
+      ↓
+5. Debug if necessary
+```
+
+I commands:
+
+```bash
+gcc -Wall -Wextra -g main.c -o main
+./main
+```
+
+Hvis programmet ikke fungerer:
+
+```bash
+gdb ./main
+```
+
+Hvis vi vil undersøke kommunikasjonen med kernel:
+
+```bash
+strace ./main
+```
+
+---
+
+### Compiler, debugger and tracing cheat sheet
+
+| Oppgave | Command |
+|---|---|
+| Compile C-program | `gcc main.c -o main` |
+| Compile med warnings | `gcc -Wall -Wextra main.c -o main` |
+| Compile for debugging | `gcc -g main.c -o main` |
+| Anbefalt under utvikling | `gcc -Wall -Wextra -g main.c -o main` |
+| Kjør program | `./main` |
+| Build med Makefile | `make` |
+| Start debugger | `gdb ./main` |
+| Observer system calls | `strace ./main` |
+| Lagre `strace` output | `strace -o trace.txt ./main` |
+| Vis shared libraries | `ldd ./main` |
+
+Den viktigste modellen er:
+
+```text
+main.c
+  ↓
+gcc
+  ↓
+executable
+  ↓
+./program
+  │
+  ├── gdb     → debug program execution
+  │
+  └── strace  → observe system calls
+```

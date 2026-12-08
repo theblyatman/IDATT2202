@@ -1,0 +1,259 @@
+---
+title: "Concurrency and Threads"
+---
+
+## Concurrency and Threads {.semantic-numbered}
+
+I den virkelige verden skjer mange aktiviteter **samtidig**. Det samme gjelder moderne computers: flere processor cores, disks, network interfaces og I/O devices kan være aktive på samme tid.
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+[Concurrency]{.term} — **multiple activities that can happen at the same time.**
+:::
+
+```text
+Multiple activities
+        ↓
+    Concurrency
+        ↓
+OS-et må holde styr på
+mange aktiviteter samtidig
+```
+
+Concurrency er derfor et grunnleggende problem for både **operating systems** og **applications**.
+
+---
+ 
+## Why Concurrency Matters {.semantic-numbered}
+
+For et operating system er concurrency nødvendig for å kunne:
+
+- manage hardware resources
+- provide responsiveness to users
+- run multiple applications simultaneously
+
+OS-et trenger derfor en strukturert måte å holde styr på alle aktivitetene det utfører.
+
+```text
+CPU work
+Disk I/O
+Network I/O
+User input
+Applications
+      │
+      v
+Operating System
+      │
+      └── manages concurrent activities
+```
+
+Boka introduserer abstractions for concurrency fordi abstractions kan:
+
+**reduce implementation complexity → improve reliability → improve performance**
+
+Concurrency er også viktig for applications:
+
+| Application | Hvorfor concurrency? |
+|---|---|
+| **Network services** | Håndtere flere client requests samtidig |
+| **User interfaces** | Være responsive mens application logic kjører |
+| **Parallel programs** | Fordele arbeid på flere processor cores |
+| **Data management systems** | Gjøre annet arbeid mens disk/network operations tar tid |
+
+---
+
+## The Problem With Concurrent Programs {.semantic-numbered}
+
+For en programmerer er det mye enklere å tenke **sequentially**. Et vanlig sequential program kan forstås som:
+
+```text
+initial state
+    ↓
+instruction 1
+    ↓
+instruction 2
+    ↓
+instruction 3
+    ↓
+final state
+```
+
+Hver instruction endrer program state i en forståelig rekkefølge. Med `concurrency` kan `flere aktiviteter gjøre fremgang samtidig`:
+
+```text
+Activity A ──────────────────>
+
+Activity B ──────────────────>
+
+Activity C ──────────────────>
+                         time →
+```
+
+Da blir spørsmålet:
+
+> Hvordan skriver vi et korrekt program når mange aktiviteter kan skje samtidig?
+
+Løsning er **thread abstraction**.
+
+---
+
+## The Thread Abstraction {.semantic-numbered}
+
+`Threads` - Den sentrale ideen er å representere et concurrent program som flere **sequential streams of execution**.
+Disse execution streams kalles `threads`.
+
+[Thread]{.term} — En **sequential stream of execution** som kan kjøre concurrently med andre threads.
+
+```text
+Concurrent program ---------------------------------
+        ├── Thread 1 → sequential execution
+        ├── Thread 2 → sequential execution
+        └── Thread 3 → sequential execution
+----------------------------------------------------
+```
+
+Dette gir oss en `viktig kombinasjon`:
+
+```text
+Program as a whole -> concurrent
+       | 
+       └── Each individual thread - sequential
+```
+
+Programmereren kan dermed skrive hver `task som vanlig sequential code`, samtidig som flere `tasks kan gjøre fremgang samtidig`.
+
+Threads kan også **interact and share results**, men shared data må koordineres. Dette blir hovedtemaet i Chapter 5.
+
+---
+
+## Threads as Virtual Processors {.semantic-numbered}
+
+`Thread abstraction` -  Kan beskrives som en illusjon av at hver thread har sin egen processor.
+
+```text
+Thread 1      Thread 2      Thread 3      Thread 4
+   │             │             │             │
+   v             v             v             v
+Virtual CPU   Virtual CPU   Virtual CPU   Virtual CPU
+```
+
+I virkeligheten har maskinen bare et **begrenset** antall physical processors / CPU cores.
+
+```text
+Many threads
+   │
+   │ Operating System
+   │ intertwines execution
+   v
+┌─────────┬
+│ CPU 1   │
+└─────────┴
+```
+
+Operating system opprettholder thread abstraction ved å **suspendere og resume threads**.
+
+```text
+Thread 1 ── RUN ──────── RUN ─────>
+Thread 2 ─────── RUN ───────── RUN ─>
+Thread 3 ─────────── RUN ───────────>
+                    time →
+```
+
+Bare et subset av threadene kjører fysisk på CPU-en på et gitt tidspunkt.
+
+Programmereren trenger derfor ikke vite:
+
+- nøyaktig hvor mange physical processors systemet har
+- hvilken processor en bestemt thread kjører på
+- nøyaktig når en thread blir suspended eller resumed
+
+```text
+many logical threads
+        ↓
+thread abstraction
+        ↓
+OS scheduling / multiplexing
+        ↓
+finite physical CPUs
+```
+
+---
+
+## What Chapter 4 Builds {.semantic-numbered}
+
+Chapter 4 forklarer thread abstraction fra tre perspektiver:
+
+```text
+What is a thread?
+        ↓
+How does a programmer use threads?
+        ↓
+How does the OS implement threads?
+```
+
+Kapittelet bygger dette opp stegvis:
+
+| Section | Hovedspørsmål |
+|---|---|
+| **4.1 Thread Use Cases** | What are threads useful for? |
+| **4.2 Thread Abstraction** | What is the thread abstraction as seen by a programmer? |
+| **4.3 Simple Thread API** | How can programmers use threads? |
+| **4.4 Thread Data Structures** | What data structures does the OS use to manage threads? |
+| **4.5 Thread Life Cycle** | What states does a thread go through? |
+| **4.6 Implementing Kernel Threads** | How are threads implemented inside the kernel? |
+| **4.7 Kernel Threads + Single-Threaded Processes** | How are kernel threads used to support processes? |
+| **4.8 Implementing Multi-threaded Processes** | How are multi-threaded applications implemented? |
+| **4.9 Alternative Abstractions** | What alternatives exist for expressing concurrency? |
+
+Chapter 4 fokuserer altså på **threads themselves**.
+
+De neste kapitlene bygger videre:
+
+```text
+Chapter 4
+Threads
+   ↓
+Chapter 5
+Coordinating threads accessing shared data
+   ↓
+Chapter 6
+Advanced multi-threaded programming
+   ↓
+Chapter 7
+Scheduling: which thread should run next?
+```
+
+---
+
+## Two Important Perspectives {.semantic-numbered}
+
+Boka fremhever spesielt to perspektiver som er viktige gjennom dette og de neste kapitlene.
+
+### Implementation
+
+Vi skal ikke bare vite **hvordan threads brukes**, men også hvordan operating system faktisk implementerer dem.
+
+```text
+Thread abstraction
+        ↓
+OS implementation
+        ↓
+cost + performance characteristics
+```
+
+Ved å forstå implementation kan vi forstå hvorfor forskjellige thread operations har bestemte costs og hvordan threads kan brukes effektivt.
+
+### Practice
+
+Correct multi-threaded programming krever mer disiplin enn vanlig single-threaded programming.
+
+```text
+Thread A ─────┐
+              ├── shared data
+Thread B ─────┘
+```
+
+Når flere threads kan operere på shared state, kan program correctness avhenge av execution order.
+
+Senere lærer vi derfor regler og synchronization mechanisms som gjør det mulig å skrive robuste multi-threaded programs.
+
+---

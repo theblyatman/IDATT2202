@@ -1,0 +1,194 @@
+
+---
+title: "Scheduling Fundamentals"
+toc-depth: 3
+---
+
+## From Threads to Scheduling {.semantic-numbered}
+
+I tidligere moduler lærte vi hvordan kernel oppretter threads, lagrer CPU-state ved et `context switch` og flytter threads mellom `RUNNING`, `READY` og `WAITING`. Men når flere threads er klare til å kjøre enn det finnes ledige CPU cores, må operativsystemet bestemme **hvem som skal få CPU-en først**. Det er dette `CPU scheduling` handler om.
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+[Scheduling]{.term} — Å bestemme **hvilken READY thread som skal få kjøre på CPU-en, og når den skal få kjøre**. Den delen av kernel som tar denne beslutningen, kalles `scheduler`.
+:::
+
+```text
+READY list before selection:  [ B | C | D ]
+                                   │
+                                   ▼
+                         Scheduler selects B
+                                   │
+                                   ▼
+CPU:  [ Thread B: RUNNING ]     READY: [ C | D ]
+```
+
+En thread som står i `ready list`, er klar til å kjøre, men venter på CPU-tid. En thread i `WAITING` venter derimot på noe annet, for eksempel at I/O blir ferdig eller at en `condition variable` blir signalisert. **Scheduler kan bare velge mellom threads som er klare til å kjøre.** Når en ventende thread blir vekket, blir den normalt `READY` før scheduler eventuelt lar den kjøre.
+
+`Task` eller `Job` — Et arbeid systemet skal utføre, for eksempel et tastetrykk, en web request eller en beregning. En `thread` er execution-enheten som kjører instructions på CPU-en, mens en `task` beskriver **arbeidet som skal bli gjort**. Den samme threaden kan behandle flere tasks etter hverandre.
+
+---
+
+## How Scheduling Decisions Are Made {.semantic-numbered}
+
+### Scheduling Policy vs. Mechanism
+
+Det er nyttig å skille mellom **hvilken thread som bør kjøre** og **hvordan CPU-en faktisk bytter thread**.
+
+- `Scheduling policy` — Regelen scheduler bruker for å velge neste thread. For eksempel kan den prioritere den som har ventet lengst, eller den som har minst arbeid igjen.
+- `Scheduling mechanism` — Det kernel gjør for å gjennomføre beslutningen: lagre CPU-state for den gamle threaden, gjenopprette CPU-state for den neste og fortsette execution.
+
+```text
+Threads in READY list
+         │
+         ▼
+Scheduling policy
+   selects Thread B
+         │
+         ▼
+Kernel performs context switch
+         │
+         ▼
+CPU executes Thread B
+```
+
+`Scheduler` bestemmer altså **hvem som skal kjøre**, mens mekanismene for `context switching` gjør det mulig å gjennomføre valget. Vi har allerede gått gjennom hvordan CPU-registere og TCB brukes ved context switching; her fokuserer vi på beslutningene som tas *før* byttet.
+
+### When Does the Scheduler Run?
+
+Scheduler kan måtte velge en ny thread når den som kjører, ikke lenger kan eller bør fortsette. Det kan for eksempel skje når:
+
+- En `RUNNING` thread blokkerer på I/O, en lock eller en condition variable og går til `WAITING`.
+- En thread avslutter, slik at CPU-en blir tilgjengelig for annet arbeid.
+- Et `timer interrupt` gir kernel mulighet til å avbryte en thread som har brukt sin tildelte CPU-tid.
+- En ny eller vekket thread blir `READY`, og scheduling policy gir den høyere prioritet enn threaden som kjører.
+
+Hvis Thread A blokkerer i `read()`, kan kernel sette A i `WAITING` og la Thread B kjøre. Når I/O-operasjonen til A senere blir ferdig, flyttes A tilbake til `READY`. A begynner ikke nødvendigvis å kjøre med en gang: scheduler må først velge den.
+
+### Preemptive Scheduling
+
+`Preemptive Scheduling` — Kernel kan **ta CPU-en fra en RUNNING thread** selv om threaden ikke har avsluttet eller frivillig gitt fra seg CPU-en. Kernel kan for eksempel få kontroll gjennom et timer interrupt og bestemme at en annen thread skal kjøre.
+
+```text
+Thread A: RUNNING
+        │
+        ▼
+    Timer interrupt
+        │
+        ▼
+Kernel / scheduler
+        │
+        ├── Thread A → READY
+        └── Thread B → RUNNING
+```
+
+Dette diagrammet viser et tilfelle der scheduler faktisk velger å bytte thread. **Et timer interrupt fører ikke automatisk til et context switch**; scheduler kan også la samme thread fortsette. Uten preemption kan en CPU-bound thread holde på CPU-en frem til den er ferdig eller selv gir fra seg kontrollen.
+
+### Work-Conserving Scheduling
+
+`Work-Conserving Scheduler` — En scheduler som **ikke lar CPU-en stå ledig når det finnes arbeid som er READY til å kjøre**.
+
+Hvis Thread A venter på I/O, men Thread B er `READY`, bør en work-conserving scheduler la B bruke CPU-en. Hvis alle threads derimot venter på I/O eller andre hendelser, kan CPU-en stå idle selv om programmet ikke er ferdig.
+
+Når vi senere sammenligner scheduling-algoritmer, tar vi hovedsakelig utgangspunkt i **preemptive og work-conserving scheduling**. Det lar oss sammenligne hvordan algoritmene fordeler CPU-tid, uten at noen av dem bevisst lar CPU-en stå ubrukt mens det finnes runnable arbeid.
+
+---
+
+## Workloads and Task Types {.semantic-numbered}
+
+### What Is a Workload?
+
+`Workload` — Samlingen av tasks systemet skal utføre, inkludert **når de ankommer og hvor mye arbeid de trenger**. En scheduling-algoritme får en workload og bestemmer hvilken rekkefølge tasks skal kjøres i. Resultatet kan måles i blant annet response time, throughput og fairness.
+
+To workloads kan gi svært forskjellige resultater med samme scheduling policy. Hvis alle tasks er korte og omtrent like store, kan én enkel policy fungere godt. Hvis én lang task kommer før mange korte, kan den samme policyen føre til at de korte må vente lenge.
+
+Når vi analyserer en workload, bruker vi særlig:
+
+- `Arrival time` — Tidspunktet en job blir tilgjengelig for scheduling.
+- `Run time` eller `CPU time` — Hvor mye tid jobben faktisk trenger på CPU-en.
+- `Completion time` — Tidspunktet jobben er ferdig.
+
+### Compute-Bound vs. I/O-Bound Tasks
+
+| Task type | Hva bruker den tiden på? | Eksempel |
+|---|---|---|
+| **Compute-bound** | Mye CPU-arbeid, få pauser for I/O | En thread som utfører en stor beregning |
+| **I/O-bound** | Korte perioder på CPU-en og mye venting på I/O | En thread som venter på data fra disk eller nettverk |
+| **Mixed workload** | Både beregning og I/O | En compiler eller web browser |
+
+En `compute-bound` thread kan vanligvis bruke CPU-en så lenge scheduler lar den kjøre. En `I/O-bound` thread trenger kanskje bare kort CPU-tid før den må vente på neste I/O-operasjon. Derfor er det viktig å skille mellom en thread som **venter på CPU-en i READY**, og en thread som **venter på I/O i WAITING**.
+
+Dette påvirker hva vi ønsker fra scheduler. En interaktiv application bør reagere raskt når brukeren gir input, mens en lang beregning ofte er mer opptatt av hvor mye arbeid som blir fullført over tid.
+
+---
+
+## Scheduling Performance Metrics {.semantic-numbered}
+
+En scheduling policy kan være god på ett område og svak på et annet. For å sammenligne policyer trenger vi derfor konkrete mål for **hvor raskt tasks får hjelp, hvor mye arbeid systemet fullfører, og hvor rettferdig CPU-tiden fordeles**.
+
+### Response Time and Turnaround Time
+
+`Response Time` brukes om hvor lenge en bruker må vente på respons fra systemet. I forelesningen og Chapter 7 brukes begrepet særlig om **tiden frem til en task er fullført**. I CPU-simulatoren i øvingsarket brukes `response time` derimot om **tiden frem til en job får kjøre første gang**.
+
+For å unngå å blande disse betydningene bruker vi følgende presise navn i notatene:
+
+| Metric | Hva måles? | Formel |
+|---|---|---|
+| **First response time** | Tid fra arrival til første gang jobben kjører | `firstRun - arrival` |
+| **Turnaround time** | Tid fra arrival til jobben er fullført | `completion - arrival` |
+| **Waiting time** | Samlet tid i READY queue for CPU-only jobs | `turnaround - runtime` |
+
+`First response time` viser hvor raskt en job **kommer i gang**, mens `turnaround time` viser hvor raskt den **blir ferdig**. En scheduling policy kan gi svært god first response time selv om jobs bruker lang tid på å fullføre.
+
+Den oppgitte formelen for `waiting time` gjelder når jobben bare trenger CPU-tid, slik som i de første simulatoroppgavene. Hvis en job også venter på I/O, inneholder turnaround time både CPU-tid, tid i READY og tid blokkert på I/O. Da må I/O-ventingen trekkes fra for å finne tiden i READY.
+
+### Example: Calculating Scheduling Times
+
+Anta at to jobs ankommer ved `t = 0`. Job B får kjøre først i tre tidsenheter. Deretter kjører Job A i fire tidsenheter og blir ferdig ved `t = 7`.
+
+```text
+Time       0             3                 7
+           |-------------|-----------------|
+CPU        |    Job B    |      Job A      |
+           |-------------|-----------------|
+
+Job A:  arrival = 0
+        firstRun = 3
+        completion = 7
+        runtime = 4
+```
+
+For **Job A** får vi:
+
+```text
+First response time = 3 - 0 = 3
+Turnaround time     = 7 - 0 = 7
+Waiting time        = 7 - 4 = 3
+```
+
+Job A venter altså **3 tidsenheter før den får CPU-en**, men det tar **7 tidsenheter fra arrival til den er helt ferdig**. Dette er forskjellen vi må ha kontroll på når vi senere løser FIFO-, SJF- og Round Robin-oppgaver.
+
+### Throughput, Overhead, Fairness and Predictability
+
+| Metric | Betydning |
+|---|---|
+| **Throughput** | Antall tasks systemet fullfører per tidsenhet |
+| **Scheduling overhead** | Ekstra tid og arbeid som brukes på scheduling og bytte mellom tasks |
+| **Fairness** | Hvor rettferdig CPU-tid og ventetid fordeles mellom tasks |
+| **Predictability** | Hvor stabil response time er når vi gjentar lignende arbeid |
+| **Starvation** | En task får ikke gjort fremskritt fordi andre tasks stadig prioriteres foran den |
+
+Høy `throughput` betyr at systemet fullfører mye arbeid, men betyr ikke nødvendigvis at hver enkelt task får rask respons. En policy kan også gi jevn CPU-tildeling, men likevel være dårlig for små, interaktive requests. `Fairness` handler derfor ikke alltid om at alle får **nøyaktig like mye CPU-tid**.
+
+`Scheduling overhead` er også viktig. Når kernel bytter mellom threads, må den utføre arbeid som ikke direkte fullfører brukerens task. Hvis scheduler bytter altfor ofte, kan en større del av CPU-tiden gå til overhead. Vi undersøker denne avveiningen nærmere når vi kommer til `Round Robin` og valg av `time quantum`.
+
+---
+
+## Choosing a Scheduling Policy {.semantic-numbered}
+
+Det finnes ikke én scheduling-algoritme som alltid er best. En policy som gir lav overhead og god throughput for lange beregninger, trenger ikke være best for en application som skal reagere raskt på tastetrykk eller web requests. Derfor vurderer vi en policy ut fra **hvilken workload den skal håndtere, og hvilke performance metrics som er viktigst**.
+
+De neste kapitlene undersøker ulike måter å gjøre dette på. `FIFO` bruker arrival order, `SJF` prioriterer korte jobs, og `Round Robin` deler CPU-tiden i time slices. Senere kombinerer `Multi-Level Feedback Queue` flere av disse ideene for å håndtere workloads der scheduler ikke kjenner jobbenes fremtidige CPU-behov.
+
+På multiprocessor-systemer kommer enda en utfordring i tillegg: **Scheduler må ikke bare velge hvilken thread som skal kjøre, men også hvilken CPU core den bør kjøre på.** Da blir cache locality, lock contention og koordinering mellom parallelle threads viktig.
+
+---

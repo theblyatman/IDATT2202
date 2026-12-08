@@ -1,0 +1,772 @@
+---
+title: "Thread Synchronization"
+toc-depth: 3
+---
+
+## Why Threads Need Synchronization {.semantic-numbered}
+
+I forrige kapittel brukte vi `pthread_create()` til å starte flere threads og `pthread_join()` til å vente på at de avsluttes. Når hver worker skriver til sitt eget resultatfelt, kan main lese resultatene etter join uten en ekstra lock. Men dersom flere workers leser og oppdaterer den samme variabelen concurrently, trenger vi en mekanisme som koordinerer tilgangen.
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+`Synchronization` handler om å koordinere execution og access til shared state slik at programmet oppfører seg korrekt uavhengig av hvordan scheduler fordeler CPU-tid. Dette gjelder også på én CPU: en thread kan bli preempted midt i en operasjon og en annen kan fortsette før den første får kjøre igjen.
+:::
+
+### Race Conditions and Data Races
+
+Anta at to threads utfører `balance++` på en shared variabel som starter på `0`. Uttrykket kan konseptuelt deles inn i tre operasjoner: load, add og store.
+
+| Step | Thread A | Thread B | Shared balance |
+|---|---|---|---:|
+| 1 | Load 0 | | 0 |
+| 2 | | Load 0 | 0 |
+| 3 | Add 1 locally | | 0 |
+| 4 | | Add 1 locally | 0 |
+| 5 | Store 1 | | 1 |
+| 6 | | Store 1 | 1 |
+
+Begge threads har utført en increment, men den ene oppdateringen har blitt overskrevet. Dette kalles en `lost update`. Tabellen er en pedagogisk modell av en mulig interleaving, ikke en garanti for hvilke machine instructions compileren faktisk genererer.
+
+En `race condition` oppstår når korrektheten avhenger av rekkefølgen på concurrent operations. En `data race` har en mer presis betydning i C: to threads gjør conflicting accesses til samme memory location, minst én skriver, minst én access er non-atomic, og de er ikke ordnet gjennom nødvendig synchronization. En data race gir **undefined behavior**. Vi kan derfor ikke anta at sluttresultatet bare blir et tall mellom forventede minimums- og maksimumsverdier.
+
+En race condition kan også finnes uten en C data race, for eksempel dersom to individuelt beskyttede operasjoner sammen skal utføre en check-and-update, men locken slippes mellom dem. Det holder ikke at hver enkelt memory access er beskyttet dersom en gruppe operasjoner må være atomisk med hensyn til andre threads.
+
+### Critical Sections and Atomicity
+
+En `critical section` er en del av koden som må utføres med kontrollert tilgang til shared state. Med en mutex sørger vi for at bare én thread om gangen får utføre en critical section som er beskyttet av den samme mutexen. Threaden kan fortsatt bli preempted mens den holder locken; det er de andre threadene som respekterer locken som ikke får gå inn.
+
+```text
+Thread A                          Thread B
+lock(m)                           lock(m) -> waiting
+  read / modify / write
+unlock(m)                         acquires m
+                                    read / modify / write
+                                  unlock(m)
+```
+
+En mutex beskytter ikke en variabel automatisk. Alle relevante accesses må følge samme locking protocol, inkludert reads som kan overlappe med writes. En local variabel som bare brukes av én thread trenger derimot normalt ikke en lock.
+
+`pthread_join()` ordner tilgangen mellom en ferdig worker og threaden som joiner den. Det løser ikke data races mellom workers mens begge kjører. `volatile` er heller ikke en erstatning for en mutex eller C atomics.
+
+---
+
+## Mutexes in C {.semantic-numbered}
+
+En `mutex` (mutual exclusion lock) er et synchronization object med ownership. En thread tar mutexen før den går inn i critical section, og den samme threaden slipper mutexen når den er ferdig. POSIX bruker typen `pthread_mutex_t` fra `<pthread.h>`.
+
+| Function / expression | Formål |
+|---|---|
+| `pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;` | Initialisere en mutex med default attributes |
+| `pthread_mutex_init(&lock, NULL)` | Initialisere en mutex under kjøring |
+| `pthread_mutex_lock(&lock)` | Ta locken, eventuelt vente |
+| `pthread_mutex_trylock(&lock)` | Forsøke å ta locken uten å blocke på en opptatt mutex |
+| `pthread_mutex_unlock(&lock)` | Frigjøre locken |
+| `pthread_mutex_destroy(&lock)` | Rydde opp når locken ikke lenger brukes |
+
+`&lock` er adressen til selve mutex-objektet, slik at alle threads kan operere på samme mutex. Ikke kopier en initialisert mutex med assignment eller `memcpy()`. Initialiser den én gang før den deles, og destroy den først når ingen thread holder, venter på eller kan bruke den.
+
+`pthread_mutex_trylock()` returnerer `EBUSY` dersom en vanlig mutex allerede er opptatt. Ved suksess eier caller locken og må slippe den senere. Ikke loop ukritisk rundt `trylock()`; da lager man i praksis busy waiting.
+
+### Error Handling
+
+Pthread-funksjonene vi bruker her returnerer `0` ved suksess og et error number direkte ved feil. Derfor bruker vi `strerror(rc)` fremfor `perror()` for disse funksjonene. I de komplette demonstrasjonene bruker vi en kort `check()`-funksjon som avslutter hele programmet ved en uventet pthread-feil. Dette holder synchronization-koden lesbar; i en større application må man ofte rydde opp og håndtere feil lokalt.
+
+### Two Threads, One Mutex
+
+Lagre følgende som `balance.c`. Eksempelet er basert på synchronization exercises, §1.6.
+
+```c
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define N 100000
+
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static int balance = 0;
+
+static void check(int rc)
+{
+    if (rc != 0) {
+        fprintf(stderr, "pthread: %s\n", strerror(rc));
+        exit(EXIT_FAILURE);
+    }
+}
+
+static void *change_balance(void *arg)
+{
+    int delta = *(int *)arg;
+    for (int i = 0; i < N; i++) {
+        check(pthread_mutex_lock(&lock));
+        balance += delta;
+        check(pthread_mutex_unlock(&lock));
+    }
+    return NULL;
+}
+
+int main(void)
+{
+    pthread_t a, b;
+    int deposit = 1, withdraw = -1;
+
+    check(pthread_create(&a, NULL, change_balance, &deposit));
+    check(pthread_create(&b, NULL, change_balance, &withdraw));
+    check(pthread_join(a, NULL));
+    check(pthread_join(b, NULL));
+
+    printf("balance = %d\n", balance);
+    check(pthread_mutex_destroy(&lock));
+    return EXIT_SUCCESS;
+}
+```
+
+```bash
+gcc -std=c11 -Wall -Wextra -Werror -pedantic -pthread balance.c -o balance
+./balance
+```
+
+```text
+balance = 0
+```
+
+Begge worker-threadene mottar sin egen `delta`, men bruker samme globale `balance` og samme lock. Før hver oppdatering tar worker locken, utfører hele read-modify-write-operasjonen og slipper den igjen. Main leser `balance` etter at begge workers er joinet. Da finnes det ikke lenger concurrent writers, så main trenger ikke låse akkurat denne lesingen.
+
+Uten mutex-kallene ville det oppstå en data race. Selv om en usikker versjon tilfeldigvis skriver `0` i mange kjøringer, viser det ikke at programmet er korrekt. Ikke bruk en slik versjon som et fungerende alternativ.
+
+### Choosing the Minimum Critical Section
+
+Locking har en kostnad. Dersom en thread holder en lock mens den utfører arbeid som ikke trenger shared state, kan andre threads bli blokkert unødvendig. Derfor bør vi begrense critical section til operasjonene som faktisk må utføres atomisk, men aldri gjøre den så liten at en nødvendig invariant brytes.
+
+Eksamen H2023, oppgave 12, tar utgangspunkt i flere threads som beregner hver sin delsum og legger resultatet til en global sum. Løsningsforslaget fremhever at beregningen kan skje lokalt, og bare oppdateringen av den globale summen trenger en lock.
+
+Lagre som `sum_mutex.c`. Her bruker vi fire workers i stedet for eksamensoppgavens ti for å demonstrere det samme mønsteret.
+
+```c
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define WORKERS 4
+
+typedef struct {
+    int first;
+    int last;
+} Range;
+
+static long total = 0;
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void check(int rc)
+{
+    if (rc != 0) {
+        fprintf(stderr, "pthread: %s\n", strerror(rc));
+        exit(EXIT_FAILURE);
+    }
+}
+
+static void *sum_range(void *arg)
+{
+    const Range *range = arg;
+    long local_sum = 0;
+
+    for (int i = range->first; i <= range->last; i++) {
+        local_sum += i;
+    }
+
+    check(pthread_mutex_lock(&lock));
+    total += local_sum;
+    check(pthread_mutex_unlock(&lock));
+    return NULL;
+}
+
+int main(void)
+{
+    pthread_t threads[WORKERS];
+    Range ranges[WORKERS];
+
+    for (int i = 0; i < WORKERS; i++) {
+        ranges[i] = (Range){i * 250 + 1, (i + 1) * 250};
+        check(pthread_create(&threads[i], NULL, sum_range, &ranges[i]));
+    }
+    for (int i = 0; i < WORKERS; i++) {
+        check(pthread_join(threads[i], NULL));
+    }
+
+    printf("Total: %ld\n", total);
+    check(pthread_mutex_destroy(&lock));
+    return EXIT_SUCCESS;
+}
+```
+
+```text
+Total: 500500
+```
+
+`local_sum` er en separat variabel for hver worker. Range-objektene ligger i main sin stack og forblir gyldige til alle join-operasjonene er ferdige. Hver worker får sin egen range, og main endrer ikke en range etter at den er gitt til worker. Kun `total += local_sum` er shared read-modify-write.
+
+En annen korrekt design, hvis programkravene tillater det, er at hver worker skriver sin delsum til et eget resultatfelt og main summerer etter join. Da trenger vi ikke en mutex for resultatene. Men hvis oppgaven krever at workers oppdaterer en global sum underveis, må vi beskytte den oppdateringen.
+
+### Common Mutex Mistakes
+
+- Låse og låse opp rundt hver enkelt read og write når hele check-and-update må være atomisk.
+- Bruke forskjellige mutexes for tilgang til samme shared state uten en felles protocol.
+- Returnere fra en function uten å slippe en mutex som ble tatt tidligere i functionen.
+- Låse samme non-recursive mutex to ganger i samme thread. Dette kan gi self-deadlock; nøyaktig oppførsel avhenger av mutex type. For en normal mutex blokkerer den andre lock-operasjonen.
+- Vente med `pthread_join()` mens man holder en mutex som worker trenger for å avslutte.
+
+---
+
+## Condition Variables {.semantic-numbered}
+
+En mutex lar oss beskytte shared state, men noen ganger må en thread vente på at state endres. For eksempel kan en consumer vente til en queue inneholder data. Hvis consumer holder mutexen mens den venter i en loop, kan producer aldri få tak i mutexen for å legge inn data. Hvis consumer i stedet slipper og tar locken om igjen hele tiden, bruker den CPU-tid på polling.
+
+En `condition variable` gir oss blocking waiting på en mulig endring i shared state. Den representerer ikke selve betingelsen; betingelsen ligger i en variabel eller et uttrykk som vi kaller en `predicate`, for eksempel `count > 0`.
+
+| POSIX function / expression | Formål |
+|---|---|
+| `pthread_cond_t cv = PTHREAD_COND_INITIALIZER;` | Initialisere condition variable |
+| `pthread_cond_init(&cv, NULL)` | Initialisere under kjøring |
+| `pthread_cond_wait(&cv, &lock)` | Slippe mutexen og vente atomisk i forhold til signalering under samme mutex |
+| `pthread_cond_signal(&cv)` | Vekke minst én ventende thread dersom noen venter |
+| `pthread_cond_broadcast(&cv)` | Vekke alle ventende threads |
+| `pthread_cond_destroy(&cv)` | Rydde opp når ingen bruker objektet |
+
+### The Correct Waiting Pattern
+
+Følgende er et kodefragment. Det forutsetter at `ready` og synchronization-objektene er initialisert, og at returverdier håndteres i det komplette programmet.
+
+```c
+pthread_mutex_lock(&lock);
+while (!ready) {
+    pthread_cond_wait(&cv, &lock);
+}
+// Use the shared state while holding the lock.
+pthread_mutex_unlock(&lock);
+```
+
+`pthread_cond_wait()` krever at caller holder mutexen. Funksjonen slipper mutexen som en del av venteoperasjonen, slik at en annen thread kan endre `ready`. Før `pthread_cond_wait()` returnerer med suksess, tar caller mutexen igjen. Derfor skjer neste kontroll av `ready` under samme lock.
+
+På signaler-siden er et vanlig, ryddig mønster:
+
+```c
+pthread_mutex_lock(&lock);
+ready = 1;
+pthread_cond_signal(&cv);
+pthread_mutex_unlock(&lock);
+```
+
+Det er oppdateringen av `ready` som gjør predicaten sann. Signaleringen gir en waiter mulighet til å sjekke den på nytt. POSIX krever ikke generelt at caller holder mutexen for å kalle `pthread_cond_signal()`, men mønsteret ovenfor gjør sammenhengen mellom state-endring og notification tydelig.
+
+### Why while Instead of if?
+
+Condition variables i POSIX bruker et mønster der en vekket thread må konkurrere om mutexen på nytt (Mesa-style semantics). En annen thread kan rekke å konsumere ressursen før den vekkede threaden får locken. Dessuten kan `pthread_cond_wait()` returnere uten at predicaten har blitt sann, en såkalt `spurious wakeup`.
+
+```text
+Consumer                  Producer
+lock
+count == 0
+cond_wait -> releases lock
+                          lock
+                          count = 1
+                          signal
+                          unlock
+reacquire lock
+check count again
+consume if available
+unlock
+```
+
+Hvis signaleren kommer først, er det heller ikke et problem når vi bruker en predicate korrekt: waiter tar locken, ser at betingelsen allerede er sann og trenger ikke vente. Condition variable-en er `memoryless`, men shared state husker endringen. Et signal uten noen ventende thread lagres ikke for senere bruk.
+
+### Complete Example: Waiting for Data
+
+Lagre som `condition_ready.c`. Dette er en egen demonstrasjon av mønsteret fra pensumets Condition Variables og synchronization exercises, §4.
+
+```c
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
+static int ready = 0;
+static int value = 0;
+
+static void check(int rc)
+{
+    if (rc != 0) {
+        fprintf(stderr, "pthread: %s\n", strerror(rc));
+        exit(EXIT_FAILURE);
+    }
+}
+
+static void *consumer(void *arg)
+{
+    (void)arg;
+    check(pthread_mutex_lock(&lock));
+    while (!ready) {
+        check(pthread_cond_wait(&changed, &lock));
+    }
+    printf("Received: %d\n", value);
+    check(pthread_mutex_unlock(&lock));
+    return NULL;
+}
+
+static void *producer(void *arg)
+{
+    (void)arg;
+    check(pthread_mutex_lock(&lock));
+    value = 42;
+    ready = 1;
+    puts("Data ready");
+    check(pthread_cond_signal(&changed));
+    check(pthread_mutex_unlock(&lock));
+    return NULL;
+}
+
+int main(void)
+{
+    pthread_t c, p;
+    check(pthread_create(&c, NULL, consumer, NULL));
+    check(pthread_create(&p, NULL, producer, NULL));
+    check(pthread_join(c, NULL));
+    check(pthread_join(p, NULL));
+    check(pthread_cond_destroy(&changed));
+    check(pthread_mutex_destroy(&lock));
+    return EXIT_SUCCESS;
+}
+```
+
+```text
+Data ready
+Received: 42
+```
+
+Det spiller ingen rolle hvilken worker som starter først. Hvis consumer kommer først, venter den. Hvis producer kommer først, blir `ready` satt til `1`, og consumer hopper over wait-loopen. `value` og `ready` beskyttes av samme mutex, slik at consumer ikke kan observere en delvis state-endring.
+
+### Signal vs. Broadcast
+
+Bruk normalt `signal()` når én state-endring gjør at én waiter kan fortsette, for eksempel når én ny item legges i en queue der alle consumers venter på samme predicate. `broadcast()` er nyttig når flere kan fortsette, eller når waiters har ulike predicates og alle bør sjekke om deres betingelse er oppfylt. Broadcast garanterer ikke at alle får fortsette: hver må ta mutexen og sjekke sin predicate.
+
+En blocking bounded queue bruker ofte to condition variables: `not_empty` og `not_full`. Da trenger vi ikke vekke consumers når det bare blir en ledig plass, eller producers når det bare legges inn data. Begge predicates beskyttes av queueens mutex.
+
+---
+
+## Semaphores {.semantic-numbered}
+
+En `semaphore` har en teller som representerer tilgjengelige enheter eller mottatte notifications. I pensumboka brukes ofte `P()` og `V()`; i POSIX C bruker vi `sem_wait()` og `sem_post()` fra `<semaphore.h>`.
+
+| Function | Formål |
+|---|---|
+| `sem_init(&s, 0, value)` | Initialiser en unnamed semaphore delt mellom threads i samme process |
+| `sem_wait(&s)` | Reserver én enhet; blokker hvis ingen finnes |
+| `sem_trywait(&s)` | Forsøk å reservere uten blocking; `EAGAIN` hvis ingen er tilgjengelige |
+| `sem_post(&s)` | Frigi eller legge til én enhet; kan vekke en waiter |
+| `sem_destroy(&s)` | Rydd opp når ingen bruker eller venter på semaphoren |
+
+Det andre argumentet til `sem_init()` er `pshared`. Verdien `0` brukes for threads i samme process. En process-shared semaphore krever en ikke-null verdi og at objektet faktisk ligger i shared memory. Her bruker vi kun threads.
+
+I motsetning til pthread mutex- og condition-variable-funksjonene returnerer disse semaphore-funksjonene `-1` ved feil og setter `errno`. Ved `sem_wait()` kan `errno == EINTR` bety at ventingen ble avbrutt av et signal. Da kan vi normalt prøve igjen.
+
+### Initial Value and Ownership
+
+| Initial value | Typisk bruk |
+|---:|---|
+| 0 | Event signaling: vent til en annen thread har gjort noe |
+| 1 | Mutual exclusion, dersom alle bruker wait og post i korrekt balanse |
+| N | Counting semaphore: opptil N samtidige reservasjoner |
+
+En semaphore initialisert til `1` kan brukes til mutual exclusion. Men den har ikke mutexens ownership: en annen thread kan kalle `sem_post()`, og telleren kan bli større enn `1` dersom programmet poster for mange ganger. Bruk vanligvis mutex når hensikten bare er å beskytte shared state.
+
+### Event Signaling
+
+Lagre som `semaphore_ready.c`. Her må main vente på at worker publiserer en verdi. Semaphore-operasjonene koordinerer både rekkefølge og synlighet av denne oppdateringen.
+
+```c
+#include <errno.h>
+#include <pthread.h>
+#include <semaphore.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static sem_t ready;
+static int value;
+
+static void check(int rc)
+{
+    if (rc != 0) {
+        fprintf(stderr, "pthread: %s\n", strerror(rc));
+        exit(EXIT_FAILURE);
+    }
+}
+
+static void wait_sem(sem_t *s)
+{
+    while (sem_wait(s) == -1) {
+        if (errno != EINTR) {
+            perror("sem_wait");
+            exit(EXIT_FAILURE);
+        }
+    }
+}
+
+static void *worker(void *arg)
+{
+    (void)arg;
+    value = 42;
+    if (sem_post(&ready) == -1) {
+        perror("sem_post");
+        exit(EXIT_FAILURE);
+    }
+    return NULL;
+}
+
+int main(void)
+{
+    pthread_t t;
+    if (sem_init(&ready, 0, 0) == -1) {
+        perror("sem_init");
+        return EXIT_FAILURE;
+    }
+    check(pthread_create(&t, NULL, worker, NULL));
+    wait_sem(&ready);
+    printf("Value: %d\n", value);
+    check(pthread_join(t, NULL));
+    if (sem_destroy(&ready) == -1) {
+        perror("sem_destroy");
+        return EXIT_FAILURE;
+    }
+    return EXIT_SUCCESS;
+}
+```
+
+```text
+Value: 42
+```
+
+Hvis worker poster først, blir telleren `1`, og main kan senere reservere denne enheten. Hvis main venter først, blokkerer den frem til worker poster. Worker skriver `value` før post og endrer ikke verdien igjen; main leser etter en vellykket wait. Det trengs derfor ikke en ekstra mutex for akkurat denne engangsoverføringen. Semaphore-signalet betyr likevel ikke at worker allerede har terminert, så main joiner fortsatt threaden før opprydding.
+
+---
+
+## Producer-Consumer with a Bounded Buffer {.semantic-numbered}
+
+En `bounded buffer` er en queue med fast capacity. Producer må vente dersom bufferet er fullt, og consumer må vente dersom det er tomt. Samtidig må queueens indices og innhold oppdateres konsistent.
+
+Vi kan bruke tre synchronization objects: en counting semaphore for ledige plasser, en for tilgjengelige items og en mutex for selve queueen. Pensum viser også en variant med tre semaphores, der mutexen erstattes av en semaphore initialisert til `1`. Her bruker vi en POSIX mutex for å få tydelig ownership.
+
+| Object | Initial value / state | Betydning |
+|---|---|---|
+| `empty_slots` | `CAPACITY` | Antall ledige, ikke-reserverte plasser |
+| `full_slots` | `0` | Antall publiserte, ikke-reserverte items |
+| `lock` | Unlocked | Beskytter buffer og indices |
+
+```text
+Producer                       Consumer
+wait(empty_slots)              wait(full_slots)
+lock(queue)                    lock(queue)
+  insert item                    remove item
+unlock(queue)                  unlock(queue)
+post(full_slots)               post(empty_slots)
+```
+
+Legg merke til rekkefølgen: Vi reserverer en plass eller item før vi tar mutexen. Hvis producer holder mutexen mens den venter på en ledig plass, kan consumer ikke ta mutexen for å fjerne et item. Da kan begge bli stående. Semaphorene teller reservasjoner, så summen av tellerne trenger ikke være lik capacity midt i en operasjon; det kan også finnes reserverte plasser eller items under behandling.
+
+### Complete Example: Semaphore Bounded Buffer
+
+Lagre som `bounded_buffer.c`. Her sender én producer heltallene 1–10 til én consumer gjennom en ring buffer med capacity 3. Begge vet hvor mange items som skal overføres, slik at vi ikke trenger et ekstra shutdown protocol. Samme locking pattern kan brukes med flere producers og consumers, men da må termination og antall items koordineres.
+
+```c
+#include <errno.h>
+#include <pthread.h>
+#include <semaphore.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define CAPACITY 3
+#define ITEMS 10
+
+static int buffer[CAPACITY];
+static size_t in = 0, out = 0;
+static sem_t empty_slots, full_slots;
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void check(int rc)
+{
+    if (rc != 0) {
+        fprintf(stderr, "pthread: %s\n", strerror(rc));
+        exit(EXIT_FAILURE);
+    }
+}
+
+static void check_sem(int rc, const char *name)
+{
+    if (rc == -1) {
+        perror(name);
+        exit(EXIT_FAILURE);
+    }
+}
+
+static void wait_sem(sem_t *s)
+{
+    while (sem_wait(s) == -1) {
+        if (errno != EINTR) {
+            perror("sem_wait");
+            exit(EXIT_FAILURE);
+        }
+    }
+}
+
+static void put(int value)
+{
+    wait_sem(&empty_slots);
+    check(pthread_mutex_lock(&lock));
+    buffer[in] = value;
+    in = (in + 1) % CAPACITY;
+    check(pthread_mutex_unlock(&lock));
+    check_sem(sem_post(&full_slots), "sem_post");
+}
+
+static int get(void)
+{
+    wait_sem(&full_slots);
+    check(pthread_mutex_lock(&lock));
+    int value = buffer[out];
+    out = (out + 1) % CAPACITY;
+    check(pthread_mutex_unlock(&lock));
+    check_sem(sem_post(&empty_slots), "sem_post");
+    return value;
+}
+
+static void *producer(void *arg)
+{
+    (void)arg;
+    for (int i = 1; i <= ITEMS; i++) {
+        put(i);
+    }
+    return NULL;
+}
+
+static void *consumer(void *arg)
+{
+    (void)arg;
+    int sum = 0;
+    for (int i = 0; i < ITEMS; i++) {
+        int value = get();
+        printf("Received %d\n", value);
+        sum += value;
+    }
+    printf("Sum: %d\n", sum);
+    return NULL;
+}
+
+int main(void)
+{
+    pthread_t p, c;
+    check_sem(sem_init(&empty_slots, 0, CAPACITY), "sem_init");
+    check_sem(sem_init(&full_slots, 0, 0), "sem_init");
+    check(pthread_create(&p, NULL, producer, NULL));
+    check(pthread_create(&c, NULL, consumer, NULL));
+    check(pthread_join(p, NULL));
+    check(pthread_join(c, NULL));
+    check_sem(sem_destroy(&empty_slots), "sem_destroy");
+    check_sem(sem_destroy(&full_slots), "sem_destroy");
+    check(pthread_mutex_destroy(&lock));
+    return EXIT_SUCCESS;
+}
+```
+
+```text
+Received 1
+Received 2
+Received 3
+Received 4
+Received 5
+Received 6
+Received 7
+Received 8
+Received 9
+Received 10
+Sum: 55
+```
+
+`in` peker på neste posisjon producer skal skrive til, mens `out` peker på neste posisjon consumer skal lese fra. Modulo gjør at begge går tilbake til indeks 0 etter siste posisjon. En vellykket `sem_wait(&empty_slots)` reserverer en plass. Producer setter inn data og poster på `full_slots` når item er klart. Consumer gjør det motsatte og gir plassen tilbake etter lesing.
+
+### Alternative: Mutex and Condition Variables
+
+Samme bounded buffer kan implementeres med `count`, én mutex og to condition variables. Følgende fragmenter viser selve operasjonene; de forutsetter at buffer, indices, `count` og synchronization objects er initialisert. Returverdikontroll er utelatt kun i fragmentene.
+
+```c
+// put(value)
+pthread_mutex_lock(&lock);
+while (count == CAPACITY) {
+    pthread_cond_wait(&not_full, &lock);
+}
+buffer[in] = value;
+in = (in + 1) % CAPACITY;
+count++;
+pthread_cond_signal(&not_empty);
+pthread_mutex_unlock(&lock);
+```
+
+```c
+// get()
+pthread_mutex_lock(&lock);
+while (count == 0) {
+    pthread_cond_wait(&not_empty, &lock);
+}
+int value = buffer[out];
+out = (out + 1) % CAPACITY;
+count--;
+pthread_cond_signal(&not_full);
+pthread_mutex_unlock(&lock);
+return value;
+```
+
+Her er `0 <= count <= CAPACITY` en invariant som skal gjelde ved hver fullførte queue-operasjon. I semaphore-versjonen ligger resource accounting i semaphorene, mens denne versjonen har en eksplisitt `count`. I begge designene beskytter mutexen queueens shared state.
+
+### Comparing Synchronization Mechanisms
+
+| | Mutex | Condition variable | Semaphore |
+|---|---|---|---|
+| Primary purpose | Mutual exclusion | Vente på predicate | Reservasjon eller notification |
+| Ownership | Ja | Nei | Nei |
+| Husker signal uten waiters | Ikke relevant | Nei | Ja, som tellerverdi |
+| Waiting pattern | Lock / unlock | Mutex + while + wait | Wait / post |
+| Typical example | Shared counter | Queue not empty | N ledige ressurser |
+
+Bruk mekanismen som best uttrykker hva programmet trenger. En semaphore kan uttrykke både en lock og event signaling, men det er lettere å se hensikten i koden når mutual exclusion og condition waiting er separate mekanismer.
+
+---
+
+## Deadlocks in C {.semantic-numbered}
+
+En `deadlock` oppstår når en gruppe threads venter på hverandre slik at ingen av dem kan fortsette. Pensumets fire nødvendige conditions er mutual exclusion, hold and wait (wait while holding), no preemption av ressursene og circular wait. Alle fire må kunne oppstå for at en deadlock av denne typen skal være mulig.
+
+### Lock Ordering
+
+Dette er et bevisst ufullstendig og feilaktig kodefragment, ikke et program som bør kjøres. Anta at to threads bruker to mutexes `a` og `b`:
+
+```text
+Thread A                     Thread B
+lock(a)                      lock(b)
+lock(b) -> waits             lock(a) -> waits
+```
+
+Hvis begge rekker å ta hver sin første lock før de forsøker å ta neste, har vi en circular wait. Det betyr ikke at programmet nødvendigvis deadlocker i hver kjøring. Å teste programmet mange ganger uten å se deadlock er ikke et bevis på korrekthet.
+
+En vanlig løsning er `global lock ordering`: alle code paths som trenger begge locks, må ta dem i samme rekkefølge. Vi kan for eksempel alltid ta `a` før `b` og slippe dem i omvendt rekkefølge.
+
+Lagre som `lock_order.c`. Her flytter to threads verdier i motsatt retning mellom to accounts, men begge bruker samme lock order.
+
+```c
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static pthread_mutex_t a_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t b_lock = PTHREAD_MUTEX_INITIALIZER;
+static int a = 100, b = 100;
+
+static void check(int rc)
+{
+    if (rc != 0) {
+        fprintf(stderr, "pthread: %s\n", strerror(rc));
+        exit(EXIT_FAILURE);
+    }
+}
+
+static void *transfer(void *arg)
+{
+    int delta = *(int *)arg;
+    for (int i = 0; i < 50; i++) {
+        check(pthread_mutex_lock(&a_lock));
+        check(pthread_mutex_lock(&b_lock));
+        a -= delta;
+        b += delta;
+        check(pthread_mutex_unlock(&b_lock));
+        check(pthread_mutex_unlock(&a_lock));
+    }
+    return NULL;
+}
+
+int main(void)
+{
+    pthread_t t1, t2;
+    int forward = 1, backward = -1;
+    check(pthread_create(&t1, NULL, transfer, &forward));
+    check(pthread_create(&t2, NULL, transfer, &backward));
+    check(pthread_join(t1, NULL));
+    check(pthread_join(t2, NULL));
+    printf("a = %d, b = %d, total = %d\n", a, b, a + b);
+    check(pthread_mutex_destroy(&b_lock));
+    check(pthread_mutex_destroy(&a_lock));
+    return EXIT_SUCCESS;
+}
+```
+
+```text
+a = 100, b = 100, total = 200
+```
+
+Begge threads trenger tilgang til begge accounts, men ingen kan holde `b_lock` mens den forsøker å ta `a_lock`. Derfor oppstår ikke circular wait mellom disse to locks. I et så lite program ville én felles mutex ofte vært enklere. Eksempelet illustrerer hvorfor en global order er viktig i større programmer med flere shared objects.
+
+En annen vanlig deadlock kommer av å vente på en endring mens man holder en lock som en annen thread trenger for å gjøre endringen. Dette kan oppstå med `pthread_join()`, en semaphore eller en egen polling-loop. `pthread_cond_wait()` er spesielt designet for å kunne vente og slippe den tilhørende mutexen atomisk.
+
+### Safety and Liveness
+
+`Safety` betyr at noe galt ikke skjer, for eksempel at to threads oppdaterer samme critical section uten beskyttelse. `Liveness` betyr at programmet kan gjøre progress, for eksempel at en thread som venter på en ressurs faktisk kan komme videre. En lock kan beskytte data korrekt samtidig som feil locking order gjør programmet deadlocked. `Starvation` betyr at en thread blir utsatt gjentatte ganger selv om andre fortsetter; det er ikke det samme som deadlock. Vanlige POSIX mutexes garanterer ikke generell FIFO fairness.
+
+---
+
+## Reasoning About Synchronization on the Exam {.semantic-numbered}
+
+Eksamen H2025, oppgave 21 (8 poeng), viser to threads, A og B, med hver sin mutex, condition variable og ready-flag. A setter `ready_A`, signaliserer B og venter deretter på `ready_B`. B venter på `ready_A`, utfører sine operasjoner og setter til slutt `ready_B`. Den viktige analysen er å finne hvilke prints som nødvendigvis må skje før andre prints.
+
+Når du leser slik kode, begynn med å identifisere shared state og hvilken mutex som beskytter hvert flagg. Følg deretter hver thread frem til den eventuelt blokkerer i en lock eller wait. Når en thread signaliserer en condition variable, må du fortsatt se etter når den frigjør mutexen: den vekkede threaden kan ikke returnere fra wait før den har tatt mutexen igjen.
+
+Oppgaven antar uttrykkelig at B blir scheduled først ved hjelp av `usleep(1000)`. For eksamensanalysen følger man denne oppgitte startantakelsen (og normalt ingen ekstra spurious wakeups). I ekte POSIX-programmer garanterer ikke en sleep at en annen thread når et bestemt punkt. Dersom en bestemt startrekkefølge er nødvendig for korrekthet, må den sikres med en predicate, semaphore eller annen synchronization. Ikke legg inn sleep for å skjule en race condition.
+
+Husk også at join order ikke bestemmer execution order mellom workers. Et program kan gi et deterministisk sluttresultat uten at alle linjer skrives i samme rekkefølge. Skille mellom constraints som koden garanterer, og rekkefølger som bare er mulige.
+
+### Exam Relevance
+
+Studieguiden nevner korrekt bruk av locks, semaphores og condition variables uten deadlocks som en eksplisitt forventning. H2023 oppgave 12 (10 poeng) tester minimum critical section og plassering av lock. H2025 oppgave 5 tester semaphore som lock, og oppgave 21 tester mutexes og condition variables i en execution trace.
+
+Du bør selvstendig kunne skrive et enkelt program som oppretter og joiner threads, beskytter shared updates med en mutex, initialiserer og bruker en semaphore, og venter på en predicate med `pthread_cond_wait()` i en while-loop. Du bør også kunne forklare hvorfor en gitt synchronization protocol kan føre til data race, lost wakeup eller deadlock. Fullstendig bounded buffer er en nyttig kombinasjon av disse ferdighetene; de større eksemplene og detaljene om `trylock()`, `EINTR` og dynamisk initialisering er pedagogiske tillegg, ikke påstander om et separat offisielt eksamenskrav.
+
+### Practical Compilation and Debugging
+
+Alle komplette programmer i dette kapittelet kan kompileres med Linux/GCC:
+
+```bash
+gcc -std=c11 -Wall -Wextra -Werror -pedantic -pthread program.c -o program
+./program
+```
+
+Som supplement kan ThreadSanitizer bidra til å finne data races dersom compiler og runtime støtter den:
+
+```bash
+gcc -g -O1 -fsanitize=thread -pthread program.c -o program-tsan
+./program-tsan
+```
+
+En sanitizer kan oppdage feil som skjer i en konkret kjøring, men beviser ikke at en synchronization protocol er korrekt. Bruk også code review: sjekk shared objects, access paths, lock ownership, predicates og lock ordering.
+
+---
+
+## Sources
+
+- `C Programming Exam Study Guide.rtf` – krav om korrekt pthread- og synchronization-bruk.
+- `pensum-idatt2202-clean.txt`, `07-synchronization/`: `01-synchronization-challenges.qmd`, `03-locks-mutual-exclusion.qmd`, `04-condition-variables.qmd`, `08-semaphores.qmd`, `09-synchronization-practical.qmd`.
+- Samme hovedkilde, `08-advanced-synchronization-and-deadlocks/`: `05-deadlock-fundamentals.qmd` og `06-deadlock-prevention.qmd`.
+- `synchronisation-exercises (1).pdf`, §§1–5 – lock, balance, data races, condition variables og semaphores. De separate Canvas-filene `no-mutex.c`, `mutex.c`, `cond.c`, `sem.c` og `sem2.c` er ikke tilgjengelige som egne kildefiler; demonstrasjonene her er egenproduserte basert på mekanismene i oppgavetekstene og hovedpensum.
+- `03-synchronisation-solution.pdf`, oppgave 2–5 – critical region, busy waiting, race conditions og spinlocks.
+- `exam-h2023-solutions.pdf.pdf`, oppgave 12 – minimum critical section og mutex.
+- `idatt2202-exam-h2025-suggested-solution.pdf`, oppgave 5 og 21 – semaphore initial value og synchronization trace.
+
+Kodeeksemplene er pedagogiske demonstrasjoner, ikke ordrette gjengivelser av eksamensfasit. Presiseringer om C data races, POSIX return values, signalering og mutex types er supplerende faglige forklaringer. Avanserte lock-algoritmer som MCS og RCU, samt Banker's algorithm, hører til den separate OS-teorien og implementeres ikke i dette C-kapittelet.

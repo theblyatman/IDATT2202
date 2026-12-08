@@ -1,0 +1,679 @@
+---
+title: "C Fundamentals - Practical"
+toc-depth: 3
+---
+
+## Overview
+
+Dette heftet samler praktiske oppgaver fra de ni foregående kapitlene i C Fundamentals. Målet er å bli trygg nok på C til å kunne skrive egne programmer og forstå ukjent kode før vi begynner med system programming. Oppgavene går fra korte syntaksoppgaver til kombinasjoner av pointers, dynamisk minne, structs, standard I/O og command-line arguments.
+
+Alle besvarelser skal ligge i **egne `.c`-filer**. For oppgaver om kodeforståelse skriver du prediksjonen og begrunnelsen i en C-comment i besvarelsesfilen, før du kompilerer og tester. For rene forklaringsoppgaver holder det med comments og en tom, gyldig `main()` der det er nødvendig. Det følger ikke med løsningsfiler eller fasit.
+
+| Markering | Betydning |
+|---|---|
+| Original | Oppgavens faglige krav er beholdt fra en prosjektkilde; leveranseformatet er tilpasset heftet. |
+| Modified | En oppgave eller et kodeeksempel fra en kilde er bearbeidet, avgrenset eller utvidet. |
+| New | Egenprodusert oppgave på tilsvarende nivå eller som nødvendig forkunnskap. |
+
+### Working Environment
+
+Opprett en egen mappe for besvarelsene ved siden av notatene, eksempelvis `c-fundamentals-exercises/`. Hver fil skal være et selvstendig program, bortsett fra oppgaver som eksplisitt ber om flere filer. Bruk Linux og GCC:
+
+```bash
+mkdir -p c-fundamentals-exercises
+cd c-fundamentals-exercises
+gcc -std=c11 -Wall -Wextra -pedantic 01-hello.c -o 01-hello
+./01-hello
+```
+
+Bruk samme mønster for resten av filene. Under debugging kan du legge til `-g -O0`. Oppgaver med bevisst feilaktig kode skal først analyseres; ikke kjør kode med undefined behaviour. Feil skal rettes før du prøver den korrigerte versjonen. Bruk `man 3 printf`, `man 3 malloc` og tilsvarende manualsider ved behov, med mindre du trener på å løse oppgavene uten hjelpemidler.
+
+Med mindre annet er angitt, kan du anta vanlige tekstlinjer uten innebygde nullbytes, ASCII-input i oppgaver om individuelle tegn, og tall innenfor de oppgitte verdiområdene. Ved ugyldig input i oppgaver som krever validering, skriv en forklarende feilmelding til `stderr`, avslutt med non-zero exit status, og unngå å skrive normal output. I allokeringsoppgaver skal du kontrollere allokering og frigjøre memory på alle relevante avslutningsveier. Eksemplene viser testkrav, ikke komplette tester eller løsninger.
+
+| Part | Exercises | Main focus |
+|---|---:|---|
+| 1 – Basic C | 01–06 | Compilation, types, operators, functions |
+| 2 – Arrays and strings | 07–11 | Array bounds, strings, buffers |
+| 3 – Pointers | 12–16 | Dereferencing, arguments, generic pointers |
+| 4 – Memory management | 17–21 | Storage duration, heap, allocation |
+| 5 – Structs and callbacks | 22–25 | Structs, typedef, function pointers |
+| 6 – Standard I/O and arguments | 26–30 | Input, output, conversion, CLI |
+| 7 – Exam practice | 31–34 | Original exam tasks and integration |
+
+## Part 1 - Basic C
+
+### Exercise 01 - Hello, GCC {.semantic-exercise}
+
+*New · Fundamentals 01 · File: `01-hello.c`*
+
+Write a complete C program that prints the following two lines to standard output, then exits successfully.
+
+```text
+Hello, C!
+IDATT2202
+```
+
+Kompiler og kjør programmet. Skriv en kort comment om rollen til `main()`, header files og exit status.
+
+### Exercise 02 - Compilation Pipeline {.semantic-exercise}
+
+*Modified · Kernel exercises, part 1, §1.1–1.3 (`kernel-exercises-3.pdf`), og OBL1 §3 · File: `02-compilation.c`*
+
+Skriv et lite program som har en macro for en heltallskonstant, en global heltallsvariabel, en lokal heltallsvariabel og en utskrift som bruker alle tre. Bruk preprocessing, compilation, assembly og linking som separate steg.
+
+```bash
+gcc -E 02-compilation.c -o 02-compilation.i
+gcc -S 02-compilation.i -o 02-compilation.s
+gcc -c 02-compilation.s -o 02-compilation.o
+gcc 02-compilation.o -o 02-compilation
+./02-compilation
+nm 02-compilation.o
+size 02-compilation
+objdump -f 02-compilation
+```
+
+Besvar i en comment: Hva inneholder hver av de fire genererte filene? Hva viser `nm` om symbolene som ikke er definert i object-filen? Hva viser `size` og `objdump -f`? Trenger CPU-en kildekoden når executable-filen kjøres? Du trenger ikke å tolke assembly-instruksjonene.
+
+### Exercise 03 - Compiler Diagnostics {.semantic-exercise}
+
+*New · Fundamentals 01–02 · File: `03-diagnostics.c`*
+
+Følgende kode er bevisst feilaktig. Finn og rett feilene uten å endre formålet: programmet skal skrive tallet 7 som heltall og avslutte vellykket.
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int n = 7
+    printf("%s\n", n);
+    return 0;
+}
+```
+
+Kompiler først for å observere diagnostics (ikke kjør den feilaktige koden). Skriv i en comment hvilke feil GCC rapporterte, og hvorfor de oppstår. Test den korrigerte versjonen med warnings aktivert. Kompiler deretter med `-g -O0`, start GDB, sett et breakpoint ved `main`, gå frem til `n` er initialisert og inspiser verdien. Noter hvilke debugger commands du brukte. Dersom GDB ikke er tilgjengelig, kan denne delen utelates.
+
+### Exercise 04 - Types and Arithmetic {.semantic-exercise}
+
+*New · Fundamentals 02 · File: `04-arithmetic.c`*
+
+Predict the output of the following program before running it. Explain the type conversions and differences between the divisions in a comment.
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int a = 17, b = 5;
+    printf("%d\n", a / b);
+    printf("%.2f\n", (double)a / b);
+    printf("%d\n", a % b);
+    printf("%d\n", a > b && b != 0);
+    return 0;
+}
+```
+
+Utvid deretter programmet slik at det skriver størrelsen på `char`, `int`, `long`, `double` og `size_t` i bytes. Angi hvilke observerte størrelser som kan variere mellom plattformer.
+
+### Exercise 05 - Bit Flags {.semantic-exercise}
+
+*New · Fundamentals 02; inspirert av flags i File System API i hovedkilden · File: `05-flags.c`*
+
+Bruk tre uavhengige flags med verdiene `1u`, `2u` og `4u` for henholdsvis READ, WRITE og EXECUTE. Lag en `unsigned int` som starter med READ og EXECUTE aktivert. Skriv ut om hver rettighet er aktivert, aktiver WRITE, fjern EXECUTE og skriv ut tilstanden på nytt. Bruk bitwise operators, ikke logiske operators eller separate boolean-variabler.
+
+```text
+Initial: read=1 write=0 execute=1
+Final: read=1 write=1 execute=0
+```
+
+Dette er en simulert bitmask, ikke faktiske permissions på en Linux-fil.
+
+### Exercise 06 - Functions and Control Flow {.semantic-exercise}
+
+*New · Fundamentals 03 · File: `06-functions.c`*
+
+Implementer funksjonene med følgende signatures:
+
+```c
+int sum_to(int n);
+int count_even(int n);
+int max_of_three(int a, int b, int c);
+```
+
+De to første funksjonene skal behandle heltallene fra 1 til `n`, inkludert `n`. Anta `0 <= n <= 1000`. For `n = 0` skal begge returnere 0. Den siste funksjonen skal returnere største verdi, også ved like eller negative tall. Plasser definitions etter `main()` og bruk prototypes. Test med minst tre verdier for hver funksjon, inkludert grensetilfellene. For `n = 5` forventes sum 15 og antall partall 2.
+
+Som en kort utvidelse: implementer `int sum_recursive(int n)` for `0 <= n <= 100` og sammenlign resultatet med `sum_to()`. Forklar base case og hvilke funksjonskall som må returnere før `main()` får resultatet.
+
+## Part 2 - Arrays and Strings
+
+### Exercise 07 - Array Statistics {.semantic-exercise}
+
+*New · Fundamentals 03–04 · File: `07-array-stats.c`*
+
+Bruk arrayen `{8, -3, 12, 0, 5}`. Skriv funksjoner som mottar en array og antall elementer og returnerer henholdsvis sum, minimum, maksimum og gjennomsnitt. Anta 1–100 elementer med verdi mellom -1000 og 1000. Gjennomsnittet skal ha typen `double`. Beregn antall elementer i `main()` ut fra arrayens størrelse, ikke en hardkodet lengde.
+
+```text
+Sum: 22
+Min: -3
+Max: 12
+Average: 4.40
+```
+
+Test også en array med ett element og en med bare negative verdier.
+
+### Exercise 08 - Array Bounds and Reversal {.semantic-exercise}
+
+*New · Fundamentals 04 · File: `08-reverse-array.c`*
+
+Implementer `void reverse(int values[], size_t n)` som reverserer arrayen på stedet, uten å allokere en ny array. Test `{1, 2, 3, 4, 5}` og `{1, 2, 3, 4}`, én verdi og `n = 0` (bruk en eksisterende array som ikke skal endres i siste test). Skriv ut arrayen før og etter. Forklar i en comment hvorfor `values[n]` ikke er et gyldig element ved lengde `n`.
+
+### Exercise 09 - String Representation {.semantic-exercise}
+
+*New · Fundamentals 04 · File: `09-string-layout.c`*
+
+Undersøk følgende kode. Forutsi de to utskriftene og tegn den logiske representasjonen av arrayene i en comment, inkludert terminator og eventuelle ubrukte bytes.
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+int main(void) {
+    char a[] = "C";
+    char b[8] = "OS";
+    printf("%zu %zu\n", sizeof a, strlen(a));
+    printf("%zu %zu\n", sizeof b, strlen(b));
+    return 0;
+}
+```
+
+Utvid programmet slik at det endrer første tegn i `b` til `'A'` og skriver ut resultatet. Forklar forskjellen mellom `sizeof` og `strlen()` i dette eksemplet.
+
+### Exercise 10 - String Analysis {.semantic-exercise}
+
+*New · Fundamentals 04, 08 · File: `10-string-analysis.c`*
+
+Skriv et program som leser én tekstlinje fra `stdin`, fjerner avsluttende newline hvis den finnes, og teller antall bytes i stringen, antall ASCII-bokstaver `a` eller `A` og antall vanlige mellomrom. Bruk en buffer på 128 bytes. Anta maksimalt 126 bytes før newline; tom linje er gyldig. Håndter EOF før input som en feil.
+
+```text
+Input: An apple a day
+Length: 14
+A/a: 4
+Spaces: 3
+```
+
+`Input:` beskriver testinputen, og er ikke del av programmets output. Test også en tom linje.
+
+### Exercise 11 - Tokenizing a Command {.semantic-exercise}
+
+*Modified · Programming API exercises §2.5; eksamen 2025, oppg. 22 (kun command parsing) · File: `11-tokenize.c`*
+
+Write a program that reads one line and splits it into tokens separated by spaces or tabs. Print each token on its own line, preceded by its index starting at 0. Use `strtok()` and a writable character buffer. Store the tokens in an array of string pointers before printing them. A maximum of 16 tokens and 126 input bytes is allowed; reject a 17th token. Reserve one additional entry for a terminating `NULL`. Quotes and escaping do not need to be supported.
+
+Input:
+
+```text
+ls   -l /tmp
+```
+
+Output:
+
+```text
+0: ls
+1: -l
+2: /tmp
+```
+
+Test leading/trailing whitespace, empty lines and the token limit. Ikke kjør kommandoene; vi skal bare forstå argument parsing før shell-kapittelet.
+
+## Part 3 - Pointers
+
+### Exercise 12 - Addresses and Values {.semantic-exercise}
+
+*New · Fundamentals 05; inspirert av kernel exercises, part 1, §1.1 · File: `12-addresses.c`*
+
+Opprett en `int x = 42` og en pointer til `x`. Skriv ut verdien i `x`, adressen til `x`, verdien lagret i pointeren, adressen til selve pointeren, og verdien som leses ved dereferencing. Bruk korrekte format specifiers. Endre deretter `x` gjennom pointeren og vis at endringen er synlig gjennom begge uttrykkene. Tegn sammenhengen mellom objektene i en comment. Adressene vil variere mellom kjøringer.
+
+### Exercise 13 - Pointer Tracing {.semantic-exercise}
+
+*New · Fundamentals 05 · File: `13-pointer-tracing.c`*
+
+Predict all four integers printed by this program, and explain which objects the pointers point to after each assignment. Write your prediction as a comment before running it.
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int a = 4, b = 9;
+    int *p = &a;
+    int *q = p;
+    *q += 3;
+    q = &b;
+    *q = *p + 1;
+    printf("%d %d %d %d\n", a, b, *p, *q);
+    return 0;
+}
+```
+
+Forklar også hvorfor `q = &b` og `*q = *p + 1` har forskjellige konsekvenser.
+
+### Exercise 14 - Output Parameters {.semantic-exercise}
+
+*New · Fundamentals 03, 05 · File: `14-output-parameters.c`*
+
+Implementer følgende funksjoner:
+
+```c
+void swap(int *a, int *b);
+void quotient_remainder(int a, int b, int *quotient, int *remainder);
+```
+
+Anta at pointerne peker på gyldige `int`-objekter, at output-parametrene i den andre funksjonen peker på forskjellige objekter, og at `0 <= a <= 1000`, `1 <= b <= 1000`. Test `swap()` med 3 og 8, og divisjonsfunksjonen med 17 og 5. Skriv resultatene fra `main()`. Forklar hvorfor en funksjon som kun tar to `int`-verdier som parametere, ikke kan bytte variablene til caller direkte.
+
+### Exercise 15 - Pointer Arithmetic {.semantic-exercise}
+
+*New · Fundamentals 04–05 · File: `15-pointer-arithmetic.c`*
+
+Predict the output and explain the meaning of each pointer expression:
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int values[] = {10, 20, 30, 40};
+    int *p = values + 1;
+    printf("%d %d %d\n", *p, p[1], *(p - 1));
+    ++p;
+    printf("%d\n", *p);
+    return 0;
+}
+```
+
+Legg til en funksjon som summerer arrayen ved å iterere med pointers i stedet for indexing. Du kan bruke en one-past-the-end pointer som stoppgrense, men ikke dereference den. Test summen.
+
+### Exercise 16 - Generic and Double Pointers {.semantic-exercise}
+
+*New · Fundamentals 05 · File: `16-generic-pointers.c`*
+
+Implementer `void set_value(void *arg, int value)` som endrer et `int`-objekt via `arg`. Caller garanterer at `arg` peker på et gyldig `int`-objekt. Implementer også `void select_value(int **out, int *target)` som endrer callerens pointer slik at den peker på `target`.
+
+Test begge ved å opprette to heltall, endre det første gjennom `set_value()`, og deretter bruke `select_value()` til å velge det andre. Skriv ut verdiene og forklar forskjellen mellom `void *` og `int **`. Dette er en synkron demonstrasjon, ikke threading.
+
+## Part 4 - Memory Management
+
+### Exercise 17 - Memory Regions {.semantic-exercise}
+
+*Modified · OBL1 §2, oppg. 3; Quiz 02.1, spørsmål 3–4 · File: `17-memory-regions.c`*
+
+Følgende er en bearbeidet og typesikker variant av kodeeksemplet i OBL1:
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+int global_value = 42;
+static int zero_value;
+
+int main(void) {
+    int local_value = 1;
+    int *heap_ptr = malloc(sizeof *heap_ptr);
+    if (heap_ptr == NULL) {
+        return EXIT_FAILURE;
+    }
+    *heap_ptr = 2;
+    printf("global: %p\n", (void *)&global_value);
+    printf("zero: %p\n", (void *)&zero_value);
+    printf("local: %p\n", (void *)&local_value);
+    printf("pointer: %p\n", (void *)&heap_ptr);
+    printf("allocated: %p\n", (void *)heap_ptr);
+    free(heap_ptr);
+    return EXIT_SUCCESS;
+}
+```
+
+Klassifiser hver variabel og det dynamisk allokerte objektet etter storage duration og typisk memory region på Linux. Skill mellom pointeren og objektet den peker på. Kjør programmet tre ganger og sammenlign adressene. Hva kan du konkludere om adressene som vises, og hva kan du ikke konkludere om fysiske adresser? Bruk også `size` på executable-filen. Forklar om de observerte adresseverdiene alene beviser hvor objektene ligger.
+
+### Exercise 18 - Local and Static Variables {.semantic-exercise}
+
+*Modified · OBL1 §2, oppg. 3 · File: `18-storage-duration.c`*
+
+Predict the output of three successive calls to `visit()` before running the program.
+
+```c
+#include <stdio.h>
+
+static void visit(void) {
+    int local = 0;
+    static int persistent = 0;
+    ++local;
+    ++persistent;
+    printf("%d %d\n", local, persistent);
+}
+
+int main(void) {
+    visit();
+    visit();
+    visit();
+    return 0;
+}
+```
+
+Forklar forskjellen på scope, storage duration og lifetime for variablene. Endre deretter programmet slik at en ny funksjon kan lese en separat file-scope counter som oppdateres ved hvert besøk. Ikke bruk dynamisk allokering.
+
+### Exercise 19 - Dynamic Arrays with malloc() {.semantic-exercise}
+
+*New · Fundamentals 04–06 · File: `19-dynamic-array.c`*
+
+Les et antall `n` fra command line. Anta at det er en gyldig integer fra 1 til 1000, men kontroller argumentantallet. Alloker en array med `n` heltall på heap. Fyll den med kvadratene av tallene 1 til `n` og skriv ut verdiene med ett mellomrom mellom dem, ingen trailing space og en avsluttende newline. Frigjør arrayen før avslutning. Kontroller allokering.
+
+```text
+$ ./19-dynamic-array 5
+1 4 9 16 25
+```
+
+Test `n = 1` og `n = 1000`. Forklar i en comment hvor den lokale pointeren og den dynamiske arrayen normalt lagres.
+
+### Exercise 20 - calloc() and realloc() {.semantic-exercise}
+
+*New · Fundamentals 06 · File: `20-resize.c`*
+
+Alloker tre `int`-elementer med `calloc()` og skriv ut startverdiene. Sett elementene til 10, 20 og 30. Utvid allokeringen til fem elementer med `realloc()`, behold de tre gamle verdiene og initialiser de to nye til 40 og 50. Skriv ut alle fem og frigjør memory.
+
+```text
+0 0 0
+10 20 30 40 50
+```
+
+Programmet skal beholde muligheten til å frigjøre den opprinnelige allokeringen dersom `realloc()` feiler. Forklar hva som skjer med pointerne dersom allokeringen flyttes, og om de nye elementene automatisk får verdien 0.
+
+### Exercise 21 - Memory Error Review {.semantic-exercise}
+
+*New · Fundamentals 04–06; knyttet til security exercises §1 · File: `21-memory-errors.c`*
+
+Følgende program er bevisst feilaktig. Ikke kjør det. Finn alle memory-relaterte feil du kan identifisere, skriv forklaring i comments og lever en korrigert versjon som skriver `10 20 30` og newline.
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+int main(void) {
+    int *p = malloc(3);
+    for (int i = 0; i <= 3; ++i) {
+        p[i] = (i + 1) * 10;
+    }
+    free(p);
+    printf("%d %d %d\n", p[0], p[1], p[2]);
+    free(p);
+    return 0;
+}
+```
+
+Vurder allokert kapasitet, allokeringsfeil, array bounds, lifetime og frigjøring. Som en valgfri kontroll av den korrigerte koden kan du bruke GCC AddressSanitizer dersom det finnes i ditt utviklingsmiljø. Fravær av en sanitizer-feil beviser ikke at et program er feilfritt.
+
+## Part 5 - Structs and Callbacks
+
+### Exercise 22 - Structs and Member Access {.semantic-exercise}
+
+*New · Fundamentals 07 · File: `22-structs.c`*
+
+Definer en `struct Job` med tre members: `int id`, `int duration` og `int priority`. Opprett en job med verdiene 1, 20 og 3. Implementer en funksjon som mottar en pointer til jobben og endrer priority til 5. Implementer også en utskriftsfunksjon som mottar en pointer til `const struct Job`.
+
+```text
+Job 1: duration=20 priority=3
+Job 1: duration=20 priority=5
+```
+
+Bruk både `.` og `->` i programmet. Forklar hvorfor strukturen kan modifiseres gjennom én av funksjonene, men ikke gjennom den andre pointeren.
+
+### Exercise 23 - Arrays of Structs {.semantic-exercise}
+
+*New · Fundamentals 04, 07 · File: `23-job-array.c`*
+
+Lag et `typedef` for `struct Job` fra forrige oppgave. Opprett tre jobs med følgende verdier:
+
+| id | duration | priority |
+|---:|---:|---:|
+| 1 | 20 | 3 |
+| 2 | 10 | 1 |
+| 3 | 15 | 2 |
+
+Skriv en funksjon som mottar en array av jobs og antall elementer og returnerer en pointer til den jobben som har lavest duration. Ved lik duration velges første forekomst. Anta minst ett element. Skriv ut job ID og duration til jobben som blir valgt. Test også en array der to jobs har samme minste duration. Oppgaven er en enkel dataoperasjon; du skal ikke implementere en scheduler.
+
+### Exercise 24 - Packaging Function Arguments {.semantic-exercise}
+
+*Modified · Laboppgaven Threading a server program (`connection_params` og `handle_connection`) · File: `24-task-arguments.c`*
+
+Definer en `struct TaskArgs` med members `int id`, `int start` og `int end`. Implementer `void *worker(void *arg)` som mottar adressen til en gyldig `struct TaskArgs`, summerer heltallene fra start til end (inkludert begge), skriver ID og sum, og returnerer `NULL`. Anta `0 <= start <= end <= 1000`.
+
+Opprett to forskjellige TaskArgs-objekter på heap, kall `worker()` direkte for hvert objekt, og frigjør memory etterpå i `main()`. Du skal ikke opprette threads i denne oppgaven.
+
+| id | start | end | Expected output |
+|---:|---:|---:|---|
+| 1 | 1 | 5 | `Task 1: 15` |
+| 2 | 6 | 10 | `Task 2: 40` |
+
+Forklar i en comment hvordan `void *` kan brukes til å sende forskjellige typer objekter, og hvorfor det må finnes en avtale mellom caller og funksjon om den faktiske typen. Forklar også hvilken funksjon som eier memory i ditt program.
+
+### Exercise 25 - Function Pointers and Callbacks {.semantic-exercise}
+
+*New · Fundamentals 07; inspirert av eksamen 2023, oppg. 14 og Quiz 04, spørsmål 6 · File: `25-callbacks.c`*
+
+Implementer to funksjoner, `int add(int a, int b)` og `int subtract(int a, int b)`. Implementer deretter en funksjon som tar imot to integers og en function pointer, og returnerer resultatet av å kalle funksjonen pointeren refererer til. Test begge operasjonene med verdiene 8 og 3.
+
+```text
+Addition: 11
+Subtraction: 5
+```
+
+Bruk en function pointer med korrekt signature. Forklar i en comment forskjellen mellom å sende funksjonen `add` som argument og å sende resultatet av `add(8, 3)`. Anta små heltall slik at det ikke oppstår overflow.
+
+## Part 6 - Standard I/O and Command-Line Arguments
+
+### Exercise 26 - Standard Streams and Redirection {.semantic-exercise}
+
+*New · Fundamentals 08; Background, `04-redirection-pipes.qmd` · File: `26-streams.c`*
+
+Skriv et program som leser en tekstlinje fra `stdin`, fjerner avsluttende newline dersom den finnes, og skriver linjen til `stdout` med prefikset `Received: `. Skriv `Input processed` på en egen linje til `stderr` etter vellykket behandling. Anta maksimalt 80 bytes før newline. Håndter manglende input med feilmelding og non-zero exit status.
+
+Kjør disse kommandoene etter kompilering:
+
+```bash
+printf 'hello\n' | ./26-streams > out.txt 2> err.txt
+cat out.txt
+cat err.txt
+./26-streams < /dev/null
+```
+
+For første kjøring skal `out.txt` inneholde `Received: hello` og `err.txt` inneholde `Input processed`, begge med newline. Skriv en comment som forklarer hvilken stream og hvilken standard file descriptor hvert kall bruker, samt hvorfor de to meldingene havner i forskjellige filer.
+
+### Exercise 27 - Formatted Output and snprintf() {.semantic-exercise}
+
+*New · C Programming Exam Study Guide; Fundamentals 08 · File: `27-format-buffer.c`*
+
+Skriv en funksjon `int format_job(char *buffer, size_t capacity, int id, int priority)` som bruker `snprintf()` til å formatere `Job 12: priority=3` når ID er 12 og priority er 3. Returner 0 ved vellykket formatering uten truncation og 1 dersom formateringen feiler eller teksten ikke får plass. Anta at `buffer` peker på minst `capacity` skrivbare bytes og at `capacity > 0`.
+
+Test med en buffer på 32 bytes og en på 8 bytes. Skriv status for begge testene, og den formaterte stringen fra den vellykkede testen. Forklar hvorfor `snprintf()` sin return value ikke nødvendigvis er lik antallet bytes som faktisk ble skrevet i bufferet. Ikke skriv utenfor bufferet for å oppnå ønsket output.
+
+### Exercise 28 - Reading and Validating an Integer {.semantic-exercise}
+
+*New · Fundamentals 08–09; C Programming Exam Study Guide · File: `28-read-integer.c`*
+
+Les én linje fra `stdin` og konverter den til et heltall med `strtol()`. Godta en eventuell innledende whitespace, valgfritt fortegn og avsluttende whitespace; avvis tekst etter tallet og input uten et tall. Godta kun verdier fra -1000 til 1000. Anta linjer på maksimalt 80 bytes før newline. Ved gyldig input, skriv `Result: ` etterfulgt av tallets kvadrat og newline. Håndter konverteringsfeil, overflow og EOF.
+
+| Input | Expected result |
+|---|---|
+| `12` | `Result: 144` |
+| `-5` | `Result: 25` |
+| `0` | `Result: 0` |
+| `  +7  ` | `Result: 49` |
+| `12abc` | Error |
+| `1001` | Error |
+| `99999999999999999999999999999999` | Error |
+| Empty line / EOF | Error |
+
+Robust validering er ekstra C-trening. Den er ikke automatisk et krav i alle eksamensoppgaver.
+
+### Exercise 29 - Argument Inspector {.semantic-exercise}
+
+*New · Fundamentals 09 · File: `29-arguments.c`*
+
+Write a program that prints `argc` and every argument received through `argv`, including the program name. Put square brackets around each argument to make empty strings and spaces visible. Verify that `argv[argc]` is `NULL` and report the result without dereferencing it.
+
+```text
+$ ./29-arguments 3 "Hello world" ""
+argc = 4
+argv[0] = [./29-arguments]
+argv[1] = [3]
+argv[2] = [Hello world]
+argv[3] = []
+End marker: NULL
+```
+
+Test også uten ekstra argumenter og med `Hello world` uten quotes. Forklar forskjellen mellom `NULL` og en tom string, og hvem som deler opp command line før `main()` kjøres.
+
+### Exercise 30 - Print X Times {.semantic-exercise}
+
+*Original · OBL1 (`01-c-programmering-solution.pdf`), §1, oppg. 2 · File: `30-printx.c`*
+
+Write a C program that reads an integer X from the command line and reads a string from standard input. The program should print the given string X times on standard output and then exit.
+
+```text
+$ ./30-printx 3
+Enter a string: Peanut
+Peanut
+Peanut
+Peanut
+```
+
+For heftet kan du anta at X er et gyldig heltall fra 0 til 1000 og at inputlinjen har maksimalt 80 bytes før newline. Kontroller argumentantallet og at input faktisk ble lest. Skriv hver repetisjon på sin egen linje. Test X = 0, X = 1 og en string med mellomrom. Disse ekstra testkravene er presiseringer for øving, ikke et offisielt poengskjema fra OBL1.
+
+## Part 7 - Exam Practice
+
+De fire siste oppgavene kombinerer stoffet fra tidligere kapitler. Prøv først uten notater eller å kjøre eksempelkode. Deretter kan du kompilere, teste og rette besvarelsene. Oppgavene er ikke en hel prøveeksamen i IDATT2202: fork(), file I/O med POSIX, pthreads og synchronization kommer senere.
+
+### Exercise 31 - Process Stack and Heap {.semantic-exercise}
+
+*Original, med tilpasset leveranseformat · Eksamen H2023, oppg. 10 (`process.stack-heap`) · File: `31-stack-heap.c` · 10 poeng i originalen*
+
+Consider a process address space for the following questions.
+
+1. What is the stack used for? (3 pts)
+2. Write a snippet of C code that allocates an integer variable to the stack. Use not more than 2–3 lines of code. (2 pts)
+3. What is the heap used for? (3 pts)
+4. Write a snippet of C code that allocates a region of memory of size 256 bytes to the heap. Use not more than 2–3 lines of code. (2 pts)
+
+Skriv teorisvarene i comments og kodefragmentene separat i samme `.c`-fil. Hvis du vil gjøre dem kjørbare, kan du legge til nødvendig `main()`, headers, allokeringskontroll og frigjøring utenfor de korte fragmentene. Poengene er hentet fra eksamen; testkravene for den komplette filen er et tillegg i dette heftet.
+
+### Exercise 32 - Repeat Command-Line String {.semantic-exercise}
+
+*Original · Eksamen H2025, oppg. 23 (`process.args`) · File: `32-repeat.c` · 10 poeng i originalen*
+
+Write a C program that takes (1) a numeric argument N and (2) a string argument from the command line and prints the string N times to standard output.
+
+```text
+$ ./32-repeat 3 "String"
+StringStringString
+```
+
+Assume valid input. The string must be printed exactly N times, with no added spaces or newline characters. The original exam did not require error checking for full marks. Du kan anta at N er et ikke-negativt heltall som får plass i `int`.
+
+| Criterion from the suggested solution | Points |
+|---|---:|
+| Correct command-line argument handling | 4 |
+| Conversion of the numeric argument | 2 |
+| Correct output repetition | 4 |
+| Total | 10 |
+
+Etter at du har skrevet besvarelsen, test også `./32-repeat 2 "a b"` og `./32-repeat 0 "X"`. Sistnevnte skal ikke produsere output. Sammenlign med Exercise 30: kravene til input og output er forskjellige.
+
+### Exercise 33 - Safe Line Handling {.semantic-exercise}
+
+*Modified · Eksamen H2025, oppg. 19 (`sec.buffo`), og security exercises §1 · File: `33-safe-line.c`*
+
+Consider this deliberately unsafe C program from the exam. Do not compile or execute this version.
+
+```c
+#include <stdio.h>
+int main()
+{
+    char buff[32];
+    gets(buff);
+    printf("%s", buff);
+}
+```
+
+Identifiser den usikre funksjonen og forklar problemet i en comment. Skriv deretter et komplett C11-program som leser en tekstlinje trygt og skriver den til `stdout` uten å legge til en ekstra newline. Bruk samme bufferkapasitet på 32 bytes. Anta at gyldig input har maksimalt 30 bytes før newline. Håndter EOF før input, og sørg for at ingen input kan overskride bufferets kapasitet. Du trenger ikke å avvise en for lang linje, men programmet må ikke skrive utenfor arrayen; det er tilstrekkelig å behandle den første delen på en sikker måte.
+
+Test med en tom linje, 30 ASCII-tegn etterfulgt av newline og en lengre linje. Forklar hvorfor det ikke er mulig å garantere et bestemt programresultat etter at en buffer overflow har oppstått. Den detaljerte sikkerhetsteorien behandles senere i Memory Safety.
+
+### Exercise 34 - Mini C Programming Assignment {.semantic-exercise}
+
+*New · Kombinasjonsoppgave på grunnlagsnivå · File: `34-job-report.c` · 20 foreslåtte øvingspoeng*
+
+Write a C program that receives a positive integer N followed by exactly N job durations as command-line arguments. The program creates an array of jobs dynamically and prints a report to standard output. Each job must have an integer ID and an integer duration. Assign IDs in input order, starting at 1.
+
+**Requirements:**
+
+- Validate that N is in the range 1–100 and that the number of durations matches N.
+- Every duration must be an integer in the range 1–1000. Accept decimal integer strings with an optional sign and no other characters. Reject invalid arguments and conversion overflow.
+- Store the jobs in a dynamically allocated array of structs. Check allocation and free all allocated memory on every relevant exit path.
+- Implement separate functions for calculating the total duration and selecting the job with the shortest duration. The second function must return a pointer to the selected job. Choose the first job in case of a tie.
+- Print the number of jobs, total duration, average duration (two decimal places) and the selected job's ID and duration. Errors must go to `stderr`, with non-zero exit status and no normal output.
+
+```text
+$ ./34-job-report 4 12 5 9 5
+Jobs: 4
+Total: 31
+Average: 7.75
+Shortest: job 2 (5)
+```
+
+| Additional test | Expected result |
+|---|---|
+| `./34-job-report 1 7` | 1 job, total 7, average 7.00, shortest job 1 (7) |
+| `./34-job-report 3 4 4 4` | 3 jobs, total 12, average 4.00, shortest job 1 (4) |
+| `./34-job-report 2 8` | Error |
+| `./34-job-report 2 8 -3` | Error |
+| `./34-job-report 2 8 4x` | Error |
+| `./34-job-report 0` | Error |
+| `./34-job-report` | Error |
+
+| Criterion | Practice points |
+|---|---:|
+| Argument handling and conversion | 5 |
+| Struct and dynamic allocation | 4 |
+| Correct calculation and pointer use | 5 |
+| Exact output | 3 |
+| Error handling and cleanup | 3 |
+| Total | 20 |
+
+Poengene er laget for denne oppgaven og er ikke en offisiell vurderingsveiledning. Oppgaven er mer omfattende enn en enkelt typisk C-oppgave på eksamen fordi den kombinerer nesten hele C Fundamentals. Du skal ikke implementere prosesser, threads eller scheduling her.
+
+## Coverage and Completion
+
+| Chapter | Exercises |
+|---|---|
+| 01 – Introduction to C | 01–03, 17 |
+| 02 – Data Types and Operators | 03–05, 07, 28 |
+| 03 – Control Flow and Functions | 06–08, 14, 18, 34 |
+| 04 – Arrays and Strings | 07–11, 15, 19, 21, 33 |
+| 05 – Pointers | 12–16, 17, 21–25, 34 |
+| 06 – Memory Management | 17–21, 24, 31, 34 |
+| 07 – Structs and Function Pointers | 22–25, 34 |
+| 08 – Standard I/O | 03, 10–11, 26–28, 30, 32–34 |
+| 09 – Command-Line Arguments | 19, 29–30, 32, 34 |
+
+Når du har løst en oppgave, bør du kunne forklare hvorfor koden fungerer, ikke bare at den gir riktig output. Prioriter først 06, 10, 12–16, 17, 19, 21, 24, 26–30 og 31–32 hvis du har begrenset tid. De øvrige oppgavene gir bredde, trening i debugging og mer robust C-kode. Bruk oppgave 34 som avsluttende kompetansetest.
+
+## Sources
+
+- `C Programming Exam Study Guide.rtf` – eksplisitte kompetansekrav for C-programmering.
+- `kernel-exercises-3.pdf` (In-class exercises: the kernel abstraction, part 1), §1 – compilation, pointers and memory.
+- `01-c-programmering-solution.pdf` (OBL1-OS), §1 oppg. 2, §2 oppg. 3 og §3 – input/output, process memory, variable lifetime og compilation.
+- `programming-api-exercises-2.pdf`, §§2.1 og 2.5 – minimal shell og command parsing; kun C-grunnlaget brukes her.
+- `lab-øvinger-idatt2202.pdf`, Threading a server program – structs og generiske thread arguments, tilpasset til synkrone funksjonskall.
+- `security-exercises.pdf`, §1 – buffer bounds og unsafe input; oppgavene i dette heftet fokuserer på sikker kode.
+- `exam-h2023-solutions.pdf.pdf`, oppg. 10 og 14 – stack/heap og function pointers.
+- `idatt2202-exam-h2024-solutions.pdf.pdf`, oppg. 3–4 og 23 – memory regions og grunnlag for thread-kode.
+- `idatt2202-exam-h2025-suggested-solution.pdf`, oppg. 19, 22 og 23 – unsafe C functions, command parsing og command-line arguments.
+- `Operativsystemer_alle_quizer_oppdatert.pdf`, Quiz 02.1 spørsmål 3–4 og Quiz 04 spørsmål 6.
+- `pensum-idatt2202-clean.txt`: `Background/03-linux-unix/04-redirection-pipes.qmd`, `05-compiling-debugging.qmd`, `Operating Systems/02-kernel-abstraction/02-process.qmd`, `03-programming-interface/03-implementing-a-shell.qmd`, `04-concurency-threads/03-simple-thread-api.qmd` og `10-file-systems/03-file-system-api.qmd`.
+
+De ni foregående kapitlene i C Fundamentals er brukt til å avgrense oppgavene. Egenproduserte oppgaver om array-algoritmer, robust konvertering og callbacks er supplerende øving, ikke påstander om konkrete tidligere eksamensoppgaver. Oppgave 30–32 beholder de sentrale kravene fra originalkildene; mindre endringer i filnavn, leveranseformat og testforutsetninger er oppgitt. Kode som er bearbeidet fra eldre kilder, er gjort typesikker der den skal være kjørbar.

@@ -1,0 +1,639 @@
+---
+title: "Starting a New Process"
+---
+
+## Starting a New Process {.semantic-numbered}
+
+Så langt har vi sett hvordan en eksisterende process kan bevege seg:
+
+```text
+User Mode
+    ↓
+System Call / Exception / Interrupt
+    ↓
+Kernel Mode
+    ↓
+Kernel performs work
+    ↓
+Return
+    ↓
+User Mode
+```
+
+Men en ny process har aldri kjørt før.
+
+Det finnes derfor ingen tidligere `CPU State` som kernel kan restore.
+
+Spørsmålet blir:
+
+> **Hvordan oppretter operating system en helt ny process og får den til å begynne execution i User Mode?**
+
+Kernel må først bygge hele execution environmentet processen trenger:
+
+![New Process](images/StartingANewProcess.png){#fig-process-abstraction width=90% fig-align="center"}
+
+---
+
+## From Executable to New Process {.semantic-numbered}
+
+Et executable på disk er fortsatt bare en file.
+
+```text
+Executable on Disk ≠ Running Process
+```
+
+For å gjøre executable-en til en running process må kernel opprette de strukturene og memory regions som `Process Abstraction` krever.
+
+Konseptuelt:
+
+```text
+Executable Image
+      ↓
+Operating System
+      ↓
+Create PCB
+      ↓
+Allocate Memory
+      ↓
+Load Program
+      ↓
+Create User + Kernel Stacks
+      ↓
+Prepare Initial CPU State
+      ↓
+Enter User Mode
+      ↓
+Running Process
+```
+
+Dette kobler direkte tilbake til det vi tidligere har lært:
+
+```text
+Process
+├── Memory Environment
+├── Execution State
+├── Limited Rights
+└── Kernel Metadata
+```
+
+---
+
+## Creating the Process Environment {.semantic-numbered}
+
+Boka beskriver flere ting kernel må gjøre før processen kan begynne execution:
+
+```text
+Create Process Environment
+├── Allocate and Initialize PCB
+├── Allocate Process Memory
+├── Load Program from Disk
+├── Allocate User Stack
+└── Allocate Kernel Stack
+```
+
+---
+
+### Allocate and Initialize PCB
+
+Kernel oppretter først en `Process Control Block (PCB)`.
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+`PCB` — Kernel sin datastruktur for å holde information om processen.
+:::
+
+Vi har tidligere sett at PCB kan inneholde blant annet:
+
+```text
+Process Identity
+Memory Information
+Execution Information
+Privileges
+Kernel Metadata
+```
+
+For en ny process må kernel derfor opprette en ny PCB og initialisere informationen som skal representere processen. Processen eksisterer dermed nå som en kernel-managed object, men den kjører fortsatt ikke.
+
+---
+
+### Allocate Process Memory
+
+Kernel må deretter opprette memory environmentet processen skal bruke.
+
+```text
+New Process
+     ↓
+Address Space
+```
+
+Processen trenger memory til blant annet:
+
+![Safe Mode Transfer](images/RAMandTheProcess.png){#fig-ram-and-the-process width=50% fig-align="center"}
+
+Dette blir processens private memory view.
+
+---
+
+### Load Program from Disk
+
+Når memory er tilgjengelig må kernel få selve programmet inn i processens address space.
+
+```text
+Executable Image
+      ↓
+Disk
+      ↓
+Operating System
+      ↓
+Process Memory
+```
+
+Boka beskriver dette konseptuelt som å kopiere programmet fra disk til den nylig allocated memory-en.
+
+Det viktigste er at executable image inneholder informasjonen kernel trenger for å etablere blant annet:
+
+```text
+Machine Instructions
+Static Data
+```
+
+Dermed får processen:
+
+```text
+Code
+→ instructions CPU-en skal execute
+
+Data
+→ initial global/static data
+```
+
+---
+
+### Allocate User Stack
+
+Processen trenger også en `User Stack`.
+
+Dette er stacken application bruker når den kjører i `User Mode`.
+
+```text
+User Mode
+    ↓
+User Stack
+├── function calls
+├── local variables
+├── parameters
+└── return information
+```
+
+Kernel reserverer derfor et område i processens user address space til stacken.
+
+```text
+Process Address Space
+        ↓
+User Stack
+```
+
+Når processen senere begynner execution vil `Stack Pointer` peke inn i denne stacken.
+
+---
+
+### Allocate Kernel Stack
+
+Processen trenger også en `Kernel Stack`.
+
+```text
+Process
+
+├── User Stack
+│   └── application execution
+│
+└── Kernel Stack
+    └── kernel execution on behalf
+        of this process
+```
+
+Kernel stack brukes når processen gjør:
+
+```text
+System Call
+Exception
+Interrupt
+```
+
+og kernel må lagre protected execution state eller utføre kernel code på vegne av processen.
+
+Dermed har den nye processen allerede begge stacks før den første user instruction utføres.
+
+---
+
+## Preparing Initial User State {.semantic-numbered}
+
+Memory environmentet eksisterer nå, men CPU-en trenger fortsatt et starting point.
+
+En eksisterende process kan ha saved state som:
+
+```text
+Program Counter
+Stack Pointer
+Processor Status
+Registers
+```
+
+som kernel kan restore, for eksempel ved context-switch.
+
+Men en ny process har: `No previous CPU State`
+
+Kernel må derfor **`konstruere` initial CPU state**. Denne state-en beskriver hvordan CPU-en skal se ut akkurat når processen starter.
+
+```text
+Initial User State
+├── Program Counter
+├── Stack Pointer
+├── Processor Status
+└── Initial Register Values
+```
+
+---
+
+### Program Arguments
+
+Et program kan startes med arguments.
+
+For eksempel:
+
+```bash
+./program hello 42
+```
+
+Application kan motta disse gjennom:
+
+```c
+int main(int argc, char *argv[])
+```
+
+Konseptuelt:
+
+```text
+Command
+
+./program hello 42
+           │     │
+           └──┬──┘
+              ↓
+        Program Arguments
+              ↓
+            Kernel
+              ↓
+          User Memory
+              ↓
+        argc / argv
+              ↓
+           main(...)
+```
+
+Kernel kopierer arguments inn i den nye processens user memory.
+
+Boka beskriver at arguments typisk plasseres ved starten av `User Stack`, og at stack pointer justeres slik at programmet kan bruke dem når execution starter.
+
+Forenklet:
+
+```text
+User Stack
+
+┌────────────────────────┐
+│ Program Arguments      │
+│ "hello"                │
+│ "42"                   │
+├────────────────────────┤
+│                        │
+│ Future Stack Frames    │
+│                        │
+└────────────────────────┘
+```
+
+Dermed er arguments allerede tilgjengelige når programmet begynner execution.
+
+---
+
+### Initial Program Counter
+
+`Program Counter` bestemmer hvilken instruction CPU-en skal execute.
+
+For en ny process må kernel sette:
+
+```text
+Program Counter
+      ↓
+Program Entry Point
+```
+
+Dette betyr:
+
+```text
+CPU
+ ↓
+begins execution at
+ ↓
+first user-level entry point
+```
+
+Kernel bestemmer dermed hvor execution starter.
+
+---
+
+### Initial Stack Pointer
+
+CPU-en må også vite hvilken stack processen skal bruke.
+
+Kernel setter derfor initial:
+
+```text
+Stack Pointer
+     ↓
+User Stack
+```
+
+Stack Pointer må også ta hensyn til program arguments som allerede er plassert på stacken.
+
+Når processen begynner execution:
+
+```text
+CPU
+├── PC → program entry point
+└── SP → valid user stack
+```
+
+---
+
+### Initial Processor Status
+
+Processen skal ikke begynne execution med kernel privileges.
+
+Initial processor status må derfor representere:
+
+```text
+Privilege Mode
+    → User Mode
+```
+
+sammen med andre processor flags som kreves for normal execution.
+
+Konseptuelt har kernel nå bygget:
+
+```text
+Initial CPU State
+
+PC
+→ program entry point
+
+SP
+→ user stack
+
+Processor Status
+→ User Mode
+
+Registers
+→ initial values
+```
+
+---
+
+## Entering User Mode for the First Time {.semantic-numbered}
+
+Vi har nå:
+
+```text
+PCB
+✓
+
+Address Space
+✓
+
+Code / Data
+✓
+
+User Stack
+✓
+
+Kernel Stack
+✓
+
+Program Arguments
+✓
+
+Initial CPU State
+✓
+```
+
+Det gjenstår bare:
+
+> **Hvordan får kernel CPU-en til å begynne å execute denne state-en i User Mode?**
+
+En viktig idé i boka er at operating system ikke trenger en helt separat mechanism for dette.
+
+Kernel kan gjenbruke den samme mechanismen som brukes når kernel normalt returnerer til User Mode.
+
+---
+
+### Reusing the Return-from-Kernel Mechanism
+
+Når en eksisterende process returnerer fra kernel har vi:
+
+```text
+Kernel Stack
+     ↓
+Saved User CPU State
+     ↓
+restore state
+     ↓
+User Mode
+     ↓
+Process continues
+```
+
+For en ny process finnes ingen saved state.
+
+Kernel **lager derfor en initial state som ser ut som saved state**.
+
+```text
+New Process:
+
+Kernel Stack
+     ↓
+Saved User State
+    ├── Initial PC
+    ├── Initial SP
+    ├── User Processor Status
+    └── Initial Registers
+```
+
+Deretter kan kernel bruke den vanlige return-from-kernel mechanismen:
+
+```text
+Kernel
+   ↓
+switch to new process kernel stack
+   ↓
+restore prepared CPU state
+   ↓
+return to User Mode
+   ↓
+CPU begins at initial PC
+```
+
+Dette er et elegant poeng:
+
+`Existing Process`
+```text
+
+Saved CPU State
+      ↓
+restore
+      ↓
+resume execution
+```
+
+`New Process`
+
+```text
+Constructed Initial CPU State
+      ↓
+restore
+      ↓
+start execution
+```
+
+Fra CPU-en sitt perspektiv ligner de to tilfellene veldig på hverandre.
+
+---
+
+## What Actually Runs Before `main()`? {.semantic-numbered}
+
+Det er vanlig å tenke at et C-program starter direkte her:
+
+```c
+int main(int argc, char *argv[])
+{
+    ...
+}
+```
+
+Men `main()` er vanligvis **ikke den første instructionen** i user programmet.
+
+Compiler/toolchain legger inn en liten startup `stub` ved processens entry point.
+
+Konseptuelt:
+
+```text
+Kernel enters User Mode
+        ↓
+Program Entry Point
+        ↓
+Startup Stub
+        ↓
+main(...)
+```
+
+---
+
+### Start Stub
+
+Startup stub fungerer som et mellomledd mellom operating system og application sin `main()`. 
+Et vanlig userprogram starter egeneltig ikke på main()m kompilatoren legger inn en liten startup stub som kernelen hopper til når processen starter. 
+
+Forenklet viser boka denne modellen:
+
+```c
+start(arg1, arg2){
+    main(arg1, arg2);
+    exit();
+}
+```
+
+Flyten blir:
+
+```text
+Kernel
+   ↓
+User Mode
+   ↓
+start(...)
+   ↓
+main(...)
+```
+
+Startup stub sørger blant annet for at `main()` blir kalt på riktig måte.
+
+---
+
+### `main(...)`
+
+Deretter kjører application code på vanlig måte:
+
+```text
+Startup Stub
+     ↓
+main(argc, argv)
+     ↓
+Application Execution
+```
+
+Processen kjører nå i User Mode med:
+
+```text
+its own address space
+its own user stack
+limited rights
+kernel services through system calls
+```
+
+---
+
+### `exit()`
+
+Hva skjer når:
+
+```c
+return 0;
+```
+
+utføres i `main()`?
+
+Det kan ikke bare være:
+
+```text
+main()
+   ↓
+return
+   ↓
+???
+```
+
+Det finnes ingen vanlig caller som processen skal returnere til.
+
+Startup stub håndterer derfor dette:
+
+```text
+main()
+   ↓
+returns
+   ↓
+Startup Stub
+   ↓
+exit()
+   ↓
+System Call
+   ↓
+Kernel
+   ↓
+terminate process
+```
+
+Dermed får processen en kontrollert avslutning.
+
+---
+
+## Complete Process Startup Model {.semantic-numbered}
+
+![Oppsummering](images/CompleteProcessStartupModel.png){#fig-complete-process-startup-model width=100% fig-align="center"}
+
+---

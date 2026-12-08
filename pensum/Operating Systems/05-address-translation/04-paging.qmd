@@ -1,0 +1,1077 @@
+---
+title: "Paging"
+---
+
+## From Segmentation to Paging {.semantic-numbered}
+
+I [Segmentation]{.term} delte vi processens virtual address space inn i flere logical regions, der hvor hvert segment fikk sin egen:
+
+* Base
+* Bound
+* Permissions
+
+Dette ga mye større fleksibilitet enn simple `base-and-bounds`. Problemet var at hvert segment fortsatt måtte ligge i **én contiguous region i physical memory**.
+
+Dette leder til en ny idé:
+
+> **Hva om vi slutter å allokere variable-sized regions og i stedet deler memory inn i fixed-size chunks?**
+
+![Process Abstraction](images/SegmentationVSPaging.png){#fig-process-abstraction width=95% fig-align="center"}
+
+Dette er grunnideen bak `paging`.
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+[Paging]{.term} — En address translation mechanism hvor virtual og physical memory deles inn i fixed-size blocks.
+
+[Pages]{.term} - På virtual side kalles disse fixed-size chunks pages
+
+[Page Frames]{.term} - På physical side kalles disse fixed-size chunks page frames
+:::
+
+## Pages and Page Frames {.semantic-numbered}
+
+Det viktigste skillet er:
+
+```{.text .code-model}
+Page → fixed-size block in virtual memory
+
+Page Frame → fixed-size block in physical memory
+```
+
+En virtual page og en physical page frame har **samme størrelse**.
+
+::: {.callout-tip .semantic-example title="Eksempel"}
+For eksempel `Page Size = 4 KB`, betyr:
+
+```text
+Virtual Page        = 4 KB
+Physical Page Frame = 4 KB
+```
+:::
+
+Page sizes er powers of two:
+
+```text
+256 B  = 2⁸
+4 KB   = 2¹²
+16 KB  = 2¹⁴
+```
+
+Dette gjør address translation enkel fordi lower address bits kan brukes som offset inne i page-en.
+
+---
+
+### Virtual vs. Physical Memory
+
+Det sentrale med paging er at consecutive virtual pages **ikke trenger å ligge consecutive i physical memory**.
+
+![Process Abstraction](images/PagingVirtualVsPhysical.png){#fig-paging-virtual-vs-physical width=95% fig-align="center"}
+
+Fra `processens perspektiv`, programmet ser fortsatt et lineært virtual address space:
+
+```text
+Virtual Address Space
+
+Page 0 → Page 1 → Page 2 → Page 3
+```
+
+men kan `fysisk være plassert` slik:
+
+```text
+Virtual Page        Physical Page Frame
+
+Page 0      ──────→ Frame 8
+Page 1      ──────→ Frame 2
+Page 2      ──────→ Frame 15
+Page 3      ──────→ Frame 4
+```
+
+
+mens inni `physical memory` kan det være:
+
+```text
+Frame 0   → Other Process
+Frame 1   → Free
+Frame 2   → Process A, Page 1
+Frame 3   → Other Process
+Frame 4   → Process A, Page 3
+Frame 8   → Process A, Page 0
+Frame 15  → Process A, Page 2
+```
+
+Dermed kan selv en data structure `som ser contiguous ut` for programmet `være spredt over physical memory`.
+
+```text
+Linear Virtual Memory
+        │
+        ▼
+Address Translation
+        │
+        ▼
+Scattered Physical Memory
+```
+
+> Dette løser det store `placement-problemet fra segmentation`.
+
+## The Page Table {.semantic-numbered}
+
+Når virtual pages kan ligge hvor som helst i physical memory må systemet vite:
+
+> **Hvilken physical page frame tilhører denne virtual page?**
+
+Dette lagres i en `page table`.
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+[Page Table]{.term} — En `per-process` translation structure som mapper virtual pages (process VA) til physical page frames (os PA).
+:::
+
+![Process Abstraction](images/PageTable.png){#fig-page-table width=95% fig-align="center"}
+
+```{.text .code-model}
+Virtual Page Number 
+        │
+        ▼
+    Page Table
+        │
+        ▼
+Physical Page Frame
+```
+
+For eksempel:
+
+```text
+Page Table
+
+VPN        PFN
+----------------
+0          8
+1          2
+2          15
+3          4
+```
+
+som betyr:
+
+```text
+Virtual Page 0 → Physical Frame 8
+Virtual Page 1 → Physical Frame 2
+Virtual Page 2 → Physical Frame 15
+Virtual Page 3 → Physical Frame 4
+```
+
+Vi kan sammenligne med segmentation:
+
+```text
+Segment Number
+      ↓
+Segment Table
+      ↓
+Base + Bound
+```
+
+mot paging:
+
+```text
+Virtual Page Number
+      ↓
+  Page Table
+      ↓
+Physical Frame Number
+```
+
+Fordi page frames har en **fixed size som er en power of two**, trenger en page-table entry bare å identifisere page framen.
+
+Det er ikke nødvendig med en `Bound` per page:
+
+```text
+Segmentation → Base + Bound
+
+Paging → Page Frame Number (Bound er fixed size)
+```
+
+---
+
+### Page Table Entries and Permissions
+
+Hver entry i page table kalles en: `Page Table Entry (PTE)`.
+
+Konseptuelt:
+
+```text
+PageTable[VPN] = Page Table Entry
+
+PTE
+├── Page Frame Number (PFN)
+├── Valid / Present
+└── Protection 
+```
+
+For eksempel:
+
+```text
+VPN     PFN     Present     Access
+----------------------------------
+0       8       1           R-X
+1       2       1           RW-
+2       -       0           ---
+3       4       1           RW-
+```
+
+`VPN` - Virtual Page Number.
+
+`PFN` - Page Frame Number.
+
+`Present / Valid`-  Forteller om entry-en har en currently usable physical mapping.
+
+```text
+Present = 1
+→ mapping exists
+→ translation can continue
+
+Present = 0
+→ mapping cannot currently be used
+→ exception / page fault
+```
+
+Protection bits kan for eksempel gi:
+
+```text
+Code Page → Read + Execute
+
+Data Page → Read + Write
+```
+
+> `Dermed kan memory protection håndheves per page`.
+
+Page tables ligger selv i physical memory (`RAM`). Hvordan lookup kan gjøres raskt uten å måtte gjøre dyre RAM-lookups for hvert eneste memory access kommer senere.
+
+---
+
+### Page Table State and Context Switching
+
+Hver process har sin **egen page table**.
+
+```text
+Process A
+└── Page Table A
+
+Process B
+└── Page Table B
+
+Process C
+└── Page Table C
+```
+
+Selve page table ligger i `physical memory (RAM)`.
+
+Men hardware må vite **hvor page table til processen som kjører akkurat nå ligger**.
+
+Derfor inneholder `hardware registers` blant annet:
+
+```text
+Page Table State
+├── Page Table Pointer - address til starten av current process sin page table
+└── Page Table Length - størrelsen / antall entries i page table
+```
+
+Konseptuelt:
+
+```text
+CPU / MMU
+    │
+    │ Page Table Pointer
+    ▼
+Physical Memory (RAM)
+
+┌─────────────────────────┐
+│ Process A Page Table    │
+│                         │
+│ PTE 0                   │
+│ PTE 1                   │
+│ PTE 2                   │
+│ ...                     │
+└─────────────────────────┘
+```
+
+Når CPU-en kjører `Process A`, peker hardware sin page-table state til `Page Table A`.
+
+```text
+Current Process
+      │
+      ▼
+  Process A
+      │
+      ▼
+Page Table Pointer
+      │
+      ▼
+Page Table A
+```
+
+Dette gjør address translation **process-specific**.
+
+Den samme virtual address kan derfor gi forskjellige physical addresses i forskjellige processes:
+
+```text
+Process A
+
+VPN 5
+  ↓
+Page Table A
+  ↓
+Frame 20
+
+
+Process B
+
+VPN 5
+  ↓
+Page Table B
+  ↓
+Frame 7
+```
+
+---
+
+#### Context Switching
+
+Ved en `context switch` begynner CPU-en å kjøre en annen process.
+
+Da må operating system også `bytte` hvilken `page table` hardware bruker.
+
+Konseptuelt:
+
+```text
+Process A running
+
+Page Table Pointer → Page Table A
+Page Table Length  → Size of Page Table A
+
+              │
+              │ Context Switch (A: Ready, B: Running)
+              ▼
+
+Process B running
+
+Page Table Pointer → Page Table B
+Page Table Length  → Size of Page Table B
+```
+
+Kernel trenger altså **ikke å kopiere hele page table** ved hver context switch.
+
+Det som må byttes er state-en hardware bruker for å finne den riktige page table-en:
+
+```text
+Page Table Pointer + Page Table Length
+```
+
+Dermed får den nye processen automatisk sine egne `virtual-to-physical mappings`.
+
+> **Page table er per-process state. Når process context byttes, må address-translation state også byttes.**
+
+Dette er samme grunnidé som vi tidligere så med `base-and-bounds`:
+
+```text
+Base and Bounds: Context Switch → switch Base + Bound
+
+Paging: Context Switch → switch Page Table Pointer + Page Table Length
+```
+
+Hvordan hardware gjør page-table lookup effektivt kommer senere når vi ser på `TLB` og efficient address translation.
+
+## Translating a Paged Address {.semantic-numbered}
+
+En `virtual address` kan deles i `to deler`:
+
+```text
+Virtual Address
+
+┌────────────────────────┬──────────────────┐
+│ Virtual Page Number    │   Page Offset    │
+│         VPN            │                  │
+└────────────────────────┴──────────────────┘
+```
+
+`VPN` - Identifiserer hvilken virtual page addressen tilhører.
+
+`Page Offset` - Identifiserer hvilken byte inne i denne page vi ønsker.
+
+---
+
+### VPN and Page Offset
+
+Anta:
+
+```text
+Page Size = 256 B
+```
+
+Siden:
+
+```text
+256 = 2⁸
+```
+
+trenger vi:
+
+```text
+8 offset bits
+```
+
+for å representere alle byte-locations inne i page-en.
+
+Hvis virtual address er 20 bits:
+
+```text
+Virtual Address = 20 bits
+```
+
+får vi:
+
+```text
+VPN Bits = 20 - 8 = 12 bits
+```
+
+Virtual address-formatet blir derfor:
+
+```text
+20-bit Virtual Address
+
+┌──────────────────────────┬────────────────┐
+│ VPN                      │ Offset         │
+│ 12 bits                  │ 8 bits         │
+└──────────────────────────┴────────────────┘
+```
+
+Translationen bruker VPN til å finne en PTE:
+
+```text
+    VPN
+     │
+     ▼
+Page Table[VPN]
+     │
+     ▼
+    PFN
+```
+
+`Deretter erstattes VPN med PFN`, men `offset forblir uendret`.
+
+![Process Abstraction](images/PagingTranslation.png){#fig-paging-translation width=95% fig-align="center"}
+
+Dette fungerer fordi - `virtual page og physical page frame har samme størrelse`.
+
+Bitmessig:
+
+```text
+[ VPN | Offset ]  → [ PFN | Offset ]
+```
+
+Matematisk:
+
+```text
+Physical Address = PFN × Page Size + Offset
+```
+
+---
+
+### Address Translation Example
+
+1.Anta:
+
+```text
+Page Size            = 256 B (2⁸)
+Virtual Address Size = 20 bits
+```
+
+2.Da:
+
+```text
+Offset = 8 bits
+VPN    = 12 bits
+```
+
+3.CPU genererer:
+
+```text
+0000 0000 1110 1010 1011
+```
+
+4.Vi deler addressen i:
+
+```text
+    VPN                     Offset
+0000 0000 1110             1010 1011
+```
+
+5.Dermed:
+
+```text
+VPN    = 14
+Offset = 0xAB
+```
+
+6.Anta at:
+
+```text
+Page Table[14] = (PFN = 0001 0110 0000 og Present = 1)
+```
+
+7.Da erstatter vi VPN med PFN:
+
+```text
+Virtual Address
+
+0000 0000 1110 | 1010 1011
+       VPN         Offset
+
+              ↓
+
+Physical Address
+
+0001 0110 0000 | 1010 1011
+       PFN         Offset
+```
+
+Resultatet er:
+
+```text
+Physical Address = 0001 0110 0000 1010 1011 = 0x160AB_16
+```
+
+Full flyt:
+
+```text
+Virtual Address
+      ├── VPN = 14
+      └── Offset = 0xAB
+             │
+             ▼
+       Page Table[14]
+             │
+             ▼
+        PFN = 0x160
+             │
+             ▼
+    [ PFN | same Offset ]
+             │
+             ▼
+      Physical Address
+          0x160AB
+```
+
+---
+
+### Page Size and Address Calculations
+
+Det er noen sammenhenger som er viktige å kunne regne med.
+
+`1.`Hvis:
+
+```text
+Page Size = 2^k bytes
+```
+
+så:
+
+```text
+Offset Bits = k
+```
+
+`2.`Deretter:
+
+```text
+VPN Bits = Virtual Address Bits - Offset Bits
+```
+
+`3.`Antall possible virtual pages blir:
+
+```text
+Number of Virtual Pages = 2^(VPN Bits)
+```
+
+`4.`For en single-level page table:
+
+```text
+Number of Page Table Entries = Number of Virtual Pages
+```
+
+### Example
+
+```text
+Virtual Address = 20 bits
+Page Size       = 256 B
+```
+
+Først:
+
+```text
+256 = 2⁸
+→ Offset = 8 bits
+```
+
+Deretter:
+
+```text
+VPN Bits = 20 - 8 = 12
+```
+
+Antall virtual pages:
+
+```text
+2¹² = 4096 pages
+```
+
+Dermed:
+
+```text
+Page Table Entries = 4096
+```
+
+Og hele virtual address space er:
+
+```text
+2²⁰ bytes = 1 MiB
+```
+
+## Physical Memory Allocation with Paging {.semantic-numbered}
+
+Dette er hovedproblemet paging løser fra segmentation.
+
+Med segmentation måtte kernel finne: `one contiguous physical region large enough for each segment`
+
+Med paging har alle physical allocations samme størrelse: `[Frame][Frame][Frame][Frame][Frame]`
+
+Kernel trenger derfor bare å finne **en free page frame**.
+
+---
+
+### Free Page Frames
+
+Operating system kan representere physical memory med én bitmap:
+
+```text
+Physical Frames
+
+Frame:  0 1 2 3 4 5 6 7 ...
+        -------------------
+Used:   1 1 0 1 0 0 1 1 ...
+```
+
+Hvor `1 = frame in use` og `0 = free frame`
+
+Når en ny physical page trengs:
+
+```text
+Need Page Frame
+      │
+      ▼
+Find Free Bit
+      │
+      ▼
+Allocate Frame
+      │
+      ▼
+Update Page Table
+```
+
+Dette er `mye enklere` enn variable-sized allocation.
+
+```text
+Segmentation → find sufficiently large contiguous hole
+Paging → find any available free page frame
+```
+
+---
+
+### Internal Fragmentation
+
+Fixed-size frames løser problemet med external fragmentation mellom allocations.
+
+Men de kan sløse plass **inne i selve page-en**.
+
+Anta,`Page Size = 4 KB`, og processen bare trenger `1 KB` av siste page:
+
+```text
+4 KB Page
+
+┌─────────────────────────┐
+│ Used 1 KB               │
+├─────────────────────────┤
+│ Unused 3 KB             │
+└─────────────────────────┘
+```
+
+Dette kalles:
+
+[Internal Fragmentation]{.term} — Wasted space inside an allocated fixed-size block.
+
+Dermed:
+
+```text
+Segmentation → External Fragmentation (fordi ubrukt plass utenfor/mellom memory structures)
+
+Paging → Internal Fragmentation (fordi ubrukt plass innenfor memory structures)
+```
+
+## Protection and Sharing {.semantic-numbered}
+
+Paging beholder protection og sharing-egenskapene vi så med segmentation, men nå på **page granularity**.
+
+---
+
+### Shared Pages and the Core Map
+
+Flere processes kan ha `page-table entries` som `peker til samme physical page frame` (Sharing the same memory block).
+
+```text
+Process A PTE ───┐
+                 │
+                 ▼
+            Page Frame 42
+                 ▲
+                 │
+Process B PTE ───┘
+```
+
+Dette kan brukes til:
+
+```text
+Shared Memory
+Shared Code
+Shared Libraries
+```
+
+Processene trenger heller ikke bruke samme virtual page number:
+
+```text
+Process A: Page 4 ──┐
+                    ├──→ Frame 42
+Process B: Page 9 ──┘
+```
+
+Når physical pages deles må kernel vite hvem som refererer til dem.
+
+Boka kaller datastrukturen som holder slik information en:
+
+[Core Map]{.term} — En kernel data structure som holder information om physical page frames, blant annet hvilke page-table entries som peker til dem.
+
+---
+
+### Copy-on-Write and Zero-on-Reference
+
+Mekanismene vi allerede så under segmentation kan også implementeres med paging.
+
+`Copy-on-Write`:
+
+```text
+Parent PTE ──┐
+             ├──→ Shared Read-Only Frame
+Child PTE ───┘
+
+write
+  ↓
+exception
+  ↓
+copy page frame
+  ↓
+update writer's PTE
+```
+
+Forskjellen er granularity:
+
+```text
+Segmentation → copy whole segment
+
+Paging → copy individual page
+```
+
+`Zero-on-Reference` kan tilsvarende bruke en invalid PTE:
+
+```text
+Access Invalid Page
+        ↓
+    Exception
+        ↓
+     Kernel
+        ↓
+prepare + zero page
+        ↓
+  update PTE
+        ↓
+     Resume
+```
+
+Vi får altså de samme mekanismene som i segmentation, men på page-level.
+
+## Other Uses of Page Tables {.semantic-numbered}
+
+Boka viser også noen eksempler på hva page-table protection og valid bits kan brukes til utover vanlig translation.
+
+---
+
+### Starting Programs Before Everything Is Loaded
+
+Operating system trenger ikke nødvendigvis vente på at hele programmet er loaded før execution starter.
+
+Først kan pages være:
+
+```text
+Page 0 → Valid
+Page 1 → Valid
+Page 2 → Invalid
+Page 3 → Invalid
+...
+```
+
+Processen kan begynne execution når de første nødvendige pages er klare.
+
+Hvis den refererer til en page som ennå ikke er loaded:
+
+```text
+Access Page
+     │
+     ▼
+PTE Invalid
+     │
+     ▼
+ Exception
+     │
+     ▼
+ Kernel
+     │
+     ▼
+Wait until page is available
+     │
+     ▼
+  Resume
+```
+
+Dette lar operating system overlappe:
+
+```text
+Program Execution + Loading Remaining Pages
+```
+
+---
+
+### Data Breakpoints
+
+Page protection kan også brukes under debugging.
+
+En page kan midlertidig markeres:
+
+```text
+Read-Only
+```
+
+Hvis programmet forsøker å endre page-en:
+
+```text
+Write
+  ↓
+Protection Exception
+  ↓
+Kernel / Debugger
+```
+
+Debugger kan deretter kontrollere om instructionen faktisk endret memory locationen vi overvåker.
+
+Dette er ett eksempel på hvordan page-table permissions kan brukes som en generell mechanism for å fange memory accesses.
+
+## Limitations of Paging {.semantic-numbered}
+
+Paging gjør **physical memory management enklere**.
+
+Men boka peker på at management av **virtual address space og translation metadata** blir vanskeligere.
+
+En process ønsker fortsatt logical regions som:
+
+```text
+Code
+Heap
+Stack
+Thread Stack
+Thread Stack
+...
+```
+
+Heap og stacks skal kunne vokse. Spesielt multithreaded processes kan derfor trenge store gaps mellom forskjellige regions.
+
+```text
+Large Virtual Address Space
+
+[ Code ]
+
+      unused
+
+[ Heap ]
+
+      large gap
+
+[ Thread Stack 1 ]
+
+      large gap
+
+[ Thread Stack 2 ]
+
+      large gap
+
+[ Stack ]
+```
+
+Dette gir et `sparse address space`.
+
+---
+
+### Sparse Address Spaces and Page Table Size
+
+En single-level page table trenger én PTE for **hver possible virtual page**.
+
+Problemet er at page-table size derfor avhenger av:
+
+```text
+size of virtual address space
+```
+
+ikke bare:
+
+```text
+amount of memory actually used
+```
+
+Tenk:
+
+```text
+Huge Virtual Address Space
+
+Page 0       → valid
+Page 1       → invalid
+Page 2       → invalid
+...
+Page 1000000 → invalid
+...
+Page N       → valid
+```
+
+Selv om de fleste entries er invalid, trenger selve page table fortsatt memory.
+
+```text
+Huge Virtual Address Space
+        │
+        ▼
+Huge Number of Virtual Pages
+        │
+        ▼
+Huge Page Table
+        │
+        ▼
+Mostly Invalid Entries
+```
+
+Dette blir spesielt problematisk med store virtual address spaces.
+
+---
+
+### Page Size Tradeoffs
+
+En måte å redusere antall page-table entries på er å bruke større pages.
+
+Dermed har paging en fundamental tradeoff:
+
+Hvis pages er små:
+
+```text
+Small Pages
+     ├── less internal fragmentation
+     └── more pages -> larger page table
+        
+```
+
+Hvis pages er store:
+
+```text
+Large Pages
+     ├── more internal fragmentation
+     └── fewer pages -> smaller page table
+```
+
+## From Paging to Multi-Level Translation {.semantic-numbered}
+
+Paging løste hovedproblemet fra segmentation:
+
+```text
+--------------------------------
+Segmentation
+
+Variable-Sized Physical Regions
+        ↓
+External Fragmentation
+
+--------------------------------
+              ↓
+--------------------------------
+Paging
+
+Fixed-Size Page Frames
+        ↓
+Simple Physical Allocation
+--------------------------------
+```
+
+Paging gir oss også:
+
+```text
+✓ Flexible physical placement
+✓ Fine-grained protection
+✓ Memory sharing
+✓ Copy-on-Write
+✓ Simple free-space allocation
+```
+
+Men en simple single-level page table har et nytt problem:
+
+```text
+Huge Virtual Address Space
+        │
+        ▼
+Many Virtual Pages
+        │
+        ▼
+One PTE per Page
+        │
+        ▼
+Huge Page Table
+        │
+        ▼
+Mostly Invalid Entries
+```
+
+Det naturlige spørsmålet blir derfor:
+
+> **Må hele page table eksistere selv når størstedelen av virtual address space ikke brukes?**
+
+I stedet kan translation structure selv deles opp:
+
+```text
+Virtual Address
+      │
+      ▼
+Translation Level 1
+      │
+      ▼
+Translation Level 2
+      │
+      ▼
+Physical Page Frame
+```
+
+Da trenger operating system bare translation structures for regions som faktisk brukes.
+
+Dette leder til neste tema:
+
+```text
+Multi-Level Translation
+```
+
+---

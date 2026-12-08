@@ -1,0 +1,359 @@
+---
+title: "Condition Variables"
+toc-depth: 3
+---
+
+## Why Condition Variables Are Needed {.semantic-numbered}
+
+I forrige del brukte vi **locks** for å beskytte en `TSQueue`. En thread kunne trygt sette inn eller hente et item, men funksjonene `tryInsert()` og `tryRemove()` returnerte `false` dersom køen var full eller tom. Noen ganger ønsker vi heller at funksjonen `venter til operasjonen faktisk kan gjennomføres`.
+
+Tenk på en consumer-thread som prøver å hente et item fra en tom queue. Den trenger ikke bare at mutexen blir ledig. 
+
+Den trenger at `en producer legger inn et nytt item` først. 
+
+Det er to forskjellige ting å vente på.
+
+### Waiting for Shared State Change
+
+`lock` - bestemmer `hvem` som får bruke shared state akkurat nå. 
+
+`Condition variable (CV)` - lar en thread `vente på at en annen thread endrer shared state`, slik at den `kanskje` kan fortsette.
+
+```text
+Consumer                         Producer
+   │                                │
+   ├── Queue is empty               │
+   ├── Wait for an item             │
+   │                                ├── Insert item
+   │                                └── Notify consumer
+   └── Check queue again
+        └── Remove item
+```
+
+Det er **køens innhold**, ikke condition variablen i seg selv, som avgjør om consumeren får gå videre. 
+
+`Condition variablen` brukes til å gi beskjed om at det kan være verdt å sjekke igjen.
+
+### Polling and Busy Waiting
+
+Vi kunne forsøkt å vente ved å kalle `tryRemove()` om og om igjen:
+
+```c
+while (tryRemove(&item) == false) {
+    // Try again
+}
+```
+
+Dette kalles `Polling` - Hvis loopen kjører uten pause, får vi `busy waiting`: Threaden bruker CPU-tid på å kontrollere en tilstand som ikke har endret seg. På én CPU core kan dette også forsinke produceren, fordi consumeren fortsetter å konkurrere om CPU-tid mens den venter.
+
+Å legge inn `sleep()` mellom forsøkene løser heller ikke hovedproblemet - Threaden slipper å kjøre kontinuerlig, men våkner regelmessig uten å vite om noe faktisk har skjedd. Hvis et item blir lagt inn rett etter at consumeren sovner, kan consumeren måtte vente helt til neste sjekk. Dette gir unødvendig `latency` og ekstra `scheduling-overhead`.
+
+Med en condition variable kan consumeren i stedet bli `blokkert mens den venter`, og varsles når en producer legger inn data.
+
+---
+
+## Condition Variable API and Properties {.semantic-numbered}
+
+En `condition variable` brukes sammen med en `mutex som beskytter den aktuelle shared state`. 
+
+Threaden `må holde mutexen` når den sjekker tilstanden og bestemmer seg for å vente. Det hindrer at en `annen thread endrer dataene` midt mellom sjekken og beslutningen.
+
+### Wait, Signal and Broadcast
+
+Condition variable-abstraksjonen har tre operasjoner:
+
+| Operation | Hva skjer? |
+|---|---|
+| **`wait(lock)`** | Den kallende threaden frigjør mutexen *atomisk* og går i `WAITING`. Før `wait()` returnerer, tar threaden mutexen igjen. |
+| **`signal()`** | Én ventende thread varsles og blir `READY`. Hvis ingen venter, skjer ingenting. |
+| **`broadcast()`** | Alle threads som venter på condition variablen, varsles og blir `READY`. |
+
+`signal()` betyr **ikke** at den ventende threaden begynner å kjøre med en gang. Threaden som signaliserer, beholder mutexen inntil den selv frigjør den. Den vekkte threaden må både få CPU-tid fra scheduler og få mutexen tilbake før den kan fortsette etter `wait()`.
+
+I C tilsvarer operasjonene `pthread_cond_wait()`, `pthread_cond_signal()` og `pthread_cond_broadcast()`.
+
+### Atomic Release and Reacquire
+
+Det viktigste med `wait()` er at **to handlinger skjer atomisk**: Threaden legges til blant de ventende og slipper mutexen. Andre threads får dermed mulighet til å endre shared state, uten at den ventende threaden risikerer å miste et signal i overgangen.
+
+![Process Abstraction](images/ConditionalVariablesWait.png){#fig-process-abstraction width=95% fig-align="center"}
+
+`Lost Wakeup` - Hvis vi i stedet skrev `unlock()` og deretter `wait()` som **to separate operasjoner**, kunne B endret shared state data og sendt signal `før` A rakk å begynne å vente. Da ville signalet gått tapt, og A kunne blitt stående fast selv (under wait()) om et item allerede var tilgjengelig.
+
+Når `wait()` til slutt returnerer, er mutexen låst igjen av A threaden. Det betyr likevel ikke at betingelsen den ventet på, fortsatt er oppfylt, fordi noe kunne ha skjedd mens den ventet på å få `locken`.
+
+### Memoryless Condition Variables
+
+En condition variable er `memoryless`. Den holder oversikt over threads som venter, men lagrer ikke tidligere signaler. Hvis en producer kaller `signal()` når ingen venter, blir ikke signalet liggende klart til neste consumer.
+
+Derfor kan vi aldri bruke et signal alene som bevis på at et item finnes. 
+
+`Shared state må lagre den faktiske informasjonen`, for eksempel `ready = 1` eller antall items i køen. En thread kontrollerer denne informasjonen under mutexen før den eventuelt kaller `wait()`.
+
+---
+
+## The Correct Waiting Pattern {.semantic-numbered}
+
+### Shared State Predicates
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+`Predicate` — Et uttrykk som undersøker shared state og gir `true` eller `false`. Vi bruker det til å avgjøre om en thread kan fortsette, for eksempel `ready == 1` eller `front < nextEmpty`.
+:::
+
+Det vanlige mønsteret er å **ta locken → sjekke betingelsen → vente ved behov → sjekke på nytt → bruke shared state → frigjøre locken**.
+
+```c
+pthread_mutex_lock(&lock);
+
+while (ready == 0) {
+    pthread_cond_wait(&changed, &lock);
+}
+
+// ready == 1, and this thread holds lock
+// Use the shared state
+
+pthread_mutex_unlock(&lock);
+```
+
+En annen thread endrer `ready` mens den holder den samme mutexen, varsler ventende threads og frigjør deretter mutexen. Hvis `ready` allerede er `1` når den første threaden får locken, hopper den over `wait()` helt. Slik fungerer mønsteret **uansett hvilken thread som starter først**.
+
+### Why `while` Instead of `if`?
+
+Vi bruker **`while` og ikke `if`**, fordi et signal betyr at tilstanden *kan* ha endret seg, ikke at den garantert er riktig når den ventende threaden får kjøre.
+
+Anta at både Consumer A og Consumer B venter på en tom queue. En producer legger inn ett item og signaliserer A. Før A rekker å ta mutexen igjen, kan B eller en annen consumer få locken og fjerne itemet. Når A til slutt returnerer fra `wait()`, er køen tom igjen.
+
+```text
+Producer inserts 1 item
+          ↓
+      signal(A)
+          ↓
+   A becomes READY
+          ↓
+Another consumer removes item
+          ↓
+A reacquires lock → queue is empty
+          ↓
+while checks again → A waits
+```
+
+Med `if` ville A fortsatt til koden som forventer et item, selv om køen nå er tom. Med `while` sjekker A betingelsen under mutexen og går tilbake til `wait()` hvis den fortsatt ikke kan fortsette.
+
+Dette beskytter også mot **spurious wakeups**, der en thread kan komme tilbake fra `wait()` uten et tilsvarende `signal()` eller `broadcast()`. Vi trenger ikke finne ut *hvorfor* threaden våknet; vi trenger bare å kontrollere om betingelsen er oppfylt.
+
+### Mesa vs. Hoare Semantics
+
+Forskjellen handler om **hva som skjer idet en thread signaliserer**:
+
+| Semantics | Hva skjer ved `signal()`? |
+|---|---|
+| **Mesa** | Den ventende threaden gjøres `READY`, men signaling-threaden fortsetter. Shared state kan endres før den ventende threaden får mutexen. |
+| **Hoare** | Kontrollen og locken overføres direkte til den ventende threaden. Den får utføre arbeidet sitt før signaling-threaden fortsetter. |
+
+**POSIX condition variables bruker Mesa semantics.** Derfor må `wait()` stå i en `while`-loop som sjekker shared state på nytt. Hoare semantics gjør det mulig å stole sterkere på tilstanden akkurat idet en thread overtar kontrollen, men det er ikke modellen vi bruker i `pthread`.
+
+---
+
+## Thread Life Cycle Revisited {.semantic-numbered}
+
+Når en thread kaller `pthread_cond_wait()`, endres dens execution state. Condition variablen har en **waiting list** over threads som venter på nettopp denne betingelsen. Scheduler har en egen **ready list** for threads som kan kjøre når de får CPU-tid.
+
+```text
+ RUNNING
+    │ pthread_cond_wait()
+    │ (releases mutex)
+    ▼
+ WAITING ── condition variable waiting list
+    │ signal() / broadcast()
+    ▼
+ READY ──── scheduler ready list
+    │ scheduler chooses thread
+    ▼
+ RUNNING
+    │ reacquire mutex before wait() returns
+    ▼
+ Check shared state again
+```
+
+Når en thread begynner å vente, er det vanligvis **TCB-en (Thread Control Block)** som knyttes til condition variablens waiting list. Ved `signal()` flyttes den aktuelle threaden til ready list, slik at scheduler senere kan velge den. Den kan fortsatt måtte vente på en opptatt mutex før `pthread_cond_wait()` returnerer.
+
+Dette er samme prinsipp som når `pthread_mutex_lock()` må vente på en opptatt mutex, men **årsaken til ventingen er forskjellig**. Ved mutex-locking venter threaden på *tilgang til critical section*. Ved condition-variable waiting venter den på *en mulig endring i shared state*, samtidig som den slipper mutexen slik at andre threads kan gjøre denne endringen.
+
+---
+
+## Using POSIX Condition Variables in C {.semantic-numbered}
+
+### pthread_cond_t
+
+I POSIX representeres en condition variable av `pthread_cond_t`, mens mutexen representeres av `pthread_mutex_t`.
+
+```c
+pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
+int ready = 0;  // Shared state
+```
+
+Vi kan også opprette dem under kjøring med `pthread_mutex_init()` og `pthread_cond_init()`. Når de ikke lenger brukes, kan de frigjøres med `pthread_mutex_destroy()` og `pthread_cond_destroy()`.
+
+### Waiting and Signaling in C
+
+Her har vi **to worker-threads**. Den ene venter på at `ready` blir `1`, mens den andre oppdaterer verdien og varsler om endringen.
+
+```c
+#include <stdio.h>
+#include <pthread.h>
+
+pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
+int ready = 0;
+
+void *waiter(void *arg) {
+    (void)arg;
+    pthread_mutex_lock(&lock);
+
+    while (ready == 0) {
+        pthread_cond_wait(&changed, &lock);
+    }
+
+    puts("Waiter: ready == 1");
+    pthread_mutex_unlock(&lock);
+    return NULL;
+}
+
+void *signaler(void *arg) {
+    (void)arg;
+    pthread_mutex_lock(&lock);
+
+    ready = 1;
+    pthread_cond_signal(&changed);
+
+    pthread_mutex_unlock(&lock);
+    return NULL;
+}
+
+int main(void) {
+    pthread_t a, b;
+
+    pthread_create(&a, NULL, waiter, NULL);
+    pthread_create(&b, NULL, signaler, NULL);
+
+    pthread_join(a, NULL);
+    pthread_join(b, NULL);
+
+    pthread_cond_destroy(&changed);
+    pthread_mutex_destroy(&lock);
+    return 0;
+}
+```
+
+```bash
+gcc -Wall -Wextra -pthread cond.c -o cond
+./cond
+```
+
+Når `waiter` kjører først, tar den mutexen, ser at `ready == 0` og kaller `pthread_cond_wait()`. Funksjonen **frigjør mutexen og blokkerer**. `signaler` kan dermed ta mutexen, sette `ready = 1`, signalisere og slippe locken. Når `waiter` får kjøre igjen og har tatt mutexen på nytt, sjekker den `ready` og fortsetter.
+
+Hvis `signaler` kjører først, er det heller ikke noe problem. Den setter `ready = 1` før `waiter` sjekker betingelsen. Da trenger `waiter` aldri å kalle `pthread_cond_wait()`. **Det er `ready` som lagrer tilstanden; signalet er bare et varsel.** Eksempelet er holdt kort og forutsetter at pthread-kallene lykkes.
+
+### Common Mistakes
+
+De vanligste feilene er å bruke `if` i stedet for `while`, sjekke `ready` uten mutex eller prøve å vente mens man beholder mutexen på en annen måte enn gjennom `pthread_cond_wait()`. Hvis en thread holder mutexen hele tiden mens den venter, får ingen andre threads tilgang til shared state for å oppfylle betingelsen.
+
+En annen feil er å behandle `signal()` som om den lagrer en hendelse eller automatisk gjør en tilstand sann. Det er **programmet som må oppdatere shared state**, under mutexen. I dette mønsteret gjør vi oppdateringen og `signal()` mens samme mutex holdes, slik at threads som venter, kan kontrollere en konsistent tilstand etterpå.
+
+---
+
+## Case Study: Blocking Bounded Queue {.semantic-numbered}
+
+I `03-locks-mutual-exclusion` brukte vi en **thread-safe bounded queue (`TSQueue`)** der `tryInsert()` returnerte `false` når køen var full, og `tryRemove()` returnerte `false` når den var tom. Med condition variables kan vi lage en **blocking bounded queue (`BBQ`)**: Metodene venter til de kan fullføre.
+
+### From TSQueue to Blocking Queue
+
+En producer som prøver å sette inn et item i en full queue, må vente på at en consumer fjerner noe. En consumer som prøver å hente fra en tom queue, må vente på at en producer setter inn noe. **Begge trenger den samme mutexen for å beskytte køen**, men de venter på forskjellige endringer i køens state.
+
+### Two Condition Variables
+
+Vi legger til to condition variables i objektet:
+
+- **`itemAdded`** – brukes av consumers som venter på at køen får et nytt item.
+- **`itemRemoved`** – brukes av producers som venter på at det blir ledig plass.
+
+```text
+                 Blocking Bounded Queue
+             ┌────────────────────────────┐
+ Producer ──►│  items[MAX]                │──► Consumer
+             │  front, nextEmpty          │
+             │                            │
+             │  mutex: protects all state │
+             │  itemAdded: notifies       │
+             │    waiting consumers       │
+             │  itemRemoved: notifies     │
+             │    waiting producers       │
+             └────────────────────────────┘
+```
+
+### Blocking Insert and Remove
+
+Dette er `BBQ`-mønsteret skrevet med POSIX-funksjoner. Initialisering og opprydding av mutex og condition variables er ikke vist i dette utdraget; det må gjøres før og etter at objektet brukes.
+
+```c
+#include <pthread.h>
+
+#define MAX 4
+
+typedef struct {
+    int items[MAX];
+    int front;
+    int nextEmpty;
+    pthread_mutex_t lock;
+    pthread_cond_t itemAdded;
+    pthread_cond_t itemRemoved;
+} BBQ;
+
+void insert(BBQ *q, int item) {
+    pthread_mutex_lock(&q->lock);
+
+    while (q->nextEmpty - q->front == MAX) {
+        pthread_cond_wait(&q->itemRemoved, &q->lock);
+    }
+
+    q->items[q->nextEmpty % MAX] = item;
+    q->nextEmpty++;
+    pthread_cond_signal(&q->itemAdded);
+    pthread_mutex_unlock(&q->lock);
+}
+
+int remove_item(BBQ *q) {
+    pthread_mutex_lock(&q->lock);
+
+    while (q->front == q->nextEmpty) {
+        pthread_cond_wait(&q->itemAdded, &q->lock);
+    }
+
+    int item = q->items[q->front % MAX];
+    q->front++;
+    pthread_cond_signal(&q->itemRemoved);
+    pthread_mutex_unlock(&q->lock);
+    return item;
+}
+```
+
+I `insert()` venter produceren **på `itemRemoved`** hvis køen er full, fordi et fjernet item gir ny plass. Når produceren har satt inn et item, signaliserer den **`itemAdded`**, slik at en consumer som venter på data, kan prøve igjen. `remove_item()` gjør det motsatte: den venter på `itemAdded` når køen er tom og signaliserer `itemRemoved` etter å ha frigjort plass.
+
+Vi bruker `signal()` fremfor `broadcast()` her fordi én insert gir høyst ett nytt item å fjerne, og én remove gir høyst én ny ledig plass. Alle ventende threads må uansett sjekke køens state på nytt når de våkner.
+
+### Queue State and Invariants
+
+Den samme mutexen beskytter både `items`, `front` og `nextEmpty`. Når en thread får locken, skal køen ha en konsistent tilstand:
+
+```text
+front <= nextEmpty
+0 <= nextEmpty - front <= MAX
+
+nextEmpty - front == 0    → queue is empty
+nextEmpty - front == MAX  → queue is full
+```
+
+Disse **invariants** gjelder også når `pthread_cond_wait()` returnerer, fordi threaden da har fått mutexen tilbake. Men det er **ikke garantert at betingelsen den ventet på er oppfylt**. En annen consumer kan ha fjernet itemet før den første våknet, eller en annen producer kan ha fylt den ledige plassen. Derfor brukes `while` også i begge queue-metodene.
+
+Forskjellen fra en vanlig `TSQueue` er altså ikke hvordan vi beskytter dataene. **Mutexen gir fortsatt mutual exclusion, mens condition variables gjør det mulig å vente effektivt på at køens innhold endrer seg.**

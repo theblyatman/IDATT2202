@@ -1,0 +1,165 @@
+
+---
+title: "Max-Min Fairness"
+toc-depth: 3
+---
+
+## Fairness Beyond Round Robin {.semantic-numbered}
+
+I `03-round-robin.qmd` så vi at Round Robin fordeler CPU-tiden mellom READY threads ved å gi dem en `time quantum` hver. Hvis alle threads er `compute-bound` og kan bruke all CPU-tiden de får, er dette en ganske rettferdig fordeling. Men hva hvis noen trenger **mye mindre CPU-tid enn andre**?
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+`Fairness` — Et mål på hvor rettferdig systemet fordeler ressurser og ytelse mellom tasks, processes eller users. **Lik CPU-tid er ikke nødvendigvis det samme som lik mulighet til å gjøre fremskritt.** En I/O-bound process kan bli kraftig forsinket av å vente på CPU-en, selv om den bare trenger svært korte perioder med CPU-arbeid.
+:::
+
+### Fairness Between Threads, Processes and Users
+
+Før vi fordeler CPU-tiden, må vi bestemme **hvem som skal få en rettferdig andel**. Hvis Round Robin deler tiden likt mellom alle threads, kan en application med mange threads få mye mer CPU-tid enn en application med bare én thread.
+
+```text
+Application A:  1 READY thread
+Application B:  3 READY threads
+
+Round Robin per thread (all compute-bound):
+
+CPU:    A1  B1  B2  B3  A1  B1  B2  B3 ...
+
+A gets 1/4 of CPU time.
+B gets 3/4 of CPU time.
+```
+
+Dette er lik fordeling **per thread**, men ikke per application. En scheduler kan i stedet forsøke å fordele CPU-tid mellom processes, applications eller users, og deretter mellom threadene som tilhører hver gruppe. I dette kapitlet bruker vi hovedsakelig **processes** som enhetene som får CPU-tid.
+
+### Mixed Workloads: I/O-Bound and Compute-Bound
+
+En `compute-bound` process kan normalt bruke all CPU-tid den får. En `I/O-bound` process trenger derimot bare korte perioder på CPU-en før den starter I/O og går til `WAITING`. Når I/O blir ferdig, går processen tilbake til `READY` og trenger CPU-en igjen for å fortsette.
+
+Anta at vi har én disk-bound process og to compute-bound processes. Disk-processen kjører omtrent **1 ms på CPU-en og venter deretter 10 ms på disk-I/O**. Hvis den får kjøre raskt hver gang I/O er ferdig, kan den holde disken nesten kontinuerlig opptatt.
+
+Med Round Robin og `quantum = 100 ms` kan den likevel måtte vente bak begge de compute-bound processene hver gang den blir READY. Da kan den bruke bare omtrent **0,5 % av CPU-en**, selv om rundt **10 %** ville vært nok til å holde I/O-arbeidet i gang. De to compute-bound processene får nesten 50 % hver, men disk-processen blir svært forsinket.
+
+**Problemet er ikke at disk-processen trenger mye CPU. Problemet er at den trenger litt CPU-tid ganske raskt etter hver I/O-operasjon.** Å gi den mer passende service kan derfor forbedre I/O-ytelsen betydelig, uten å ta mye CPU-tid fra de andre processene.
+
+---
+
+## Max-Min Fairness {.semantic-numbered}
+
+`Max-Min Fairness` — En måte å fordele en begrenset ressurs på der vi forsøker å **gjøre den minste tildelingen så stor som mulig**, samtidig som ingen process får mer enn den kan bruke. Processes med små behov får dekket behovet sitt, og resten fordeles mellom dem som trenger mer.
+
+### How CPU Time Is Allocated
+
+Vi fordeler CPU-kapasiteten i flere steg:
+
+1. Start med å dele den tilgjengelige CPU-tiden likt mellom alle processes.
+2. Hvis en process trenger mindre enn sin like andel, får den det den trenger.
+3. Fordel CPU-tiden som blir til overs, mellom de gjenværende processene.
+4. Gjenta til ingen av dem trenger mindre enn sin nye andel. Da deles resten likt.
+
+Poenget er at **ubrukt CPU-tid ikke blir reservert for en process som ikke trenger den**. Andre processes kan bruke resten, mens den som trenger lite CPU fortsatt får nok til å gjøre arbeidet sitt.
+
+### Worked Example: 10 %, 45 % and 45 %
+
+Vi har én CPU og tre processes:
+
+| Process | Type | CPU-behov |
+|---|---|---:|
+| A | I/O-bound | 10 % |
+| B | Compute-bound | Kan bruke all ledig CPU |
+| C | Compute-bound | Kan bruke all ledig CPU |
+
+Hvis vi først deler CPU-en likt, får hver process omtrent **33,3 %**. Men A trenger bare 10 %, så den har ingen nytte av de resterende 23,3 prosentpoengene. Max-Min Fairness gir derfor A 10 % og fordeler de resterende 90 % mellom B og C.
+
+```text
+Total CPU capacity = 100 %
+
+Process A: needs 10 % → gets 10 %
+Remaining capacity: 100 - 10 = 90 %
+
+Process B: gets 90 / 2 = 45 %
+Process C: gets 90 / 2 = 45 %
+
+Final allocation:
+
+A (I/O-bound)      [##                  ] 10 %
+B (Compute-bound)  [#########           ] 45 %
+C (Compute-bound)  [#########           ] 45 %
+```
+
+Dette er **andeler av CPU-tiden over en periode**, ikke en bestemt rekkefølge som processene må kjøre i. Scheduler må fortsatt velge når hver process faktisk skal få CPU-en.
+
+A får nok CPU-tid til å fortsette I/O-arbeidet sitt, mens B og C deler resten likt. De to compute-bound processene får litt mindre enn ved den uheldige Round Robin-fordelingen, men disk-processen kan gjøre mye mer fremskritt.
+
+### When Several Processes Need Less Than Their Share
+
+Fordelingen må noen ganger gjentas flere ganger. Anta at fire processes har CPU-behov på `10 %`, `20 %`, `100 %` og `100 %`. Vi starter med 25 % hver, men de to første trenger mindre enn dette.
+
+```text
+CPU capacity: 100 %
+
+A needs 10 % → assign 10 %
+Remaining: 90 % for B, C, D → 30 % each
+
+B needs 20 % → assign 20 %
+Remaining: 70 % for C, D → 35 % each
+
+Final: A = 10 %, B = 20 %, C = 35 %, D = 35 %
+```
+
+Her ser vi hvorfor prosessen er **iterativ**: Når én process får dekket sitt begrensede behov, må resten fordeles på nytt. Hvis alle processene derimot er compute-bound og alltid kan bruke en full andel, ender Max-Min Fairness med lik CPU-fordeling, slik Round Robin vanligvis gir.
+
+---
+
+## Approximating Max-Min Fairness {.semantic-numbered}
+
+### Why Perfect Fairness Is Impractical
+
+En helt nøyaktig løsning kunne valgt den processen som til enhver tid har fått **minst CPU-tid**. Men hvis A og B har fått like mye, vil A komme litt foran straks den kjører én instruction. Da måtte scheduler byttet til B umiddelbart for å holde fordelingen helt lik.
+
+```text
+A and B have received equal CPU time
+              │
+              ▼
+A runs one instruction
+              │
+              ▼
+A has received slightly more than B
+              │
+              ▼
+Switch to B ... and repeat
+```
+
+Dette ville gitt svært mange context switches. CPU-en kunne brukt mye tid på scheduling i stedet for å utføre nyttig arbeid. **Vi trenger derfor en tilnærming som er rettferdig over tid, uten at hver eneste instruction må fordeles perfekt.**
+
+### Fairness with a Time Quantum
+
+Vi kan tillate at en process ligger **opptil omtrent ett time quantum foran sin rettferdige andel**. Når scheduler må velge, prioriterer den en READY process som hittil har fått lite CPU-tid. Hvis ingen ligger vesentlig bak, kan den running processen få fortsette til quantumet er brukt opp.
+
+Dette hjelper spesielt I/O-bound processes. Mens en process venter på I/O, bruker den ingen CPU-tid. Når I/O er ferdig og den blir READY igjen, kan scheduler prioritere den fordi den har brukt lite CPU sammenlignet med de compute-bound processene som har kjørt i mellomtiden.
+
+```text
+Process A (I/O-bound): RUNNING → WAITING (I/O)
+                                   │
+Process B/C:                 use CPU meanwhile
+                                   │
+                            I/O completes
+                                   │
+                                   ▼
+                           A becomes READY
+                                   │
+                                   ▼
+                    Scheduler gives A CPU soon
+```
+
+En slik policy gir ikke fullstendig presisjon i hvert øyeblikk, men kan gi en **omtrent rettferdig fordeling over tid**, samtidig som context-switch overhead holdes på et mer fornuftig nivå.
+
+### Fairness vs. Scheduling Overhead
+
+For å velge processen som ligger lengst bak sin rettferdige CPU-andel, må scheduler holde oversikt over hvor mye CPU-tid processes har fått. En mulig løsning er en `priority queue` der processen med minst akkumulert CPU-tid velges først.
+
+Dette krever ekstra arbeid hver gang scheduler oppdaterer CPU-bruk eller velger neste process. På systemer med mange tasks og hyppige scheduling-beslutninger kan slik administrasjon bli kostbar.
+
+Det samme prinsippet kan også brukes på andre ressurser, for eksempel nettverk. En liten browser request kan få den båndbredden den trenger, mens en stor download får bruke resten. Dermed unngår vi at den store overføringen gjør små, tidsfølsomme requests unødvendig trege.
+
+**Max-Min Fairness viser hva vi ønsker fra fordelingen, men ikke nødvendigvis den enkleste måten å implementere en scheduler på.** I neste kapittel ser vi hvordan `Multi-Level Feedback Queue (MFQ)` bruker flere priority queues til å balansere responsiveness, fairness, starvation freedom og scheduling overhead.
+
+---

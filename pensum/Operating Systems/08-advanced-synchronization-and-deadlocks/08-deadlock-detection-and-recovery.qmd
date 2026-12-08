@@ -1,0 +1,298 @@
+---
+title: "Deadlock Detection and Recovery"
+toc-depth: 3
+---
+
+## Detecting and Recovering From Deadlocks {.semantic-numbered}
+
+Vi har sett to måter å håndtere deadlock på: **prevention** setter regler som hindrer deadlock, mens **avoidance** undersøker om en resource request kan godkjennes uten at systemet blir unsafe. En tredje mulighet er å **la deadlock kunne oppstå, oppdage den og deretter forsøke å løse den**.
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+`Deadlock detection and recovery` — Systemet kontrollerer om threads har blitt stående fast på grunn av ressursene de holder og venter på. Hvis deadlock oppdages, forsøker systemet å bryte ventingen slik at minst noen av threadene kan fortsette.
+:::
+
+Denne løsningen kan være nyttig når deadlocks skjer sjelden, og det ville vært dyrt å kontrollere eller begrense hver eneste resource request. Men to ting må fungere: **Vi må kunne oppdage problemet, og vi må kunne gjenopprette en konsistent state etterpå.** En detection-algoritme hjelper lite hvis det ikke finnes en trygg måte å frigjøre ressursene på.
+
+### Why Recovery Is Difficult
+
+En deadlocked thread holder ofte én eller flere ressurser mens den venter på andre. Det virker kanskje enkelt å stoppe threaden og frigjøre lockene dens, men det kan ødelegge shared state.
+
+Tenk at Thread A holder en mutex og skal flytte penger mellom to bankkontoer. Den har allerede trukket pengene fra den første kontoen, men har ikke lagt dem til den andre. Hvis kernel stopper A og bare frigjør mutexen, kan Thread B komme inn og se en **ufullstendig oppdatering**. Locken er ledig, men dataene er ikke nødvendigvis konsistente.
+
+```text
+Thread A holds lock
+       │
+       ├── accountA -= 100
+       ├── WAITING for another resource
+       │
+       ▼
+  Deadlock detected
+       │
+       ├── Unsafe: simply release lock
+       │           → accountB was never updated
+       │
+       └── Safe recovery requires
+           restoring consistent state
+```
+
+Derfor er det forskjell på å **frigjøre en ressurs** og å **angre arbeidet som ble utført mens ressursen var låst**. Å avslutte en vanlig process kan frigjøre ressursene dens, men det er ikke alltid trygt å drepe en thread som holder locks på shared kernel objects.
+
+---
+
+## Recovering From Deadlocks {.semantic-numbered}
+
+Recovery handler om å sørge for at programmet kan komme videre uten å etterlate data i en ugyldig tilstand. To viktige strategier er å fortsette uten en utilgjengelig ressurs eller å angre og prøve en operasjon på nytt.
+
+### Proceed Without the Resource
+
+Noen programmer er laget slik at de **kan fortsette selv om en annen tjeneste eller ressurs ikke svarer**. I stedet for å vente for alltid, kan programmet slutte å vente etter en viss tid og håndtere situasjonen som en feil.
+
+Et eksempel er en nettbutikk som trenger svar fra en inventory-service. Hvis tjenesten ikke svarer, kan systemet velge å håndtere bestillingen foreløpig og kontrollere lagerstatus senere. Dette krever at resten av programmet **tåler at informasjonen kan være ufullstendig**, og at en eventuell feil kan rettes opp etterpå.
+
+```text
+Request inventory information
+            │
+            ▼
+      Service responds?
+        │       │
+       YES      NO (timeout)
+        │       │
+        ▼       ▼
+   Continue   Use defined fallback
+   normally   and check later
+```
+
+En `timeout` er **ikke et bevis på deadlock**. Tjenesten kan bare være treg eller utilgjengelig av en annen grunn. Poenget er at programmet kan velge en trygg fallback i stedet for å vente ubegrenset. Det forutsetter god error handling gjennom hele programmet.
+
+### Transactions: Rollback and Retry
+
+`Transaction` — En gruppe operasjoner som behandles som én samlet endring. Enten fullføres operasjonen med `commit`, eller så angres endringene med `rollback` / `abort`.
+
+Transactions gjør recovery tryggere fordi systemet kan angre arbeidet til en thread **før ressursene frigjøres**. Hvis en transaction havner i deadlock, kan systemet velge den som skal avbrytes, gjenopprette dataene til tilstanden ved `beginTransaction`, og slippe ressursene den holdt. Da kan de andre transaksjonene fortsette.
+
+```text
+Transaction A                       Transaction B
+     │                                   │
+     ├── beginTransaction                ├── beginTransaction
+     ├── update shared state             ├── update shared state
+     ├── WAIT for resource B             ├── WAIT for resource A
+     │                                   │
+     └──────────── DEADLOCK ─────────────┘
+                        │
+               Abort Transaction B
+                        │
+               Roll back B's changes
+                        │
+               Release B's resources
+                        │
+               Transaction A continues
+                        │
+               Retry B later
+```
+
+En viktig regel er at **andre transactions ikke skal kunne observere uferdige oppdateringer** som senere må angres. Systemet kan for eksempel holde endringer private eller bruke locking som sørger for at endringene ikke blir synlige før commit. Dermed kan en rollback gjenopprette en konsistent state uten å måtte angre handlinger andre threads allerede har utført på grunnlag av uferdige data.
+
+Vi kan beskrive livssyklusen slik:
+
+| Operation | Hva skjer? |
+|---|---|
+| **Begin** | Transaction starter fra en kjent, konsistent state. |
+| **Commit** | Alle endringer godkjennes som én fullført operasjon. |
+| **Abort / rollback** | Endringer fra transaction blir angret, og ressursene kan frigjøres trygt. |
+| **Retry** | Transaction forsøkes på nytt når ressursene eller systemtilstanden har endret seg. |
+
+### Which Transaction Should Be Aborted?
+
+Hvis flere transactions er deadlocked, må systemet velge en **victim** som skal avbrytes. Å velge feil kan føre til at den samme transactionen stadig blir restartet og aldri fullfører, altså **starvation**.
+
+Én strategi er å prioritere eldre transactions og oftere avbryte yngre. Da får en eldre transaction mulighet til å fullføre, mens en avbrutt transaction etter hvert kan få høyere prioritet. **Wound-wait** er et eksempel på en regel som bruker transaction-alder: En eldre transaction kan tvinge en yngre transaction til å abortere dersom den yngre holder en ressurs den eldre trenger. En yngre transaction må derimot vente på en eldre.
+
+Wound-wait er en måte å **unngå deadlock gjennom en fast regel for venting og abort**, ikke en detection-algoritme som først leter etter en eksisterende syklus. Den illustrerer hvordan `rollback` også kan brukes til å forhindre at circular waiting oppstår.
+
+### Optimistic Concurrency Control
+
+`Optimistic concurrency control` lar transactions utføre arbeid **uten å låse dataene mens de leser og beregner endringer**. Hver transaction arbeider med en lokal versjon og registrerer hvilke data den bruker. Før `commit` undersøker systemet om noen av disse dataene er blitt endret av andre transactions.
+
+Hvis ingen relevant konflikt finnes, kan transactionen committe. Hvis noe har endret seg, blir den avbrutt og forsøkt på nytt. Fordi transactions ikke sitter og venter på hverandres locks under selve arbeidet, unngår denne modellen lock-based deadlock. Ulempen er at mange samtidige konflikter kan gi mye arbeid som må gjøres om igjen.
+
+Dette er en alternativ synchronization-strategi, ikke en vanlig mutex-implementasjon. Vi trenger å forstå prinsippet om **validering, abort og retry**, men ikke implementere et fullstendig transaction-system her.
+
+---
+
+## Detecting Deadlocks with Resource Graphs {.semantic-numbered}
+
+Når vi har en måte å gjenopprette state på, trenger vi en metode for å avgjøre **når recovery må brukes**. En vanlig løsning er å undersøke hvem som holder ressurser, og hvem som venter på dem. Da må en resource manager faktisk holde oversikt over dette; vanlige `pthread_mutex_lock()`-kall gir ikke automatisk slik deadlock detection og recovery.
+
+### Resource Allocation Graphs
+
+En `resource allocation graph` har to typer noder: **threads** og **resources**. Piler viser forholdet mellom dem:
+
+- `Thread → Resource`: Threaden **venter på** ressursen.
+- `Resource → Thread`: Ressursen **holdes av** threaden.
+
+Anta at Thread A holder `lock1` og venter på `lock2`, mens Thread B holder `lock2` og venter på `lock1`.
+
+```text
+(Thread A) ──waits for──► [lock2]
+    ▲                        │
+    │                        │ owned by
+ owned by                    ▼
+    │                    (Thread B)
+    │                        │
+    │                        │ waits for
+    │                        ▼
+ [lock1] ◄───────────────────┘
+```
+
+Vi får en **cycle**:
+
+```text
+Thread A → lock2 → Thread B → lock1 → Thread A
+```
+
+Når hver ressurs bare har **én instans**, og ingen kan ta tilbake ressursene mens de brukes, betyr denne syklusen at de involverte threadene er deadlocked. Ingen kan frigjøre ressursen den andre venter på, fordi begge er blokkert.
+
+### Wait-For Graphs
+
+Når hver ressurs har én instans, kan vi forenkle grafen til en `wait-for graph` med bare threads. Vi tegner `A → B` hvis A venter på en ressurs som B holder.
+
+```text
+Thread A ── waits for B ──► Thread B
+Thread A ◄── waits for A ── Thread B
+
+              DEADLOCK
+```
+
+En cycle i denne grafen betyr at threadene venter på hverandre i en lukket kjede. Den er derfor enkel å bruke når vi undersøker deadlocks som skyldes vanlige mutex-locks.
+
+### Multiple Instances: A Cycle Is Not Enough
+
+Hvis en ressurstype finnes i **flere instanser**, betyr ikke en cycle nødvendigvis deadlock. En thread utenfor ventekjeden kan bli ferdig og frigjøre en instans som en av de ventende trenger.
+
+Eksempel med **to instanser av `X` og én instans av `Y`**:
+
+| Thread | Holder | Venter på |
+|---|---|---|
+| A | Y | Én X |
+| B | Én X | Ingenting |
+| C | Én X | Y |
+
+Det finnes en sirkel gjennom A, X, C og Y. Men Thread B kan fortsatt fullføre, siden B ikke venter på noe. Da frigjør B sin `X`, og de andre kan komme videre:
+
+```text
+Initially:
+  X: 0 free (held by B and C)
+  Y: 0 free (held by A)
+
+B completes → releases X
+           ↓
+A receives X → completes → releases X and Y
+           ↓
+C receives Y → completes
+
+Result: No deadlock
+```
+
+Derfor må en detection-algoritme ved **multiple resource instances** undersøke hvilke ressurser som faktisk kan bli frigjort, ikke bare om grafen inneholder en cycle.
+
+---
+
+## Detecting Deadlock with Multiple Resources {.semantic-numbered}
+
+Vi kan bruke en algoritme som ligner på safety test fra Banker's algorithm. Forskjellen er at detection **ikke trenger å vite hvor mange ressurser hver thread maksimalt kan be om i fremtiden**. Vi undersøker bare ressursene som er tildelt nå, og forespørslene som allerede venter.
+
+### Current Allocation and Pending Requests
+
+Resource manager trenger tre typer informasjon:
+
+| Variable | Betydning |
+|---|---|
+| **Available** | Antall ledige instanser av hver ressurstype akkurat nå. |
+| **Allocation** | Hvor mange instanser hver thread allerede holder. |
+| **Request** | Hvor mange flere instanser hver thread for øyeblikket venter på. |
+
+`Request` er altså **ikke det samme som `Maximum` eller `Need`** fra Banker's algorithm. `Maximum` beskriver et fremtidig maksimumsbehov, mens `Request` beskriver **en forespørsel som allerede er blokkert nå**.
+
+### The Detection Algorithm
+
+Vi lager en lokal kopi av ledige ressurser, `Work = Available`. Deretter leter vi etter en thread som kan få oppfylt den forespørselen den allerede venter på. Vi antar at denne threaden deretter kan fullføre og frigjøre det den holder.
+
+```text
+Work = Available
+Finished[all threads] = false
+
+repeat:
+    Find an unfinished thread T where:
+        Request[T] <= Work   (for every resource type)
+
+    If no such thread exists:
+        break
+
+    // T can finish and return its resources
+    Work += Allocation[T]
+    Finished[T] = true
+
+If all threads are Finished:
+    No deadlock detected
+Else:
+    Remaining threads are deadlocked
+```
+
+Dette er en **simulering**, ikke faktiske resource allocations. Algoritmen spør om de ventende forespørslene kan fullføres i en eller annen rekkefølge, dersom threads som får ressursene sine etter hvert blir ferdige og frigjør det de holder.
+
+### Example: A Cycle Without Deadlock
+
+Vi bruker samme situasjon som i forrige eksempel. Det finnes `2 X` og `1 Y`, og ingen av dem er ledige akkurat nå.
+
+| Thread | Allocation (X, Y) | Request (X, Y) |
+|---|---|---|
+| A | (0, 1) | (1, 0) |
+| B | (1, 0) | (0, 0) |
+| C | (1, 0) | (0, 1) |
+
+```text
+Step 0: Work = (0 X, 0 Y)
+
+B requests (0, 0) → can finish
+Step 1: Work = (1 X, 0 Y)
+
+A requests (1, 0) → can finish
+Step 2: Work = (1 X, 1 Y)
+
+C requests (0, 1) → can finish
+Step 3: Work = (2 X, 1 Y)
+
+All threads can finish → NO DEADLOCK
+```
+
+Hvis vi derimot bare hadde hatt to threads, der A holdt den eneste `X` og ventet på `Y`, mens B holdt den eneste `Y` og ventet på `X`, ville `Work = (0, 0)` og ingen av forespørslene kunne blitt oppfylt. Algoritmen stopper uten at noen blir markert som ferdig: **deadlock er oppdaget**.
+
+Denne testen forutsetter at en thread som får oppfylt sin nåværende ventende forespørsel, kan fortsette til den frigjør ressursene sine uten nye blokkerende forespørsler. Den undersøker altså **nåværende deadlock**, ikke alle mulige deadlocks som kan oppstå senere.
+
+---
+
+## Detection Strategies and Tradeoffs {.semantic-numbered}
+
+Det er ikke alltid nødvendig å bevise en deadlock helt nøyaktig. Hvis recovery er relativt billig, kan systemet velge en enklere strategi og forsøke recovery når en operasjon **ser ut til å ha stått fast for lenge**.
+
+### Timeouts and False Positives
+
+Med `timeout` kan en thread slutte å vente etter en bestemt tidsgrense. Systemet kan da bruke en fallback, avbryte en transaction eller prøve på nytt.
+
+Dette kan gi en **false positive**: Programmet antar at det finnes et problem som krever recovery, selv om en annen thread bare var treg og ville ha frigjort ressursen litt senere. En grafbasert detection-algoritme kan være mer presis, men trenger oversikt over ressursene og koster arbeid å kjøre.
+
+Det avgjørende er hva det koster å gjøre feil. Hvis vi kan angre en transaksjon trygt, kan det være akseptabelt å abortere en gang for mye. Hvis recovery derimot innebærer å stoppe viktig kernel-arbeid eller miste data, må vi være mer forsiktige.
+
+### Prevention, Avoidance and Detection/Recovery
+
+| Strategy | Når avgjøres det? | Hva gjør systemet? |
+|---|---|---|
+| **Prevention** | Før programmet kjøres, gjennom designregler | Hindrer minst én nødvendig deadlock-betingelse. |
+| **Avoidance** | Før en resource request godkjennes | Nekter eller utsetter forespørsler som ville gjort systemet unsafe. |
+| **Detection/recovery** | Etter at venting har oppstått | Oppdager en deadlock eller et mulig problem, og forsøker å gjenopprette fremdrift. |
+
+Vi kan ikke bare velge detection/recovery fordi den virker enklere. Den fungerer best når **recovery kan gjøres trygt**, for eksempel ved transactions med rollback eller tjenester som tåler timeout og fallback. Hvis vi ikke kan angre en uferdig oppdatering, er prevention eller avoidance ofte nødvendig.
+
+**Forskjellen å forstå:** Banker's algorithm bruker `Maximum` og fremtidige ressursbehov for å hindre en unsafe tildeling. Deadlock detection bruker i stedet `Allocation`, `Available` og **allerede ventende `Request`** for å finne ut om threadene faktisk har stoppet opp. Recovery handler deretter om hvordan vi kan bryte deadlocken uten å ødelegge shared state.
+
+---

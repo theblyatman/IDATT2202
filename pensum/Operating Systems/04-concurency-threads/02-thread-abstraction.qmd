@@ -1,0 +1,693 @@
+---
+title: "Thread Abstraction"
+toc-depth: 3
+---
+
+## Thread Abstraction {.semantic-numbered}
+
+I forrige del så vi **hvorfor** applications bruker threads:
+
+```text
+program structure
+responsiveness
+parallelism
+hiding I/O latency
+```
+
+Nå går vi ett nivå dypere.
+
+> **Hva er egentlig en thread, og hva lover thread abstractionen programmereren?**
+
+Boka definerer en thread som:
+
+> **A single execution sequence that represents a separately schedulable task.**
+
+Det betyr at en thread har to sentrale egenskaper og begge delene er nødvendige for å forstå hva en thread er.
+
+![Process Abstraction](images/ThreadProperties.png){#fig-process-abstraction width=85% fig-align="center"}
+
+
+---
+
+## What Is a Thread? {.semantic-numbered}
+
+En `thread` kan forstås som én **logical flow of execution** inne i et program.
+
+For eksempel:
+
+```c
+int x = 10;
+
+if (x > 5) {
+    x++;
+}
+
+printf("%d\n", x);
+```
+
+Fra threadens perspektiv skjer instructions i en bestemt sequence:
+
+```text
+load x
+  ↓
+compare x
+  ↓
+increment x
+  ↓
+call printf()
+```
+
+Dette ligner helt vanlig sequential programming. 
+
+Men en thread er mer enn bare en sequence med instructions - Operating systemet kan også schedule thread-en uavhengig av andre threads.
+
+---
+
+### Single Execution Sequence
+
+Hver thread utfører `én sequence av instructions`.
+
+```text
+Thread A
+   │
+   ▼
+instruction 1
+   ↓
+instruction 2
+   ↓
+function call
+   ↓
+loop
+   ↓
+instruction 3
+```
+
+Innenfor thread-en gjelder fortsatt den vanlige programming modellen:
+
+```text
+statement -> next statement -> next statement
+```
+
+Selv om thread-en senere kan bli suspended av operating systemet, opplever programmet fortsatt execution som én sammenhengende sequence.
+
+For eksempel:
+
+```text
+Programmer's View
+
+A1 -> A2 -> A3 -> A4
+```
+
+Thread-en trenger ikke selv vite om operating systemet har pauset execution mellom `A2` og `A3`, ved for eksempel syscall eller interrupt.
+
+---
+
+### Separately Schedulable Task
+
+Den andre viktige egenskapen er at en thread er **separately schedulable**.
+
+Operating systemet kan `run -> suspend -> resume` én thread, uavhengig av andre threads.
+
+Anta at én process har 3 threads:
+```text
+Process
+   ├── Thread A
+   ├── Thread B
+   └── Thread C
+```
+
+Scheduler kan velge:
+
+```text
+Thread A → RUNNING
+Thread B → READY
+Thread C → READY
+```
+
+og senere:
+
+```text
+Thread A → BLOCKED (I/O)
+Thread B → RUNNING
+Thread C → READY
+```
+
+Dette er det som skiller en thread fra for eksempel en vanlig function. En function er også en sequence med instructions:
+
+```text
+function()
+   ├── instruction
+   ├── instruction
+   └── instruction
+```
+
+men function-en er `ikke nødvendigvis en egen schedulable task`.
+
+Scheduler velger **threads** (logical flows of execution), ikke individuelle function calls.
+
+---
+
+## Scheduling Threads {.semantic-numbered}
+
+Et system kan ha `langt flere threads` enn physical CPU cores. Operating systemet må derfor bestemme:
+
+> Hvilke threads skal faktisk kjøre akkurat nå?
+
+Dette er jobben til **thread scheduler**.
+
+![Process Abstraction](images/Scheduling%20Threads.png){#fig-scheduling-threads width=95% fig-align="center"}
+
+---
+
+### Running, Suspending and Resuming
+
+Scheduler holder styr på hvilke tilstand threads har:
+
+- RUNNING - Utføres i øyeblikket på én CPU core.
+- READY - Venter på sitt øyeblikk til å bli utført på én CPU core.
+
+Når Scheduler utfører valgene siden kan den velge å 
+
+- suspend - Sette en RUNNING thread til READY
+- resume - Sette READY thread til RUNNING.
+
+For eksempel:
+
+![Process Abstraction](images/SchedulerOperations.png){#fig-scheduler-operations width=75% fig-align="center"}
+
+---
+
+### Transparent Suspension
+
+Dette er en viktig del av abstractionen.
+
+Anta Thread A har 4 instructions: `A1 -> A2 -> A3 -> A4`
+
+Men er **realistiks physical execution** kan egentlig være :
+
+```text
+A1
+ ↓
+A2
+ ↓
+Thread A suspended
+ ↓
+Thread B runs
+ ↓
+Thread C runs
+ ↓
+Thread A resumes
+ ↓
+A3
+ ↓
+A4
+```
+
+Men fra `Thread A sitt perspektiv` så ble ingenting annerledes:
+
+```text
+A1 -> A2 -> A3 -> A4
+```
+
+Scheduler switching er altså normalt **transparent** for instructions i thread-en. 
+For en programmerer er instruction-rekkefølgen viktig, ikke nøyaktig når CPU-en fysisk utførte hver instruction.
+
+---
+
+### The Virtual Processor Illusion
+
+Boka beskriver abstractionen på en nyttig måte:
+
+> Hver thread oppfører seg som om den kjører på sin egen **virtual processor**.
+
+Physical reality:
+
+```text
+                    CPU
+                     │
+              Thread Scheduler
+                     │
+          ┌──────────┼──────────┐
+          ▼          ▼          ▼
+       Thread A   Thread B   Thread C
+```
+
+Scheduler bytter mellom threadene.
+
+Men hver thread kan tenke:
+
+```text
+Thread A
+   │
+   ▼
+Virtual Processor A
+```
+
+```text
+Thread B
+   │
+   ▼
+Virtual Processor B
+```
+
+```text
+Thread C
+   │
+   ▼
+Virtual Processor C
+```
+
+Fra Thread A sitt perspektiv fortsetter execution sekvensielt.:
+
+```text
+A1 -> A2 -> A3 -> A4
+```
+
+Det eneste thread-en merker er at dens virtual processor noen ganger virker i ulik hastighet, fordi scheduler kan stoppe thread-en og la andre threads bruke CPU-en:
+
+```text
+fast -> slow -> fast -> very slow -> fast
+```
+
+Derfor beskriver boka en thread som om den kjører på:
+
+> **a dedicated virtual processor with unpredictable and variable speed**
+
+---
+
+### Thread Interleavings
+
+Når flere threads kjører concurrently, kan instructions fra ulike threadene utføres i mange forskjellige rekkefølger.
+
+Anta:
+
+```text
+Thread A og Thread B:
+
+A1 → A2 → A3
+
+B1 → B2 → B3
+```
+
+Mulig executions:
+
+```text
+A1 -> A2 -> B1 -> B2 -> A3 -> B3
+B1 -> A1 -> B2 -> A2 -> B3 -> A3
+A1 -> B1 -> B2 -> B3 -> A2 -> A3
+
+```
+
+Disse forskjellige kombinasjonene kalles `Interleavings`.
+
+
+Scheduler bestemmer hvilken `interleaving` som faktisk oppstår. Derfor kan vi ikke anta:
+
+---
+
+## Cooperative vs. Preemptive Multithreading {.semantic-numbered}
+
+Det finnes to forskjellige måter et system kan bestemme når en running thread må gi fra seg CPU-en.
+
+Forskjellen er:
+
+> **Hvem bestemmer når den running thread-en må stoppe?**
+
+![Process Abstraction](images/CooperativePreemtiveMultiThreading.png){#fig-cooperative-preemptive-multi-threading width=95% fig-align="center"}
+
+---
+
+### Cooperative Multithreading
+
+Med **cooperative multithreading** beholder en running thread CPU-en helt til den **selv frivillig gir fra seg kontrollen**.
+
+Det kan for eksempel skje ved at thread-en kaller:
+
+```c
+yield();
+```
+
+Konseptuelt:
+
+```text
+Thread A
+   │
+   │ running
+   │
+   │ running
+   │
+   │ yield()
+   ▼
+Scheduler
+   │
+   │ chooses another thread
+   ▼
+Thread B
+   │
+   │ running
+   ▼
+```
+
+Det viktige er:
+
+> **Scheduler suspender normalt ikke Thread A vilkårlig. Thread A bestemmer selv når den gir fra seg CPU-en.**
+
+Dette betyr at en thread kan utføre en sammenhengende del av arbeidet uten at en annen thread plutselig overtar CPU-en midt i denne execution-sekvensen.
+
+Hvis bare én thread kan kjøre om gangen:
+
+```text
+Thread A
+RUNNING
+   │
+   │ modifies shared state
+   │
+   │
+   │ yield()
+   ▼
+
+Thread B
+RUNNING
+```
+
+kan Thread B først begynne å kjøre etter at Thread A har gitt fra seg CPU-en. Dette kan gjøre execution enklere å følge:
+
+```text
+Thread A runs
+      ↓
+Thread A changes shared state
+      ↓
+Thread A yields
+      ↓
+Thread B runs
+      ↓
+Thread B can now change shared state
+```
+
+Vi får dermed mer kontroll over **hvor thread switches kan skje**. Men cooperative multithreading har en viktig ulempe:
+
+> Systemet er avhengig av at running threads faktisk samarbeider og gir fra seg CPU-en.
+
+Anta at `Thread A aldri gjør det`:
+
+```text
+Thread A
+   │
+   │ running
+   │
+   │ running
+   │
+  ...
+   └── never yields
+```
+
+Da får ikke de andre threadene mulighet til å kjøre:
+
+```text
+Thread A → RUNNING
+
+Thread B → READY
+Thread C → READY
+Thread D → READY
+```
+
+Resultatet kan bli:
+
+```text
+Thread A never yields
+        ↓
+Thread A keeps CPU
+        ↓
+other threads cannot run
+        ↓
+application becomes unresponsive
+```
+
+Hovedtradeoffen blir derfor:
+
+```text
+Cooperative Multithreading
+    │
+    ├── Advantage - thread switches happen
+    │               at predictable points
+    │
+    └── Disadvantage - one thread can keep
+                       the CPU for too long
+```
+
+Dette er nettopp problemet **preemptive multithreading** prøver å løse:
+
+```text
+Cooperative
+→ thread decides when to stop
+
+Preemptive
+→ scheduler can stop the thread
+```
+
+
+### Preemptive Multithreading
+
+Med **preemptive multithreading** kan scheduler `stoppe en running thread uten at thread-en frivillig gir fra seg CPU-en`.
+
+```text
+Thread A READY
+   │
+RUNNING
+   │
+   │ scheduler preempts
+   ▼
+READY
+
+Thread B READY
+   │
+   │ scheduler selects
+   ▼
+RUNNING
+```
+
+> Thread A kan altså bli suspended mellom 2 av sine instructions uten å vite når det skjer.
+
+Dette gjør det vanskeligere å forutsi `interleavings`.
+
+Men det hindrer én thread fra å beholde **CPU-en på ubestemt tid**. Boka bruker **preemptive multithreading** som standardmodell videre.
+
+Når boka sier **multithreading** uten å spesifisere noe annet, mener den derfor normalt: `preemptive multithreading`
+
+---
+
+### Cooperative vs. Preemptive
+
+| | **Cooperative** | **Preemptive** |
+|---|---|---|
+| Hvem gir fra seg CPU-en? | Thread-en selv | Scheduler/kernel |
+| Kan thread stoppes ufrivillig? | Normalt nei | Ja |
+| Interleavings | Mer kontrollerbare | Mer unpredictable |
+| Long-running thread | Kan monopolisere CPU | Kan preemptes |
+| Standard i boka | Nei | Ja |
+
+
+---
+
+## Why Thread Speed Is Unpredictable {.semantic-numbered}
+
+Thread abstractionen gir med vilje `ingen garanti om hvor raskt en thread kjører sammenlignet med andre threads`.
+
+Det betyr at vi ikke kan skrive kode basert på antakelser som:
+
+```text
+"Thread A will definitely reach this point first, so no need to validate that"
+```
+
+Execution speed kan endre seg både på grunn av **scheduler** og **hardware**.
+
+---
+
+### Scheduling Variability
+
+Scheduler bestemmer:
+
+- when a thread runs
+- how long it runs
+- when it is preempted
+- when it resumes
+
+Samme program kan derfor `få forskjellige schedules`.
+
+Run 1:
+
+```text
+Time ─────────────────────────→
+     A A A A     A A  
+             B B     B
+
+```
+
+Run 2:
+
+```text
+Time ─────────────────────────→
+     B     B B B
+       A A       A A A
+ 
+```
+
+Alle kan være **valid executions**.
+
+Derfor:
+
+```text
+Same Program
+     ↓
+Different Scheduling
+     ↓
+Different Interleavings
+```
+
+---
+
+### Hardware and System Variability
+
+Selv i en perfekt verden der hvor hver thread hadde sin egen physical CPU core, ville execution speed fortsatt ikke være konstant.
+
+Boka peker på flere faktorer som kan variere over tid og dermed påvirke hastigheten (CPU:5GHz --overheting--> CPU:3.2GHz):
+
+- Cache Misses
+- Memory Latency
+- CPU Clock Speed
+- Number of Processors
+- Other System Activity
+- Network Messages
+- User Input
+- Debugging
+
+
+---
+
+### Correctness Must Not Depend on Speed
+
+Dette er det viktigste poenget i hele denne delen. Anta at Thread A og Thread B samarbeider. Vi kan **ikke** skrive programmet slik:
+
+```text
+Thread A is usually faster
+        ↓
+therefore A must finish first
+```
+
+Fordi neste execution kan bli påvirket av faktorer som ikke sikrer denne antagelsen.
+
+Dermed må `correctness` være uavhengig av **relative execution speed** og **schedules**.
+
+
+Hvis threads er helt independent `Thread A ✕ Thread B` og ikke deler memory space, resources og state, spiller execution order **normalt ingen rolle**.
+
+Men mange ekte programmer har vanligvis en **shared state**, altså:
+
+```text
+Thread A ─┐
+          ├──→ Shared Data
+Thread B ─┘
+```
+
+Da kan forskjellige interleavings påvirke resultatet.
+
+Derfor trenger vi senere `Explicit Synchronization` (Kapitell 5) som sikrer correctness uavhengig av scheduling. Dette leder direkte videre mot concurrency-problemet:
+
+```text
+Multiple Threads
+       ↓
+Unpredictable Scheduling
+       ↓
+Many Possible Interleavings
+       ↓
+Shared State
+       ↓
+Potential Correctness Problems
+       ↓
+Synchronization
+```
+
+---
+
+## Is an Interrupt Handler a Thread? {.semantic-numbered}
+
+Boka bruker et interessant spørsmål for å teste thread-definitionen:
+
+> Er en kernel interrupt handler en thread?
+
+Svaret er `NEI`:
+
+En interrupt handler har riktignok **én execution sequence**:
+
+```text
+Interrupt Handler
+       │
+       ▼
+instruction
+       ↓
+instruction
+       ↓
+instruction
+       ↓
+    HANDELED
+```
+
+Dermed oppfyller den første delen av thread-definitionen:
+
+```text
+Single Execution Sequence
+→ YES
+```
+
+Men den er ikke **separately schedulable**.
+
+En vanlig thread startes fordi:
+
+```text
+Thread Scheduler
+      ↓
+selects Thread
+      ↓
+Thread Runs
+```
+
+En interrupt handler starter derimot fordi hardware genererer et interrupt:
+
+```text
+Hardware Device
+      ↓
+Interrupt
+      ↓
+CPU transfers control
+      ↓
+Interrupt Handler
+```
+
+`Thread` - Scheduler decides when it runs
+
+`Interrupt Handler` - Hardware event triggers execution
+
+Derfor:
+
+```text
+                            INTERRUPT HANDLER
+
+Single execution sequence?        YES
+
+Separately schedulable task?      NO
+
+                                   ↓
+                              NOT A THREAD
+```
+
+Når interrupt handler først starter, kjører den normalt til completion, med mindre en høyere-priority interrupt avbryter den.
+
+Dette viser hvorfor begge delene av thread-definitionen er nødvendige.
+
+---
+
+## The Whole Picture
+
+Thread abstractionen kan nå oppsummeres slik:
+
+![Process Abstraction](images/ThreadAbstraction.png){#fig-thread-abstraction width=95% fig-align="center"}

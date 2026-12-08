@@ -1,0 +1,892 @@
+---
+title: "Thread Life Cycle"
+toc-depth: 3
+---
+
+## Thread Life Cycle {.semantic-numbered}
+
+I 4.4 så vi **hva state en thread må ha** for at operating systemet skal kunne stoppe og senere fortsette execution:
+
+```text
+TCB
+Stack
+Registers
+Metadata
+```
+
+Nå ser vi på noe annet:
+
+> **Hvilken state er thread-en i gjennom levetiden sin, og hva får den til å bytte state?**
+
+En thread går gjennom fem sentrale states:
+
+```text
+INIT
+ ↓
+READY
+ ↓
+RUNNING
+ ↙  ↓  ↘
+READY WAITING FINISHED
+```
+
+De fem states betyr:
+
+| **State** | **Meaning** |
+|---|---|
+| `INIT` | Thread blir opprettet og per-thread state initialiseres |
+| `READY` | Thread kan kjøre, men bruker ikke en processor akkurat nå |
+| `RUNNING` | Thread kjører på en processor |
+| `WAITING` | Thread kan ikke fortsette før en bestemt event skjer |
+| `FINISHED` | Thread er ferdig og skal aldri kjøre igjen |
+
+
+![Process Abstraction](images/ThreadLifeCycle.png){#fig-process-abstraction width=95% fig-align="center"}
+
+---
+
+## INIT {.semantic-numbered}
+
+Thread creation setter først thread-en i `INIT`.
+
+I denne fasen oppretter og initialiserer systemet per-thread structures fra 4.4:
+
+```text
+thread_create()
+      ↓
+     INIT
+      ↓
+create / initialize
+      ↓
+     TCB
+    Stack
+Register state
+      ↓
+     READY
+```
+
+Når initialization er ferdig, settes thread-en til `READY` og TCB-en legges på **ready list**.
+
+```text
+INIT
+ ↓
+initialization complete
+ ↓
+TCB added to ready list
+ ↓
+READY
+```
+
+> `INIT` er altså en midlertidig state mens systemet gjør thread-en klar for execution.
+
+---
+
+## READY {.semantic-numbered}
+
+En thread i `READY` er **runnable**:
+
+> Den kunne ha kjørt nå dersom den fikk en processor.
+
+Men den kjører ikke akkurat nå. I `READY`:
+
+```text
+TCB
+→ stored on ready list
+
+Register state
+→ stored in TCB
+```
+
+Scheduler kan når som helst velge en READY thread:
+
+```text
+READY
+  │
+  │ scheduler selects thread
+  ▼
+load registers from TCB
+  │
+  ▼
+RUNNING
+```
+
+### Ready List
+
+Boka bruker begrepet **ready list** om alle runnable threads som venter på processor-time.
+
+```text
+Ready List
+    ├── Thread A
+    ├── Thread B
+    ├── Thread C
+    └── Thread D
+```
+
+Det trenger ikke bokstavelig talt være en linked list. Operating systemet kan bruke mer avanserte data structures, for eksempel en priority queue.
+
+Det viktige er konseptet:
+
+```text
+READY
+→ runnable
+→ waiting for CPU
+```
+
+---
+
+## RUNNING {.semantic-numbered}
+
+En thread i `RUNNING` kjører faktisk på en processor.
+
+```text
+Processor
+   │
+   ▼
+Thread A
+RUNNING
+```
+
+Forskjellen fra `READY` er hvor register state-en befinner seg.
+
+```text
+READY
+
+Registers
+   ↓
+stored in TCB
+```
+
+mens:
+
+```text
+RUNNING
+
+Registers
+   ↓
+loaded into CPU registers
+```
+
+Altså:
+
+```text
+READY
+  │
+  │ scheduler
+  ▼
+restore register state
+  │
+  ▼
+CPU registers
+  │
+  ▼
+RUNNING
+```
+
+En RUNNING thread kan forlate processor-en på flere måter:
+
+![Process Abstraction](images/FromRunningToOther.png){#fig-from-running-to-other width=85% fig-align="center"}
+
+---
+
+### Preemption
+
+Scheduler kan stoppe en running thread `uten at thread-en selv ber om det`.
+
+```text
+Thread A
+RUNNING
+   │
+   │ scheduler preempts (stops)
+   ▼
+save registers
+   │
+   ▼
+TCB A
+   │
+   ▼
+READY
+```
+
+Systemet gjør konseptuelt:
+
+```text
+1. Save Thread A registers → TCB A
+2. Put Thread A back in READY
+3. Select another READY thread
+4. Load that thread's registers
+5. Run it
+```
+
+Thread A kan senere bli scheduled igjen og fortsette fra samme instruction sequence.
+
+---
+
+### `thread_yield()`
+
+En running thread kan også frivillig gi fra seg processor-en:
+
+```c
+thread_yield();
+```
+
+Lifecycle-transitionen er:
+
+```text
+RUNNING
+   │
+   │ thread_yield()
+   ▼
+READY
+```
+
+Forskjellen er hvem som initierer switch-en:
+
+```text
+Preemption
+→ scheduler decides
+
+yield()
+→ running thread decides
+```
+
+Men thread state endres på samme måte:
+
+```text
+RUNNING → READY
+```
+
+---
+
+### READY ↔ RUNNING Can Happen Many Times
+
+Én thread kan bytte mellom `READY` og `RUNNING` svært mange ganger:
+
+```text
+READY -> RUNNING -> READY -> RUNNING -> READY -> RUNNING
+```
+
+Fordi operating systemet lagrer og restore-er register state korrekt, påvirker disse overgangene normalt bare **hvor raskt** thread-en gjør progress.
+
+Fra thread-ens eget perspektiv fortsetter instruction sequence-en:
+
+```text
+A1 → A2 → A3 → A4
+```
+
+selv om physical execution kan være:
+
+```text
+A1 -> A2 -> A preempted -> B thread runs -> A restored -> A3 -> A4
+```
+
+---
+
+::: {.callout-note .semantic-information}
+## Book Convention: RUNNING and the Ready List
+
+I boka betyr:
+
+```text
+READY
+→ TCB is on ready list
+
+RUNNING
+→ TCB is not on ready list
+```
+
+Noen operating systems, blant annet Linux, bruker en annen intern convention der den running thread-en også kan representeres som en del av schedulerens runnable structure.
+
+Begge modeller kan fungere. I notatene følger vi **bokas convention**.
+:::
+
+---
+
+## WAITING {.semantic-numbered}
+
+En thread i `WAITING` venter på at en bestemt **event** skal skje.
+
+Det viktigste skillet er:
+
+```text
+READY
+→ thread can run, but needs CPU
+
+WAITING
+→ thread cannot make progress yet
+```
+
+Selv om en processor var helt ledig, ville en WAITING thread ikke kunne fortsette.
+
+For eksempel kan main vente på at en worker skal bli ferdig:
+
+```text
+Main Thread
+RUNNING
+   │
+   │ thread_join(worker)
+   ▼
+worker not finished
+   │
+   ▼
+WAITING
+```
+
+Main trenger nå ikke CPU.
+
+Den trenger at worker-threaden avslutter.
+
+---
+
+### Waiting Lists
+
+Når en thread går til `WAITING`, skal den ikke ligge på ready list.
+
+TCB-en flyttes i stedet til en **waiting list** knyttet til event-en den venter på.
+
+```text
+RUNNING
+   │
+   │ wait for event
+   ▼
+WAITING LIST
+   │
+   │ event occurs
+   ▼
+READY LIST
+   │
+   │ scheduler
+   ▼
+RUNNING
+```
+
+Dette gir lifecycle-transitionene:
+
+```text
+RUNNING → WAITING
+```
+
+og senere:
+
+```text
+WAITING → READY
+```
+
+Merk at event-en normalt **ikke** gjør thread-en direkte RUNNING:
+
+```text
+WAITING
+   ↓
+event occurs
+   ↓
+READY
+   ↓
+scheduler selects
+   ↓
+RUNNING
+```
+
+Boka kobler waiting lists til **synchronization variables**, som behandles videre i Chapter 5.
+
+---
+
+### `thread_join()` Example
+
+`thread_join()` fra 4.3 er et konkret eksempel på `WAITING`.
+
+```text
+Main RUNNING
+     │
+     │ thread_join(T1)
+     ▼
+Is T1 finished?
+   /       \
+ YES       NO
+  │         │
+  │         ▼
+  │      WAITING
+  │         │
+  │     T1 exits
+  │         │
+  │         ▼
+  │       READY
+  │         │
+  └───────► continue when scheduled
+```
+
+Hvis T1 allerede er ferdig:
+
+```text
+thread_join(T1)
+      ↓
+T1 already FINISHED
+      ↓
+join returns
+```
+
+Hvis T1 fortsatt kjører:
+
+```text
+thread_join(T1)
+      ↓
+Main → WAITING
+      ↓
+T1 finishes
+      ↓
+Main → READY
+```
+
+---
+
+## FINISHED {.semantic-numbered}
+
+Når en thread er ferdig, går den til `FINISHED`.
+
+```text
+RUNNING
+   │
+   │ thread_exit(value)
+   ▼
+FINISHED
+```
+
+En FINISHED thread:
+
+> **skal aldri kjøre igjen.**
+
+Men det betyr ikke nødvendigvis at all thread state slettes umiddelbart.
+
+Systemet kan beholde TCB-en på en **finished list** en stund.
+
+```text
+Thread
+  │
+thread_exit(105)
+  ▼
+FINISHED
+  │
+TCB kept temporarily
+  │
+exit value = 105
+```
+
+Hvorfor?: Fordi en annen thread kan trenge exit value gjennom `thread_join()`:
+
+```text
+Worker
+  │
+thread_exit(105)
+  ▼
+FINISHED
+  │
+TCB stores exit value
+  │
+  ▼
+Parent calls thread_join()
+  │
+  ▼
+reads 105
+  │
+  ▼
+TCB can be reclaimed
+```
+
+Dermed:
+
+```text
+FINISHED ≠ all state immediately deleted
+```
+
+`Når state-en ikke lenger trengs, kan systemet reclaim-e TCB, stack og andre per-thread resources.`
+
+---
+
+## Thread State Transitions {.semantic-numbered}
+
+Hele lifecycle-en kan oppsummeres med transitionene:
+
+| **Transition** | **Cause** |
+|---|---|
+| `INIT → READY` | Thread initialization er ferdig |
+| `READY → RUNNING` | Scheduler velger thread-en |
+| `RUNNING → READY` | Preemption eller `thread_yield()` |
+| `RUNNING → WAITING` | Thread må vente på en event |
+| `WAITING → READY` | Event-en skjer |
+| `RUNNING → FINISHED` | Thread avslutter |
+
+Mental modell:
+
+```text
+                                          INIT
+                                            │
+                                            ▼
+                                          READY
+                                            │
+                                        scheduler
+                                            ▼
+                                        RUNNING
+                                      /     |     \
+                                    /       |       \
+                                preempt    wait     exit
+                                yield       │         │
+                                  ↓         ▼         ▼
+                                READY    WAITING   FINISHED
+                                            │
+                                        event occurs
+                                            │
+                                            ▼
+                                          READY
+```
+
+Dette er den viktigste state machine-en i 4.5.
+
+---
+
+## Where Is the Thread State Stored? {.semantic-numbered}
+
+Boka kobler lifecycle direkte tilbake til `TCB` og registers fra 4.4.
+
+| **Thread State** | **TCB Location** | **Register Location** |
+|---|---|---|
+| `INIT` | Being created | TCB |
+| `READY` | Ready list | TCB |
+| `RUNNING` | Running | Processor registers |
+| `WAITING` | Synchronization variable's waiting list | TCB |
+| `FINISHED` | Finished list, then deleted | TCB or deleted |
+
+Det sentrale mønsteret er:
+
+```text
+NOT RUNNING
+     ↓
+register state stored in TCB
+```
+
+mens:
+
+```text
+RUNNING
+   ↓
+register state loaded into processor
+```
+
+For eksempel:
+
+```text
+READY
+  │
+  │ scheduler selects
+  ▼
+load registers from TCB
+  │
+  ▼
+RUNNING
+```
+
+og ved preemption:
+
+```text
+RUNNING
+   │
+   │ preempt
+   ▼
+save registers into TCB
+   │
+   ▼
+READY
+```
+
+Dette binder 4.4 og 4.5 sammen:
+
+```text
+4.4:
+What execution state does a thread HAVE?
+        ↓
+TCB + Stack + Registers
+
+4.5:
+What lifecycle state is the thread IN?
+        ↓
+INIT / READY / RUNNING / WAITING / FINISHED
+```
+
+---
+
+## The Idle Thread {.semantic-numbered}
+
+Hvis et system har `n-processors`, prøver operating systemet normalt å ha én RUNNING thread per processor.
+
+Men hva skjer hvis ready list er tom?
+
+```text
+Ready List
+   │
+ empty
+   ▼
+Idle Thread
+   │
+   ▼
+RUNNING
+```
+
+`Idle Thread` - Operating systemet har derfor vanligvis en low-priority **idle thread** per processor.
+Som er en spesiel system-task som kjører automatisk når OS eller program har ingen Ready threads i readylisten. Altså når ingen arbeid må utføres.
+
+```text
+CPU 0 → Idle Thread 0
+CPU 1 → Idle Thread 1
+CPU 2 → Idle Thread 2
+```
+
+Idle thread-en gjør ikke application work. På moderne processors brukes den til å sette processor-en i en low-power sleep mode:
+
+```text
+Idle Thread
+    │
+    ▼
+CPU enters sleep mode
+    │
+    │ hardware interrupt
+    ▼
+CPU wakes up
+```
+
+Et I/O interrupt kan for eksempel gjøre en WAITING thread READY:
+
+```text
+Thread A
+WAITING for I/O
+      │
+      │ I/O completes
+      ▼
+Hardware Interrupt
+      │
+      ▼
+Thread A → READY
+      │
+      ▼
+Scheduler selects Thread A
+      │
+      ▼
+RUNNING
+```
+
+Hvis ingen thread blir READY, kan idle thread-en bare fortsette og sette processor-en i sleep igjen.
+
+Boka peker også på at dette er nyttig i virtual machines: en idle guest OS kan gi fra seg physical CPU-time slik at host systemet kan kjøre noe annet.
+
+---
+
+## Reasoning About Thread States {.semantic-numbered}
+
+Boka bruker lifecycle-modellen til å stille spørsmål om hva vi faktisk kan vite om en thread.
+
+### What State Is a Thread In After `join()` Returns?
+
+Anta:
+
+```c
+thread_join(thread);
+```
+
+Når `thread_join()` returnerer for denne thread-en, vet vi at target thread-en allerede har avsluttet.
+
+```text
+Target Thread
+     │
+thread_exit()
+     ▼
+FINISHED
+     │
+     │ parent retrieves exit value
+     ▼
+thread_join() returns
+```
+
+Dermed er target thread-en i:
+
+```text
+FINISHED
+```
+
+Dette følger direkte av `join()`-semantikken.
+
+---
+
+### How Often Can a Thread Enter READY?
+
+Boka bruker også `threadHello` til å illustrere hvor mange schedules som er mulige.
+
+På en uniprocessor må main først være READY for i det hele tatt å kunne bli scheduled:
+
+```text
+Main
+INIT
+ ↓
+READY
+ ↓
+RUNNING
+```
+
+For at child threads senere skal kunne kjøre, må main på et tidspunkt gi fra seg processor-en:
+
+```text
+Main RUNNING
+     ↓
+READY or WAITING
+     ↓
+child threads run
+```
+
+I et minimumsscenario kan children gjøre seg helt ferdige før main scheduled igjen.
+
+Dermed kan main gå inn i `READY` så lite som omtrent:
+
+```text
+2 times
+```
+
+Men det finnes ingen liten fast maksimumsgrense:
+
+```text
+RUNNING
+  ↓ preempt
+READY
+  ↓ schedule
+RUNNING
+  ↓ preempt
+READY
+  ↓
+...
+```
+
+Scheduler kan i prinsippet preempte thread-en svært mange ganger uten å endre program correctness.
+
+Poenget er:
+
+> **Correctness kan ikke avhenge av hvor mange ganger scheduler preempter og rescheduler en thread.**
+
+---
+
+## Where Is My TCB? {.semantic-numbered}
+
+Thread librar (POSIX) trenger ofte å finne TCB-en til **current thread**.
+
+For eksempel for å:
+
+```text
+change thread priority
+access thread-local variables
+inspect thread metadata
+```
+
+En første idé kunne være:
+
+```c
+TCB *currentTCB; //Pointer til addressen der tcp er
+```
+
+På en **uniprocessor** kan dette fungere:
+
+```text
+One CPU
+  │
+  ▼
+one RUNNING thread
+  │
+  ▼
+currentTCB
+```
+
+Når scheduler bytter thread, oppdateres global pointer.
+
+---
+
+### The Problem on Multiple Processors
+
+På en multiprocessor kan flere threads være RUNNING samtidig:
+
+```text
+CPU 0 → Thread A → TCB A
+CPU 1 → Thread B → TCB B
+CPU 2 → Thread C → TCB C
+```
+
+Da kan ikke én global:
+
+```c
+currentTCB
+```
+
+peke på alle current threads samtidig.
+
+Boka beskriver to mulige løsninger.
+
+---
+
+### Solution 1 — Processor ID
+
+Noen architectures lar software finne ID-en til current processor.
+
+Da kan systemet bruke et array:
+
+```text
+currentTCB[0] → TCB A
+currentTCB[1] → TCB B
+currentTCB[2] → TCB C
+```
+
+En running thread gjør:
+
+```text
+get current processor ID
+          ↓
+use ID as array index
+          ↓
+find current thread's TCB
+```
+
+---
+
+### Solution 2 — Use the Stack Pointer
+
+Hver thread har sin egen stack.
+
+Dermed er stack pointer unik for current thread:
+
+```text
+Thread A → Stack A → SP A
+Thread B → Stack B → SP B
+Thread C → Stack C → SP C
+```
+
+Boka beskriver en implementation hvor en pointer til TCB-en lagres nederst i hver thread stack.
+
+```text
+Thread Stack
+
+High Address
+┌───────────────────┐
+│ Stack Frames      │
+│                   │
+│                   │
+├───────────────────┤
+│ Pointer to TCB    │
+└───────────────────┘
+Low Address
+```
+
+Hvis stackene er aligned til faste memory boundaries, kan thread library bruke current stack pointer til å finne bunnen av current stack og dermed finne TCB pointer-en.
+
+```text
+Current Stack Pointer
+          ↓
+locate stack base
+          ↓
+read TCB pointer
+          ↓
+Current Thread's TCB
+```
+
+Dette er en implementation detail, men viser hvorfor **per-thread stack** også kan brukes til å identifisere current thread.
+
+---

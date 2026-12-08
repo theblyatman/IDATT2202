@@ -1,0 +1,241 @@
+---
+title: "Multiprocessor Lock Performance"
+toc-depth: 3
+---
+
+## Lock Contention and Parallelism {.semantic-numbered}
+
+I forrige modul lærte vi å bruke **locks** for å beskytte shared state når flere threads kjører samtidig. En lock gjør at bare én thread om gangen får gå inn i en bestemt **critical section**. Det gjør programmet korrekt, men betyr også at andre threads må vente, selv om de kjører på forskjellige CPU cores.
+
+På en **multiprocessor** kan mange threads utføre arbeid parallelt. Likevel er ikke flere CPU cores noen garanti for at programmet blir tilsvarende raskere. Vi må også se på **hvor ofte threads trenger samme lock, og hvor lang tid de bruker mens de holder den**.
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+`Lock contention` — Når flere threads prøver å ta **samme lock**, slik at én får tilgang mens de andre må vente. Jo oftere dette skjer, desto mer kan locken begrense parallelism.
+:::
+
+```text
+CPU 1 / Thread A ──► acquire(lock) ──► Critical section
+                                            │
+CPU 2 / Thread B ──► acquire(lock) ──► WAIT   │
+                                            │
+                         A releases(lock) ──┘
+                                │
+                                ▼
+                       B can acquire lock
+```
+
+### Why a Shared Lock Limits Performance
+
+Tenk på en webserver der flere worker-threads behandler forespørsler samtidig. Serveren har en **shared hash table** med cached web pages, og én lock beskytter hele tabellen. Selv om Thread A skal lese én oppføring og Thread B skal bruke en annen, kan bare én av dem holde locken om gangen.
+
+```text
+Thread A ──┐
+Thread B ──┼──► One lock ──► Shared hash table
+Thread C ──┘
+```
+
+Dette kan skape en **bottleneck**: CPU-ene har kapasitet til å utføre mer arbeid, men threadene får ikke brukt den fordi de må vente på samme lock. En vanlig løsning er å dele opp objektet og bruke flere locks, men slike design patterns tar vi i neste QMD.
+
+Et historisk eksempel er **Big Kernel Lock (BKL)** i Linux. Én stor lock gjorde det mulig å beskytte mange av kernelens data structures på multiprocessors, men begrenset hvor mye arbeid flere CPU cores kunne utføre samtidig. Etter hvert ble store deler av denne beskyttelsen delt opp i mindre locks.
+
+### Maximum Speedup with One Shared Lock
+
+Vi kan anslå hvor mye en lock begrenser ytelsen ved å se på hvor stor del av arbeidet som **må utføres én thread om gangen**.
+
+Anta at webserveren bruker **5 % av tiden per request** inne i en critical section som er beskyttet av én felles lock. De resterende 95 % kan vi for dette regneeksempelet tenke oss at kan utføres helt parallelt.
+
+```text
+One request (100 % of work)
+
+[ 5 % under one shared lock ][ 95 % parallel work ]
+        │
+        └── Can only be done by one thread at a time
+```
+
+Selv med svært mange CPU cores kan serveren derfor maksimalt få omtrent **20 ganger høyere throughput** enn én CPU, fordi den sekvensielle delen tar 5 % av arbeidet:
+
+\[
+\text{Maximum speedup} = \frac{1}{0.05} = 20
+\]
+
+Men på en multiprocessor kan selve critical section også bli tregere. Hvis threads stadig må hente shared data fra andre CPU caches og critical section tar **fire ganger så lang tid**, bruker den nå tid tilsvarende 20 % av den opprinnelige request-tiden. Da faller den teoretiske øvre grensen til:
+
+\[
+\text{Maximum speedup} = \frac{1}{4 \cdot 0.05} = 5
+\]
+
+Dette er **øvre grenser**, ikke en garanti for faktisk speedup. Vi antar at resten av arbeidet kan skaleres perfekt, og ser bort fra andre kostnader. Poenget er at **en kort critical section kan bli en stor performance bottleneck når mange CPU cores må dele samme lock**.
+
+---
+
+## Multiprocessor Cache Coherence {.semantic-numbered}
+
+### Shared Data in Different CPU Caches
+
+Hver CPU core har tilgang til raske **CPU caches**, slik at den ikke trenger å hente alle data direkte fra RAM. På en multiprocessor kan flere cores derfor ha sine egne cached copies av samme memory location.
+
+Anta at Thread A kjører på CPU 1, tar en lock og oppdaterer `x` fra `5` til `10`. Etterpå frigjør A locken. Thread B kjører på CPU 2, tar samme lock og skal lese `x`. Men hva om CPU 1 har den nye verdien i sin cache, mens CPU 2 tidligere hadde cached den gamle verdien `5`?
+
+```text
+CPU 1 / Thread A                     CPU 2 / Thread B
+┌────────────────┐                   ┌────────────────┐
+│ Cache          │                   │ Cache          │
+│ x = 10 (new)   │                   │ x = 5 (old)    │
+└────────┬───────┘                   └────────┬───────┘
+         │                                    │
+         └──────── Shared memory ────────────┘
+```
+
+Uten en mekanisme som koordinerer disse kopiene, kunne CPU 2 brukt en gammel verdi. Dette er problemet **cache coherence** skal løse.
+
+`Cache coherence` — Hardware-mekanismer som sørger for at flere CPU caches **oppfører seg som om det finnes én felles, oppdatert versjon av hver memory location**, selv om det fysisk kan ligge flere kopier i forskjellige caches.
+
+Det betyr ikke at det bare kan finnes én kopi av dataene. Flere CPU caches kan ha **read-only copies** samtidig. Men når en CPU skal endre en cache line, må hardware sørge for at andre cores ikke fortsetter å bruke foreldede kopier av den samme linjen.
+
+**Cache coherence er ikke det samme som synchronization.** Coherence koordinerer cached copies, mens locks bestemmer når threads får tilgang til shared state. Et C-program med ubeskyttede, konkurrerende reads og writes kan fortsatt ha en **data race**, selv om CPU-en støtter cache coherence. Locks trenger også riktig **memory ordering** slik at endringer fra en critical section er synlige når neste thread tar locken.
+
+---
+
+## Write-Back Cache Coherence {.semantic-numbered}
+
+### Exclusive Ownership and Invalidation
+
+I en **write-back cache** kan en CPU oppdatere data i sin egen cache uten at den nye verdien straks skrives til RAM. Det sparer memory traffic, men betyr at RAM i en periode kan inneholde en eldre verdi.
+
+Når CPU 1 vil skrive til en delt cache line, må den først få **exclusive ownership** av linjen. Hardware sørger da for at kopier i andre CPU caches blir gjort ugyldige (*invalidated*), før CPU 1 kan utføre skrivingen med eksklusiv tilgang.
+
+```text
+Before CPU 1 writes:
+
+CPU 1 cache               CPU 2 cache
+[ x = 5, READ-ONLY ]      [ x = 5, READ-ONLY ]
+
+CPU 1 requests ownership
+            │
+            ▼
+CPU 1 cache               CPU 2 cache
+[ x = 10, EXCLUSIVE ]     [ INVALID ]
+```
+
+CPU 2 har ikke lenger lov til å bruke sin gamle cached copy. Hvis den senere trenger verdien, må den hente en gyldig kopi gjennom cache coherence-mekanismen.
+
+### Reading Data Modified by Another Core
+
+Når CPU 2 får en **read miss**, må hardware finne den nyeste verdien. Hvis CPU 1 fortsatt har en endret kopi, kan dataene hentes fra CPU 1 sin cache. Hvis en oppdatert verdi finnes i memory, kan den hentes derfra.
+
+```text
+CPU 1 writes x = 10
+        │
+        ▼
+CPU 1 has the updated cache line
+        │
+        │ CPU 2 requests x
+        ▼
+Hardware fetches the latest value
+        │
+        ▼
+CPU 2 can read x = 10
+```
+
+Dette betyr at en cache line med shared data noen ganger må **flyttes eller koordineres mellom CPU cores**, selv om begge kjører på samme maskin. Slike overføringer tar tid. Når forskjellige threads tar samme lock etter hverandre og oppdaterer samme data, kan cache line derfor gå frem og tilbake mellom CPU-ene. Dette omtales ofte som **cache-line ping-pong**.
+
+---
+
+## Cache States and Directory-Based Coherence {.semantic-numbered}
+
+### Cache State Machine
+
+For å holde styr på hvilke kopier som kan leses og skrives, bruker hardware en **cache coherence protocol**. Forelesningens forenklede state machine har tre tilstander:
+
+| Cache state | Betydning |
+|---|---|
+| **Invalid** | Cachen har ingen gyldig kopi av denne cache line. |
+| **Read-Only** | CPU-en kan lese linjen, og andre caches kan ha gyldige kopier. |
+| **Exclusive (writable)** | Denne CPU-en har eksklusiv skrivetilgang til linjen. |
+
+Tilstanden endres når CPU-en selv prøver å lese eller skrive, eller når en annen CPU trenger den samme linjen:
+
+| Hendelse | State transition |
+|---|---|
+| Local **read miss** | `Invalid → Read-Only` |
+| Local **write miss** | `Invalid → Exclusive` |
+| Local **write** på read-only kopi | `Read-Only → Exclusive` (først få ownership) |
+| **Peer read** av en eksklusivt eid linje | `Exclusive → Read-Only` |
+| **Peer write** | `Read-Only/Exclusive → Invalid` for den gamle kopien |
+
+For eksempel: CPU 1 eier en cache line i `Exclusive` state. Hvis CPU 2 ber om å lese den, kan CPU 1 dele den oppdaterte verdien og gå over til `Read-Only`. Hvis CPU 2 derimot vil **skrive**, må den få ownership, og CPU 1 sin kopi blir `Invalid`.
+
+Denne modellen er en **forenkling** av ekte coherence protocols, men viser det viktigste: hardware skiller mellom gyldige kopier som kan leses av flere cores, og en kopi som én core har rett til å endre.
+
+### Directory-Based Cache Coherence
+
+Hvordan finner hardware ut **hvilke CPU cores som har en kopi** av en bestemt cache line? En løsning er *directory-based cache coherence*.
+
+`Directory` — Hardware-informasjon som holder oversikt over hvilke caches som har en kopi av en bestemt cache line, og hvem som eventuelt har exclusive ownership.
+
+Når CPU 2 ber om å skrive til en linje, bruker coherence-mekanismen denne informasjonen til å kontakte eller invalidere andre kopier. Når en CPU vil lese en linje som en annen har endret, kan den nyeste verdien hentes fra den som eier linjen. Dette skjer i hardware; vanlige C-programmer trenger ikke selv å sende meldinger mellom CPU caches.
+
+### Atomic Instructions and Cache Coherence
+
+Fra forrige modul kjenner vi **atomic read-modify-write instructions**, som `test-and-set` og `compare-and-swap`. De brukes til å implementere locks på multiprocessors.
+
+For at to CPU cores ikke skal kunne endre den samme lock-variabelen samtidig, må atomic-instructionen få nødvendig eksklusiv tilgang til cache line som inneholder variabelen. Cache coherence bidrar dermed til å koordinere tilgangen mellom cores.
+
+Dette er også en del av forklaringen på hvorfor **mye konkurranse om samme spinlock kan bli dyrt**: flere cores forsøker stadig å få tilgang til den samme cache line. Vi undersøker hvordan MCS locks reduserer denne kostnaden i `03-mcs-locks.qmd`.
+
+---
+
+## True Sharing and False Sharing {.semantic-numbered}
+
+### True Sharing
+
+`True Sharing` — Flere CPU cores bruker **samme memory location**, slik at endringer gjort av én core er relevante for en annen.
+
+Tenk at både Thread A og Thread B oppdaterer den samme telleren. De trenger synchronization for å unngå feil oppdateringer, og cachen må koordinere tilgang til den samme cache line. Når den ene core har endret verdien, må den andre få tilgang til den oppdaterte versjonen.
+
+```text
+CPU 1 / Thread A ──► sharedCounter
+CPU 2 / Thread B ──► sharedCounter
+```
+
+Her er delingen ekte: begge threads trenger **samme data**.
+
+### False Sharing
+
+`False Sharing` — To CPU cores bruker **forskjellige memory locations**, men disse ligger i **samme cache line**. Hardware behandler derfor hele linjen som delt, selv om threadene ikke trenger hverandres variabler.
+
+Anta at Thread A bare oppdaterer `counterA`, og Thread B bare oppdaterer `counterB`. Variablene er uavhengige, men ligger ved siden av hverandre i memory. En cache line dekker gjerne flere titalls bytes, for eksempel 64 bytes, og kan derfor inneholde begge tellerne.
+
+```text
+                  One cache line (e.g. 64 bytes)
+           ┌───────────────────────────────────┐
+           │ counterA │ counterB │ other bytes │
+           └───────────────────────────────────┘
+                 ▲          ▲
+                 │          │
+              Thread A   Thread B
+               CPU 1      CPU 2
+```
+
+Når CPU 1 skriver til `counterA`, må den få exclusive ownership av **hele cache line**. Da kan CPU 2 sin kopi bli invalidated, selv om CPU 2 bare vil bruke `counterB`. Når CPU 2 senere skriver til `counterB`, må den igjen få ownership av den samme linjen. Resultatet er at cache line kan flyttes frem og tilbake mellom CPU-ene uten at de egentlig deler noen av variablene.
+
+**Dette er et performance-problem, ikke automatisk en data race.** Hvis hver thread bare skriver til sin egen variabel, kan programmet være korrekt, men likevel bli betydelig tregere på grunn av false sharing. Også to forskjellige locks eller counters som ligger tett i memory, kan bidra til dette.
+
+### Performance Experiment: Shared Counters
+
+For å måle effekten kan vi bruke et array med **1000 counters**, der hver counter har sin egen spinlock. Programmet tar locken, øker telleren og frigjør locken. Deretter sammenligner vi fire måter å fordele arbeidet mellom threads på.
+
+| Scenario | CPU cycles per critical section |
+|---|---:|
+| Én thread, ett array | 51 |
+| To threads, hvert sitt array | 52 |
+| To threads, samme array | 197 |
+| To threads, odd/even entries i samme array | 127 |
+
+Tallene er fra et måleeksempel på en **64-core AMD Opteron**, med threads plassert på cores uten delt cache. De er ikke universelle verdier for moderne CPU-er.
+
+**Hva viser resultatene?** Når de to threadene bruker hver sitt array, er kostnaden nesten lik som med én thread. Når de bruker det samme arrayet, øker kostnaden mye fordi data og locks må koordineres mellom CPU caches. Også når den ene threaden bare bruker odd entries og den andre bare bruker even entries, øker kostnaden. Da aksesserer de forskjellige counters og locks, men nærliggende entries kan fortsatt ligge i samme cache lines: **false sharing gir ekstra cache traffic uten ekte deling av hver enkelt counter**.
+
+Vi kan altså ha et program som **bruker flere CPU cores korrekt**, men som likevel skalerer dårlig. Årsaken kan være både at threads venter på samme lock, og at hardware må flytte cache lines mellom cores. I neste QMD ser vi hvordan **lock design patterns** kan redusere slike bottlenecks ved å organisere shared objects annerledes.
+
+---

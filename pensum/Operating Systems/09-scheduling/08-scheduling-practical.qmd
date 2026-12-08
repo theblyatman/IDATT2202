@@ -1,0 +1,339 @@
+
+---
+title: "Scheduling Practical"
+toc-depth: 3
+---
+
+## Working with Scheduling Exercises
+
+Denne praktiske delen bruker mekanismene fra `01-scheduling-fundamentals` til `07-parallel-application-scheduling`. Målet er å kunne **følge schedulerens valg, tegne en execution timeline og beregne hvor lenge hver job venter før den starter og fullfører**. Vi begynner med de tre oppgavene fra `cpu-scheduling-exercises.pdf` og avslutter med tidligere eksamensoppgaver og korte situasjoner fra multiprocessor scheduling.
+
+### Reading a Scheduling Timeline
+
+For hver oppgave starter vi med `arrival time`, `runtime`, scheduling policy og eventuelt `time quantum`. Deretter tegner vi hvem som bruker CPU-en i hvert tidsintervall. Først når tidslinjen er ferdig, beregner vi resultatene.
+
+```text
+Arrival    = when the job becomes READY
+First run  = when it receives CPU time for the first time
+Completion = when all its CPU work is finished
+
+First response = firstRun - arrival
+Turnaround     = completion - arrival
+Waiting        = turnaround - runtime
+```
+
+Formelen for `waiting` gjelder workloadene her, der jobs bare utfører CPU-arbeid. Ved I/O må vi skille tiden i `WAITING` fra tiden i `READY`. Legg også merke til at **øvingsarket og H2023 bruker response time om første kjøring**, mens Lecture 9 og enkelte eksamensspørsmål bruker response time om tiden til fullføring. Derfor skriver vi `first response` og `turnaround` eksplisitt.
+
+### Using the OSTEP Simulators
+
+Øvingsarket bruker to programmer i `ostep-homework`: `cpu-sched/scheduler.py` for FIFO, SJF og Round Robin, og `cpu-sched-mlfq/mlfq.py` for MLFQ. Vi løser først oppgavene for hånd og bruker deretter `-c` til å kontrollere svarene.
+
+```{.bash .code-terminal}
+# Kjør fra mappen ostep-homework/cpu-sched
+python3 scheduler.py -p FIFO -l 100,10,10
+python3 scheduler.py -p FIFO -l 100,10,10 -c
+```
+
+`-p` velger policy, `-l` angir jobbenes CPU-runtimes, og `-c` viser faktisk schedule og tidsmål. Uten `-c` får vi bare jobbene som skal planlegges. Simulatorene er forenklede modeller: Vi regner i ticks og tar ikke med reell context-switch overhead, cache misses eller tilfeldige valg fra en Linux-scheduler.
+
+---
+
+## Exercise 1: FIFO vs. SJF {.semantic-exercise}
+
+### The Workload
+
+Tre jobs ankommer samtidig ved `t = 0`. A trenger 100 ticks CPU-tid, mens B og C trenger 10 ticks hver. **Oppgaven er å finne execution order, first response, turnaround og waiting time for hver job**, og deretter beregne gjennomsnittene.
+
+| Job | Arrival | CPU runtime |
+|---|---:|---:|
+| A | 0 | 100 |
+| B | 0 | 10 |
+| C | 0 | 10 |
+
+### FIFO: Solve and Check
+
+FIFO kjører i rekkefølgen `A → B → C`, fordi A står først i ready queue. Når A får CPU-en, lar FIFO den kjøre ferdig før neste job velges.
+
+```{.text .code-model}
+Time:  0                         100   110   120
+       |--------------------------|-----|-----|
+CPU:   |            A             |  B  |  C  |
+       |--------------------------|-----|-----|
+```
+
+| Job | First run | Completion | First response | Turnaround | Waiting |
+|---|---:|---:|---:|---:|---:|
+| A | 0 | 100 | 0 | 100 | 0 |
+| B | 100 | 110 | 100 | 110 | 100 |
+| C | 110 | 120 | 110 | 120 | 110 |
+| **Average** | | | **70** | **110** | **70** |
+
+B og C bruker bare 10 ticks hver, men må vente 100 og 110 ticks før de starter. Dette er `convoy effect`: En lang job forsinker mange korte jobs som står bak den.
+
+### SJF: Solve and Check
+
+SJF velger de korteste jobbene først. B og C er like lange, så vi lar B kjøre før C. A kjører til slutt.
+
+```{.text .code-model}
+Time:  0    10   20                         120
+       |----|----|---------------------------|
+CPU:   | B  | C  |             A             |
+       |----|----|---------------------------|
+```
+
+| Job | First run | Completion | First response | Turnaround | Waiting |
+|---|---:|---:|---:|---:|---:|
+| A | 20 | 120 | 20 | 120 | 20 |
+| B | 0 | 10 | 0 | 10 | 0 |
+| C | 10 | 20 | 10 | 20 | 10 |
+| **Average** | | | **10** | **50** | **10** |
+
+**SJF reduserer average turnaround fra 110 til 50 ticks**, selv om CPU-en gjør nøyaktig 120 ticks arbeid i begge tilfellene. A blir ferdig senere, men B og C blir ferdige mye tidligere. SJF kan imidlertid være vanskelig å bruke direkte i et virkelig operativsystem, fordi scheduler ikke vet fremtidig runtime. En stadig strøm av korte jobs kan også utsette en lang job svært lenge.
+
+```bash
+cd ostep-homework/cpu-sched
+python3 scheduler.py -p FIFO -l 100,10,10 -c
+python3 scheduler.py -p SJF  -l 100,10,10 -c
+```
+
+Her ankommer alle jobs samtidig, så det spiller ingen rolle om vi bruker non-preemptive SJF eller den preemptive varianten `Shortest Remaining Time First (SRTF)`. Forskjellen oppstår når en kortere job ankommer **mens** en annen kjører.
+
+---
+
+## Exercise 2: Round Robin and Time Quantum {.semantic-exercise}
+
+### Comparing FIFO and Three Quanta
+
+Tre jobs på 10 ticks hver ankommer ved `t = 0`. Vi skal sammenligne FIFO med Round Robin ved `q = 1`, `q = 5` og `q = 10`. Et quantum bestemmer hvor lenge en job får kjøre før den eventuelt flyttes bakerst i ready queue.
+
+```text
+All jobs: A = 10, B = 10, C = 10
+
+FIFO / RR q=10:  [  A: 0–10  ][ B: 10–20 ][ C: 20–30 ]
+
+RR q=5:         [A 0–5][B 5–10][C 10–15]
+                [A 15–20][B 20–25][C 25–30]
+
+RR q=1:         A B C A B C ... A B C
+                0 1 2 3 4 5     27 28 29 30
+```
+
+Vi beregner `firstRun` og `completion` for hver job. For `q = 1` starter A, B og C ved henholdsvis 0, 1 og 2, men blir først ferdige ved 28, 29 og 30. Ved `q = 5` starter de ved 0, 5 og 10, og fullfører ved 20, 25 og 30. Med FIFO eller `q = 10` starter de ved 0, 10 og 20, og fullfører ved 10, 20 og 30.
+
+| Policy | First runs (A,B,C) | Completion (A,B,C) | Avg. first response | Avg. turnaround | Avg. waiting |
+|---|---|---|---:|---:|---:|
+| FIFO | 0, 10, 20 | 10, 20, 30 | 10 | 20 | 10 |
+| RR `q=1` | 0, 1, 2 | 28, 29, 30 | **1** | 29 | 19 |
+| RR `q=5` | 0, 5, 10 | 20, 25, 30 | 5 | 25 | 15 |
+| RR `q=10` | 0, 10, 20 | 10, 20, 30 | 10 | **20** | **10** |
+
+**Kort quantum forbedrer tiden frem til første kjøring, men gir dårligere average turnaround når alle jobs er like lange.** De får startet tidlig, men blir ferdige nesten samtidig. Ved `q = 10` rekker hver job å fullføre i sin første time slice, så Round Robin oppfører seg som FIFO.
+
+```bash
+cd ostep-homework/cpu-sched
+python3 scheduler.py -p FIFO -l 10,10,10 -c
+python3 scheduler.py -p RR -q 1  -l 10,10,10 -c
+python3 scheduler.py -p RR -q 5  -l 10,10,10 -c
+python3 scheduler.py -p RR -q 10 -l 10,10,10 -c
+```
+
+### The Quantum Tradeoff
+
+Simulatoren bruker **null context-switch overhead**. På en faktisk CPU må kernel lagre og gjenopprette CPU-state, og en ny thread kan trenge å hente arbeidsdata inn i cache. Et svært kort quantum gir derfor flere interrupts og context switches, slik at mindre tid går til nyttig arbeid. Et langt quantum reduserer overhead, men lar andre READY threads vente lenger før de får kjøre. Vi må skille denne reelle kostnaden fra turnaround-tallene i simulatoren, der overhead er utelatt.
+
+---
+
+## Exercise 3: Multi-Level Feedback Queue {.semantic-exercise}
+
+### Following Three Priority Queues
+
+MLFQ bruker flere Round Robin-køer med forskjellig priority. En ny job starter i høyeste queue. Når den bruker opp sin `allotment` på et nivå, flyttes den ned. Scheduler velger alltid fra høyeste ikke-tomme queue.
+
+Øvingsarket bruker **to jobs på 30 ticks**, tre prioritetsnivåer og `q = 10` i alle køene. Ingen jobs gjør I/O. I denne simulatorøvelsen er allotment én time slice per nivå, selv om en generell MLFQ kan bruke flere quanta og lengre time slices nederst.
+
+```text
+Priority:  P2 = highest, P1 = middle, P0 = lowest
+
+Time:     0     10    20    30    40    50    60
+          |-----|-----|-----|-----|-----|-----|
+CPU:      |  A  |  B  |  A  |  B  |  A  |  B  |
+Priority: | P2  | P2  | P1  | P1  | P0  | P0  |
+          |-----|-----|-----|-----|-----|-----|
+```
+
+| Interval | Job | Priority | Resultat |
+|---|---|---|---|
+| 0–10 | A | P2 | 20 ticks igjen; demoted til P1 |
+| 10–20 | B | P2 | 20 ticks igjen; demoted til P1 |
+| 20–30 | A | P1 | 10 ticks igjen; demoted til P0 |
+| 30–40 | B | P1 | 10 ticks igjen; demoted til P0 |
+| 40–50 | A | P0 | Finished |
+| 50–60 | B | P0 | Finished |
+
+```text
+First response A = 0 - 0 = 0
+First response B = 10 - 0 = 10
+Average first response = (0 + 10) / 2 = 5
+
+Turnaround A = 50 - 0 = 50
+Turnaround B = 60 - 0 = 60
+Average turnaround = (50 + 60) / 2 = 55
+```
+
+```bash
+cd ostep-homework/cpu-sched-mlfq
+python3 mlfq.py -n 3 -q 10 -l "0,30,0:0,30,0" -c
+```
+
+`-n 3` betyr tre queues. `-l` inneholder jobbene på formen `startTime,runTime,ioFreq`; begge starter ved tick 0, bruker 30 CPU-ticks og har ingen I/O. Med `-c` kan vi kontrollere når jobbene flyttes ned og når de fullfører.
+
+### Priority Boost: `-B 40` and `-B 20`
+
+En compute-bound job som ligger i laveste queue, kan bli utsatt lenge dersom det stadig kommer nye høyt prioriterte jobs. `Priority boost` flytter med jevne mellomrom jobs tilbake til høyeste priority, slik at de får konkurrere om CPU-en igjen.
+
+```bash
+python3 mlfq.py -n 3 -q 10 -B 40 -l "0,30,0:0,30,0" -c
+python3 mlfq.py -n 3 -q 10 -B 20 -l "0,30,0:0,30,0" -c
+```
+
+| Intervall | Uten boost | `-B 40` | `-B 20` |
+|---|---|---|---|
+| 0–10 | A, P2 | A, P2 | A, P2 |
+| 10–20 | B, P2 | B, P2 | B, P2 |
+| 20–30 | A, P1 | A, P1 | A, P2 |
+| 30–40 | B, P1 | B, P1 | B, P2 |
+| 40–50 | A, P0 | A, P2 | A, P2 |
+| 50–60 | B, P0 | B, P2 | B, P2 |
+
+Boosting endrer **prioritetsnivåene**, men ikke rekkefølgen eller completion times i akkurat denne workloaden. Begge jobs er like lange, begge får kjøre jevnlig, og det ankommer ikke nye jobs. Average turnaround er derfor fortsatt **55 ticks**. Effekten av boosting er viktigere når en lang job ellers kunne blitt stående i laveste queue på grunn av en kontinuerlig strøm av korte jobs.
+
+---
+
+## Exam-Style Scheduling Exercises
+
+### H2023: Four Jobs with Two Time Quanta
+
+En tidligere eksamensoppgave bruker fire jobs som alle ankommer ved `t = 0`. Vi skal bruke Round Robin med `q = 2` og deretter `q = 5`. Oppgaven krever average first response, turnaround og waiting time, med **avrunding opp til nærmeste heltall** i eksamenssvaret.
+
+| Job | Runtime |
+|---|---:|
+| J1 | 20 |
+| J2 | 1 |
+| J3 | 5 |
+| J4 | 2 |
+
+**Med `q = 2`:** J1 får de første to ticks. J2 trenger bare én tick og fullfører ved `t = 3`. J3 får to ticks, J4 fullfører på sine to ticks, og deretter veksler J1 og J3 til J3 er ferdig. Til slutt kjører J1 alene.
+
+```text
+q = 2
+
+0–2 J1 | 2–3 J2 | 3–5 J3 | 5–7 J4 |
+7–9 J1 | 9–11 J3 | 11–13 J1 | 13–14 J3 |
+14–28 J1 (alone; successive quanta)
+```
+
+| Job | First run | Completion | First response | Turnaround | Waiting |
+|---|---:|---:|---:|---:|---:|
+| J1 | 0 | 28 | 0 | 28 | 8 |
+| J2 | 2 | 3 | 2 | 3 | 2 |
+| J3 | 3 | 14 | 3 | 14 | 9 |
+| J4 | 5 | 7 | 5 | 7 | 5 |
+| **Average** | | | **2.5** | **13** | **6** |
+
+**Med `q = 5`:** J1 starter med fem ticks. De tre neste jobbene rekker alle å fullføre innen sin første time slice. Deretter er J1 alene og bruker resten av CPU-tiden.
+
+```text
+q = 5
+
+0–5 J1 | 5–6 J2 | 6–11 J3 | 11–13 J4 |
+13–28 J1 (alone; successive quanta)
+```
+
+| Job | First run | Completion | First response | Turnaround | Waiting |
+|---|---:|---:|---:|---:|---:|
+| J1 | 0 | 28 | 0 | 28 | 8 |
+| J2 | 5 | 6 | 5 | 6 | 5 |
+| J3 | 6 | 11 | 6 | 11 | 6 |
+| J4 | 11 | 13 | 11 | 13 | 11 |
+| **Average** | | | **5.5** | **14.5** | **7.5** |
+
+| Quantum | Average first response | Average turnaround | Average waiting |
+|---|---:|---:|---:|
+| `q = 2`, exact | 2.5 | 13 | 6 |
+| `q = 2`, rounded up | **3** | **13** | **6** |
+| `q = 5`, exact | 5.5 | 14.5 | 7.5 |
+| `q = 5`, rounded up | **6** | **15** | **8** |
+
+Legg merke til at **den siste jobben fullfører ved `t = 28` i begge tilfellene**. Total CPU-runtime er 20 + 1 + 5 + 2 = 28 ticks. Det som endrer seg, er når hver enkelt job starter og blir ferdig. Vi regner ut gjennomsnittet *før* vi runder av, ikke hver jobs verdi på forhånd.
+
+```bash
+cd ostep-homework/cpu-sched
+python3 scheduler.py -p RR -q 2 -l 20,1,5,2 -c
+python3 scheduler.py -p RR -q 5 -l 20,1,5,2 -c
+```
+
+### H2024–H2025: Understanding the Tradeoffs
+
+**Oppgave 1 – Short vs. long quantum:** Hvorfor kan et kort quantum forbedre first response time samtidig som programmet bruker mer tid på overhead?
+
+::: {.callout-note .semantic-solution collapse="true" title="Løsningsforslag"}
+**Svar:** Flere READY jobs får starte tidligere, men hyppigere timer interrupts og context switches krever CPU-arbeid og kan redusere cache reuse. Et lengre quantum reduserer denne kostnaden, men gjør at andre READY jobs må vente lenger på sin tur.
+:::
+
+**Oppgave 2 – Equal-length jobs:** Hvorfor kan Round Robin med kort quantum gi dårligere gjennomsnittlig fullføringstid enn FIFO når alle jobs er like lange?
+
+::: {.callout-note .semantic-solution collapse="true" title="Løsningsforslag"}
+**Svar:** FIFO fullfører én og én job tidlig, mens Round Robin lar alle gjøre litt arbeid hver og fullføre nesten samtidig. Selv med null context-switch overhead blir average turnaround derfor ofte høyere under Round Robin.
+:::
+
+**Oppgave 3 – Increasing the quantum:** Hva skjer normalt med scheduling overhead når quantumet blir lengre?
+
+::: {.callout-note .semantic-solution collapse="true" title="Løsningsforslag"}
+**Svar:** Det blir færre preemptions og context switches, så overhead reduseres. Jobbenes faktiske CPU-behov blir ikke mindre.
+:::
+
+**Terminologi:** I H2025 brukes `mean response time` om tiden **til en job er ferdig**, altså det vi kaller `average turnaround` i øvingsarket. I H2023 brukes `response time` derimot om **tiden til første kjøring**. Les alltid definisjonen i oppgaveteksten før du velger formel.
+
+---
+
+## Multiprocessor Scheduling: Practical Scenarios
+
+Simulatorøvelsene over handler om én CPU. I Chapter 7.2 må vi i tillegg vurdere **hvilken core** en thread bør kjøre på, og om threads i samme parallel application bør planlegges sammen. Dette er korte anvendelsesoppgaver fra teorien, ikke egne øvelser fra `cpu-scheduling-exercises.pdf`.
+
+### Scenario 1: Processor Affinity vs. Work Stealing
+
+CPU 1 har `A, B, C` i sin lokale ready queue, mens CPU 2 er idle. B og C har tidligere kjørt på CPU 1 og kan ha data liggende i denne CPU-ens cache. **Bør kernel flytte en thread til CPU 2?**
+
+```text
+CPU 1: RUNNING A     READY [ B | C ]
+CPU 2: IDLE          READY [ ]
+                       │
+                       └── may steal C from CPU 1
+```
+
+::: {.callout-note .semantic-solution collapse="true" title="Løsningsforslag"}
+Hvis CPU 1 kommer til å ha mye arbeid, kan `work stealing` gi bedre total throughput ved å la CPU 2 kjøre C. Men migreringen kan kreve ekstra scheduler synchronization og føre til nye cache misses. Hvis CPU 1 snart blir ledig, kan det være bedre å bevare `processor affinity`. **Scheduler må balansere load balancing mot cache locality.**
+:::
+
+### Scenario 2: Oblivious vs. Gang Scheduling
+
+Application A har to threads som må fullføre en fase før de kan passere en barrier. Vi har to CPU cores, men Application B har også runnable threads. En `oblivious scheduler` kan velge A1 på CPU 1 og B1 på CPU 2, mens A2 venter. Hvis A1 kommer til barrieren først, må den vente til A2 får kjøre og fullfører sitt arbeid.
+
+```text
+Oblivious scheduling:       Gang scheduling:
+
+CPU 1: A1 | B2              CPU 1: A1 | B1
+CPU 2: B1 | A2              CPU 2: A2 | B2
+
+A1 may wait for A2.         A1 and A2 run together.
+```
+
+`Gang scheduling` kan redusere slike forsinkelser ved å kjøre threads fra samme application samtidig. Det er likevel ikke alltid best å gi ett program alle cores: Hvis flere cores gir liten ekstra speedup, kan `space sharing` – der forskjellige applications får hver sine cores – gi bedre samlet utnyttelse.
+
+### Checking an Unfamiliar Scheduling Problem
+
+Når du får en ny scheduling-oppgave, gjør følgende i rekkefølge: Finn **arrival time**, **runtime** og scheduling policy; bestem hvordan ready queue endres; tegn hele execution timeline; registrer `firstRun` og `completion` for hver job; beregn tidsmålene til slutt. Ved multiprocessor-oppgaver må du også undersøke **hvilken CPU** hver thread bruker, om data kan gjenbrukes fra cache, og om threads må vente på hverandre gjennom locks eller barriers.
+
+**Ikke anta at en bedre average first response betyr bedre average turnaround.** Det er nettopp forskjellen mellom disse målene som forklarer mye av avveiningen mellom FIFO, SJF, Round Robin og MLFQ.
+
+---

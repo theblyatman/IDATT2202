@@ -1,0 +1,259 @@
+---
+title: "Designing and Implementing Shared Objects"
+toc-depth: 3
+---
+
+## Designing a Shared Object {.semantic-numbered}
+
+I `02-shared-objects` samlet vi shared state og synchronization variables i ett objekt. 
+
+1. Deretter lærte vi å bruke `locks` for å beskytte dataene. 
+
+2. Deretter lærte vi å bruke `condition variables` når en thread må vente på en endring. 
+
+---
+
+Nå skal vi sette disse delene sammen til `et shared object` som er enkelt å bruke og kontrollere.
+
+> Målet er at **flere threads** skal kunne kalle objektets `funksjoner` (uten selv å vite hvordan synchronization håndteres internt.) 
+
+For å få til det må vi først bestemme:
+
+- hvilke data objektet eier (`attributes`)
+- hvilke operasjoner det tilbyr (`methods`)
+- hvilke regler som alltid skal gjelde for dataene. (`logic`)
+
+---
+
+### Interface and Internal State
+
+Når vi designer et shared object, starter vi med de samme spørsmålene som for et vanlig objekt:
+
+1. **Interface:** Hvilke funksjoner skal andre deler av programmet kunne kalle?
+2. **Internal state:** Hvilke variabler må objektet lagre for å utføre funksjonene?
+3. **Invariants:** Hvilke regler må alltid gjelde for at dataene skal være konsistente?
+4. **Methods:** Hvordan skal funksjonene lese og oppdatere denne state?
+
+Tenk på en **bounded queue** som flere producers og consumers deler. Interfacet kan tilby `insert(item)` og `remove()`. Objektet lagrer et array og tellerne `front` og `nextEmpty`, men threads skal ikke endre disse tellerne direkte. De bruker funksjonene, som tar ansvar for å holde køen konsistent.
+
+```text
+Producer ───────┐
+                ▼
+        ┌───────────────────┐
+        │   Shared Queue    │
+        │                   │
+        │ insert() remove() │  <- Public interface
+        │                   │
+        │ items[], counters │  <- Internal state
+        │ mutex, conditions │  <- Synchronization
+        └───────────────────┘
+                ▲
+Consumer ───────┘
+```
+
+I C kan vi samle state og synchronization variables i en `struct`, og la tilhørende funksjoner ta inn en `pointer til struct-objektet`. Det gir oss samme organisering, selv om C ikke har innebygde `public` og `private`-metoder.
+
+### State Invariants
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+`Invariant` — En regel som må være `sann` hver gang objektets state er i en `konsistent tilstand`, for eksempel når en public method starter eller er ferdig med en beskyttet oppdatering. Altså betingelser som fører struct fra én gyldig tilstand til en annen gyldig tilstand
+:::
+
+For en bounded queue med kapasitet `MAX` gjelder:
+
+```text
+front <= nextEmpty
+0 <= nextEmpty - front <= MAX
+```
+
+Differansen `nextEmpty - front` viser antall items i køen. En thread kan måtte oppdatere både arrayen og en teller for å sette inn et item. **Så lenge den holder locken**, får ingen andre threads som følger samme locking-regel se køen midt i denne oppdateringen.
+
+Når funksjonen frigjør locken, må begge invariantene gjelde igjen. Da kan neste thread som får locken, starte med en konsistent queue. Slik kan vi kontrollere én funksjon om gangen i stedet for alle mulige thread interleavings.
+
+### Adding a Lock
+
+Vi starter med `én lock per shared object`. Alle funksjoner som bruker objektets shared state, tar denne locken før de leser eller skriver og frigjør den når de er ferdige.
+
+```text
+public_method(queue)
+    acquire(queue.lock)
+        Check invariant
+        Read / update shared state
+        Restore invariant
+    release(queue.lock)
+```
+
+Dette gjør det lett å se hvilken lock som beskytter hvilke variabler. Hvis en public method kaller en privat hjelpefunksjon mens den holder locken, trenger ikke hjelpefunksjonen å ta den samme locken på nytt. På en vanlig ikke-rekursiv mutex kan det føre til **self-deadlock**.
+
+Det kan være fristende å låse bare enkelte linjer for å spare tid. Men da blir det vanskeligere å vite om alle tilganger til shared state er beskyttet. Vi begynner derfor med en enkel, konsekvent struktur og vurderer optimalisering først hvis det faktisk er behov for det.
+
+---
+
+## Designing Condition Variables {.semantic-numbered}
+
+En `lock beskytter state`, men en thread kan også komme til en situasjon der den `ikke kan fullføre operasjonen ennå`. 
+
+For eksempel kan `remove()` ikke fjerne et item fra en tom queue. Da må vi bestemme hva threaden skal vente på, og hvordan andre threads kan varsle den når situasjonen endrer seg.
+
+### Identifying Waiting Conditions
+
+Se på hver public method og spør: `Når kan denne funksjonen måtte vente før den kan fortsette?` Svaret avgjør hvilke condition variables vi trenger.
+
+For en blocking bounded queue har vi to forskjellige ventebetingelser:
+
+| Method | Når må threaden vente? | Hva må endres? |
+|---|---|---|
+| `insert()` | Queue is full | En consumer må fjerne et item |
+| `remove()` | Queue is empty | En producer må sette inn et item |
+
+Det er **shared state** som bestemmer om en thread kan fortsette. En condition variable brukes bare til å vente og få beskjed om at state *kan* ha endret seg.
+
+### One vs. Multiple Condition Variables
+
+Vi kan lage **én condition variable per ventebetingelse**. Da får vi i dette eksempelet `itemAdded` for consumers som venter på items, og `itemRemoved` for producers som venter på ledig plass.
+
+```text
+         Blocking Bounded Queue
+                   │
+          ┌────────┴────────┐
+          ▼                 ▼
+      itemAdded         itemRemoved
+    (queue empty)       (queue full)
+          ▲                 ▲
+     Consumers           Producers
+```
+
+Når en producer legger inn et item, kan den kalle `signal(itemAdded)`. Når en consumer fjerner et item, kan den kalle `signal(itemRemoved)`. Da vekker vi threads som venter på **den konkrete endringen** som nettopp skjedde.
+
+Vi kunne også brukt én felles condition variable, for eksempel `somethingChanged`. Da venter både producers og consumers på samme CV, men **av forskjellige grunner**. Hvis vi bare kaller `signal()`, kan vi vekke en thread som fortsatt ikke kan gjøre noe, mens en annen thread som kunne fortsatt, forblir blokkert. Derfor passer `broadcast()` bedre når én CV brukes til flere forskjellige ventebetingelser.
+
+Valget handler altså ikke om at flere CV-er alltid er riktigere. Flere CV-er kan gjøre varslingen mer presis, mens én felles CV kan gjøre designet enklere. Vi må bare velge en signaling-strategi som passer.
+
+### Waiting with Predicates
+
+`Predicate` — En test av shared state som avgjør om en thread må vente, for eksempel `queue_is_empty(q)` eller `queue_is_full(q)`.
+
+```c
+pthread_mutex_lock(&q->lock);
+
+while (queue_is_empty(q)) {
+    pthread_cond_wait(&q->itemAdded, &q->lock);
+}
+
+// Queue is not empty, and this thread holds the lock.
+// Remove an item and restore the queue invariant.
+
+pthread_mutex_unlock(&q->lock);
+```
+
+Her undersøker threaden køen mens den holder mutexen. Hvis køen er tom, **frigjør `pthread_cond_wait()` mutexen atomisk og blokkerer threaden**. Når `wait()` returnerer, har samme thread fått mutexen tilbake og sjekker betingelsen på nytt.
+
+Vi bruker `while` fordi et signal ikke garanterer at køen fortsatt inneholder et item. En annen consumer kan ha rukket å fjerne det, eller threaden kan ha våknet uten signal (*spurious wakeup*). Når `while`-loopen avsluttes, vet vi at betingelsen er riktig **mens vi holder mutexen**.
+
+### Choosing Signal or Broadcast
+
+Når vi skriver en funksjon som endrer shared state, spør vi: **Kan denne endringen gjøre at en ventende thread nå kan fortsette?** Hvis svaret er ja, varsler vi etter oppdateringen.
+
+- **`signal()`** passer når høyst én ventende thread kan fortsette, og det spiller ingen rolle hvilken av threadene på denne CV-en som vekkes.
+- **`broadcast()`** passer når flere ventende threads kan fortsette, eller når de venter på forskjellige betingelser og må få sjekke selv hvem som kan gå videre.
+
+`broadcast()` er også korrekt når én thread ville vært nok, så lenge ventingen er skrevet med `while` og riktig lock. Ulempen er at flere threads kan våkne, konkurrere om mutexen og oppdage at de må vente igjen. Vi velger derfor `signal()` når vi vet at det er tilstrekkelig.
+
+---
+
+## Six Implementation Best Practices {.semantic-numbered}
+
+En fast struktur gjør synchronization-kode lettere å lese og mindre sårbar for feil. Vi slipper å gjette hvor en lock holdes, eller hva som skjer når en thread våkner fra `wait()`.
+
+### The Six Rules
+
+| Regel | Hva vi gjør, og hvorfor |
+|---|---|
+| **1. Consistent Structure** | Bruk samme synchronization-mønster i hele objektet, slik at alle metoder er lette å kontrollere. |
+| **2. Use Locks and Condition Variables** | Bruk disse som standard når shared state skal beskyttes og threads må vente på endringer. |
+| **3. Acquire at Start, Release at End** | Ta locken ved starten av en metode som bruker shared state, og frigjør den før metoden returnerer. Ikke la en annen thread frigjøre locken for deg. |
+| **4. Hold the Lock When Using Condition Variables** | Undersøk og oppdater shared state under samme lock; bruk også `wait()`, `signal()` og `broadcast()` mens denne locken holdes i dette designmønsteret. |
+| **5. Always Wait in a `while` Loop** | Sjekk betingelsen på nytt når `wait()` returnerer. Et signal betyr ikke nødvendigvis at threaden kan fortsette. |
+| **6. Do Not Use `sleep()` for Synchronization** | Ikke vent på en annen thread ved å sove og sjekke igjen. Bruk en condition variable når du venter på endringer i shared state. |
+
+Regel 3 er en **designregel for oversiktlig kode**. Hvis vi oppdager at bare et lite stykke midt i en lang funksjon trenger en lock, kan det være bedre å flytte den delen til en egen funksjon. Da blir det tydelig hvor den beskyttede operasjonen begynner og slutter.
+
+Regel 6 betyr ikke at `sleep()` aldri kan brukes. Den kan fortsatt være nyttig når vi faktisk vil vente en bestemt tid, for eksempel før en timeout. Den skal bare ikke brukes som erstatning for synchronization mellom threads.
+
+### Applying the Rules in C
+
+Her er et lite shared object som fungerer som en **gate**. Flere worker-threads kan vente til en annen thread åpner gaten. Dette viser hvordan vi bruker én mutex, én condition variable og `broadcast()` sammen.
+
+```c
+#include <pthread.h>
+
+typedef struct {
+    pthread_mutex_t lock;
+    pthread_cond_t opened;
+    int isOpen;
+} Gate;
+
+void gate_init(Gate *g) {
+    pthread_mutex_init(&g->lock, NULL);
+    pthread_cond_init(&g->opened, NULL);
+    g->isOpen = 0;
+}
+
+void gate_wait(Gate *g) {
+    pthread_mutex_lock(&g->lock);
+    while (!g->isOpen) {
+        pthread_cond_wait(&g->opened, &g->lock);
+    }
+    pthread_mutex_unlock(&g->lock);
+}
+
+void gate_open(Gate *g) {
+    pthread_mutex_lock(&g->lock);
+    g->isOpen = 1;
+    pthread_cond_broadcast(&g->opened);
+    pthread_mutex_unlock(&g->lock);
+}
+```
+
+Hver worker kan kalle `gate_wait()`. Så lenge `isOpen == 0`, frigjør den mutexen og venter. Når en annen thread kaller `gate_open()`, endrer den først `isOpen` til `1` **mens den holder mutexen**, og kaller deretter `broadcast()` slik at alle ventende workers kan prøve å fortsette.
+
+En vekket worker må fortsatt få mutexen igjen før `pthread_cond_wait()` returnerer. Når den sjekker `isOpen` på nytt, er verdien `1`, og den kan avslutte `gate_wait()`. Hvis gaten allerede er åpen når en worker kommer, trenger den ikke vente. Slik fungerer eksempelet uansett rekkefølgen threadene starter i.
+
+Koden viser synchronization-delen. I et fullstendig program må vi også kontrollere returverdier, sørge for at objektet lever så lenge workers bruker det, og til slutt kalle `pthread_cond_destroy()` og `pthread_mutex_destroy()` når ingen lenger bruker gaten.
+
+---
+
+## Common Synchronization Pitfalls {.semantic-numbered}
+
+Selv om vi bruker locks, kan vi fremdeles lage feil hvis tilgangen til shared state blir spredd utover koden eller vi prøver å hoppe over synchronization for å spare tid.
+
+### Double-Checked Locking
+
+`Double-Checked Locking` — Et mønster der en thread sjekker om et delt objekt allerede finnes **før den tar en lock**, og sjekker en gang til etterpå dersom objektet må opprettes.
+
+Ideen er å unngå lock-overhead når objektet allerede er initialisert. Problemet er at den første sjekken leser en shared pointer uten nødvendig synchronization. I C kan dette gi en **data race**, altså undefined behavior. I tillegg kan instruction reordering gjøre at en pointer blir synlig for andre threads før objektets initialisering er fullført.
+
+```text
+Thread A                               Thread B
+   │                                      │
+Allocate memory                          │
+Publish pointer ─────────────────────────┤
+   │                                      ├─ Sees pointer != NULL
+Initialize object                        └─ Uses object too early
+```
+
+Den andre sjekken *inne i locken* reparerer ikke en ubeskyttet første sjekk. En enklere løsning er å la **all kontroll og initialisering av shared state skje under samme lock**. Da trenger vi ikke gjette hva compiler eller CPU kan ha gjort med rekkefølgen.
+
+### Synchronized Blocks Inside Methods
+
+I Java kan programmereren bruke `synchronized` på en hel metode eller bare på en blokk midt i metoden. En blokk midt i metoden kan gjøre det vanskelig å se hvilke deler av funksjonen som er beskyttet, og hvilke som bruker shared state uten lock.
+
+Det samme designproblemet kan oppstå i C hvis vi sprer `pthread_mutex_lock()` og `pthread_mutex_unlock()` mellom mange andre operasjoner. Når det er naturlig å beskytte en bestemt operasjon, gjør vi heller den til en **egen funksjon med en tydelig lock-grense**, fremfor å gjemme låsingen midt i en lang funksjon.
+
+### Separating Threads and Shared Objects
+
+I Java er det mulig å samle både threadens arbeidsløkke og shared state i én klasse. Da blir skillet mellom **threaden som utfører arbeidet** og **objektet som eier dataene** uklart.
+
+I C kan vi unngå samme problem ved å skille mellom `worker()`-funksjonene og en `struct` som inneholder shared state, mutex og condition variables. Worker-threadene får en pointer til objektet og bruker funksjonene det tilbyr. Da er det lettere å se hvem som eier dataene, og hvor synchronization faktisk håndteres.
+
+**Hovedprinsippet er å holde shared state og synchronization samlet bak et tydelig interface.** Når hver public method tar ansvar for sine egne locking-regler og bevarer objektets invariants, blir det mulig å forstå og kontrollere concurrent kode uten å følge alle threads samtidig.

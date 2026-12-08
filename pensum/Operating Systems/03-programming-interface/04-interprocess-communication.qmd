@@ -1,0 +1,785 @@
+---
+title: "Interprocess Communication"
+toc-depth: 3
+---
+
+## Interprocess Communication {.semantic-numbered}
+
+Processes er med vilje **isolert fra hverandre**.
+
+Hver process har sitt eget address space og kan normalt `ikke lese eller skrive direkte i memory til en annen process`.
+
+```text
+Process A                       Process B
+┌───────────────┐             ┌───────────────┐
+│ Address Space │      ✕      │ Address Space │
+└───────────────┘             └───────────────┘
+```
+
+Dette gir `protection og reliability`.
+
+Men samtidig trenger processes ofte å **samarbeide**.
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+[Interprocess Communication]{.term} — **IPC** er mechanisms som lar separate processes kommunisere på en kontrollert måte.
+:::
+
+---
+
+## Why Processes Need IPC {.semantic-numbered}
+
+Større systems bygges ofte av flere spesialiserte processes.
+
+Et eksempel er en **printer server**.
+
+I stedet for at alle applications selv må håndtere printer queue og printer access:
+
+```text
+Application A ─┐
+Application B ─┼──→ Printer Server ──→ Printer
+Application C ─┘
+```
+
+kan én process implementere den spesialiserte funksjonaliteten. Applications trenger da en måte å sende requests til serveren.
+
+```text
+Application
+     │
+     │ request
+     ▼
+Communication Channel
+     │
+     ▼
+Printer Server
+```
+
+IPC løser derfor et grunnleggende problem:
+
+> Hvordan kan vi beholde process isolation, men samtidig la processes samarbeide?
+
+```text
+IPC = Isolation + Controlled Communication 
+```
+
+---
+
+## IPC Models {.semantic-numbered}
+
+Boka beskriver tre vanlige communication patterns:
+
+![Process Abstraction](images/IPS-models.png){#fig-process-abstraction width=75% fig-align="center"}
+
+De skiller seg hovedsakelig i **hvordan data flyter mellom programmene**.
+
+### Producer–Consumer
+
+Én process produserer data. En annen process konsumerer dataen.
+
+```text
+Producer ───────────────→ Consumer
+              data
+```
+
+Communication går **én vei**. Dette kjenner vi allerede fra pipelines og Java:
+
+```bash
+ls | grep txt
+```
+
+```text
+ls
+ │
+ │ produces bytes
+ ▼
+Pipe
+ │
+ │ consumes bytes
+ ▼
+grep
+```
+
+**En consumer kan selv være producer for neste process:** Dette gjør det mulig å chain-e mange små programs sammen.
+
+```text
+A -> B -> c
+```
+
+---
+
+### Client–Server
+
+Client-server bruker communication i **begge retninger**.
+
+```text
+Client ──────────────→ Server
+          Request
+
+Client ←────────────── Server
+           Reply
+```
+
+Serveren tilbyr en bestemt service. Eksempler kan være:
+
+* Printer Management
+* Display Management
+* Other Shared Services
+
+Client ber serveren utføre en operation, og serveren sender resultatet tilbake.
+
+---
+
+### Communication Through Files
+
+Programs kan også kommunisere gjennom files.
+
+```text
+Process A
+    │
+  write()
+    ▼
+   File
+
+  [time]
+
+   File
+    │
+   read()
+    ▼
+Process B
+```
+
+Den viktige forskjellen er **time**. Producer–consumer og client-server i denne delen bruker processes som kjører samtidig.
+
+File-based communication trenger ikke gjøre det:
+
+```text
+Producer–Consumer / Client–Server
+→ processes communicate while running
+
+File System
+→ writer and reader can run at different times
+```
+
+Data må derfor lagres **persistently** og ha et navn slik at det kan finnes igjen senere. Persistent storage behandles senere i pensum.
+
+Her fokuserer vi på processes som kjører samtidig på samme machine.
+
+---
+
+## Producer–Consumer Communication {.semantic-numbered}
+
+Producer–consumer er en **one-way communication channel**.
+
+`Producer skriver data:`
+
+```c
+write(fd, buffer, size);
+```
+
+`Consumer leser data:`
+
+```c
+read(fd, buffer, size);
+```
+
+Kernel står mellom processene og tilbyr operasjonen gjennom systemcalls.
+
+```text
+Producer
+   │
+ write()
+   ▼
+Kernel Buffer
+   │
+ read()
+   ▼
+Consumer
+```
+
+Processene trenger dermed `ikke direkte tilgang til hverandres address spaces`.
+
+---
+
+### Byte Stream and Kernel Buffering
+
+En pipe representerer data som en **stream of bytes**.
+
+Det betyr at:
+
+```text
+one write()
+     ≠
+necessarily one read()
+```
+
+Producer kan for eksempel skrive:
+
+```text
+4 KB
+4 KB
+4 KB
+```
+
+mens consumer leser:
+
+```text
+1 KB
+1 KB
+1 KB
+1 KB
+...
+```
+
+Consumer får bare de neste tilgjengelige bytes i streamen.
+
+```text
+Producer
+
+AAAA BBBB CCCC
+      │
+      ▼
+────────────────────────
+ continuous byte stream
+────────────────────────
+      │
+      ▼
+
+Consumer
+
+AA
+AAB
+BBB
+CC
+CC
+```
+
+`write()`-grensene er altså ikke nødvendigvis synlige for reader.
+
+---
+
+Mellom processene ligger et **kernel buffer**.
+
+```text
+Producer
+    │
+  write()
+    ▼
+┌────────────────────┐
+│   Kernel Buffer    │
+└─────────┬──────────┘
+          │
+        read()
+          ▼
+      Consumer
+```
+
+Bufferet gjør at producer og consumer kan kjøre i forskjellig tempo.
+
+Producer trenger ikke vente på at consumer leser etter hver eneste `write()`.
+
+```text
+Producer
+   │
+   ├── write()
+   ├── write()
+   └── write()
+        │
+        ▼
+Kernel Buffer
+████████████
+        │
+        ▼
+Consumer
+```
+
+Kernel bufferet **decoupler execution** mellom processene.
+
+---
+
+### Blocking and Flow Control
+
+Kernel bufferet har begrenset kapasitet.
+
+Det gir automatisk **flow control** mellom producer og consumer.
+
+#### Producer is faster
+
+Hvis producer skriver raskere enn consumer leser:
+
+```text
+Producer
+↓↓↓↓↓↓↓↓↓
+
+Kernel Buffer
+████████████████ FULL
+
+Consumer
+↓↓
+```
+
+kan bufferet bli fullt.
+
+Neste:
+
+```c
+write();
+```
+
+kan da blocke:
+
+```text
+write()
+   ↓
+buffer full
+   ↓
+Producer BLOCKED
+```
+
+Når consumer leser:
+
+```text
+Consumer read()
+      ↓
+space becomes available
+      ↓
+Producer READY
+```
+
+---
+
+#### Consumer is faster
+
+Hvis consumer leser raskere enn producer skriver:
+
+```text
+Producer
+   ↓
+
+Kernel Buffer
+[ EMPTY ]
+
+   ↓↓↓↓↓
+Consumer
+```
+
+kan:
+
+```c
+read();
+```
+
+blocke.
+
+```text
+read()
+   ↓
+buffer empty
+   ↓
+Consumer BLOCKED
+```
+
+Når producer skriver nye bytes:
+
+```text
+Producer write()
+      ↓
+data available
+      ↓
+Consumer READY
+```
+
+Dermed:
+
+```text
+Producer too fast
+→ write() blocks
+
+Consumer too fast
+→ read() blocks
+```
+
+Kernel sørger for at processene automatisk tilpasses hverandres tempo.
+
+::: {.callout-note .semantic-information}
+
+## Why Buffering Helps
+
+Kernel buffering betyr også at operating systemet ikke trenger å context-switche (bytte kjørende process) mellom producer og consumer for hver lille I/O-operation.
+
+På en multicore-machine kan de dessuten kjøre parallelt.
+
+```text
+Core 1                 Core 2
+
+Producer               Consumer
+   │                       ▲
+   └── Kernel Buffer ──────┘
+```
+
+Hovedpoenget er likevel at bufferet lar processene kjøre relativt uavhengig.
+:::
+
+---
+
+### Closing the Channel and EOF
+
+Producer må til slutt signalisere at det ikke kommer mer data. I UNIX skjer dette ved å lukke write side av pipe-en:
+
+```c
+close(write_fd);
+```
+
+
+Hele sekvensen:
+
+```text
+Producer finishes
+      ↓
+close(write end)
+      ↓
+Consumer reads remaining bytes
+      ↓
+Buffer becomes empty
+      ↓
+No writers remain
+      ↓
+read() → EOF
+```
+
+Dette er hvorfor det var viktig å lukke unused pipe descriptors i shell-et.
+
+Hvis en annen process fortsatt holder write end åpen:
+
+```text
+Producer exits
+      ↓
+another write descriptor still exists
+      ↓
+Kernel thinks more data may arrive
+      ↓
+Consumer does NOT get EOF (stuck)
+```
+
+Fra consumerens perspektiv fungerer pipe-end omtrent som en file:
+
+```text
+File
+ │
+ ├── bytes
+ └── EOF
+
+
+Pipe
+ │
+ ├── bytes
+ └── EOF
+```
+
+Dette er igjen UNIX **uniformity**.
+
+---
+
+## Client–Server Communication {.semantic-numbered}
+
+Client-server trenger communication begge veier:
+
+```text
+Client ─────────→ Server
+       request
+
+Client ←───────── Server
+        reply
+```
+
+Dette kan ses som **to communication channels**:
+
+```text
+                 REQUEST
+
+Client ─────────────────────► Server
+
+
+                  REPLY
+
+Client ◄───────────────────── Server
+```
+
+En channel brukes til requests.
+
+Den andre brukes til replies.
+
+---
+
+### Request–Reply
+
+En typisk client gjør:
+
+```text
+compute request
+      ↓
+write(request)
+      ↓
+read(reply)
+      ↓
+continue
+```
+
+Forenklet C:
+
+```c
+char request[REQUEST_SIZE];
+char reply[REPLY_SIZE];
+
+// Build request
+
+write(output, request, REQUEST_SIZE);
+
+// Wait for server reply
+read(input, reply, REPLY_SIZE);
+```
+
+Serveren gjør motsatt:
+
+```text
+wait for request
+      ↓
+read(request)
+      ↓
+perform operation
+      ↓
+write(reply)
+      ↓
+wait for next request
+```
+
+Forenklet:
+
+```c
+char request[REQUEST_SIZE];
+char reply[REPLY_SIZE];
+
+while (1) {
+
+    read(input, request, REQUEST_SIZE);
+
+    // Perform operation
+
+    write(output, reply, REPLY_SIZE);
+}
+```
+
+Hele request/reply-sekvensen:
+
+![Process Abstraction](images/RequestReplyInterProcess.png){#fig-request-reply-inter-process width=95% fig-align="center"}
+
+Client kan blocke mens den venter på reply:
+
+```text
+Client
+  │
+write(request)
+  │
+read(reply)
+  │
+  ▼
+BLOCKED
+```
+
+Serveren kan på samme måte blocke mens den venter på en ny request:
+
+```text
+Server
+  │
+read(request)
+  │
+no request
+  ▼
+BLOCKED
+```
+
+Blocking I/O fungerer dermed også som en enkel synchronization mechanism.
+
+---
+
+### Multiple Clients with `select()`
+
+Én server skal ofte betjene mange clients.
+
+```text
+Client A ─┐
+Client B ─┼────→ Server
+Client C ─┘
+```
+
+Anta at serveren har én file descriptor per client:
+
+```text
+Client A → fd 3
+Client B → fd 4
+Client C → fd 5
+```
+
+Problemet er:
+
+```c
+read(3, ...);
+```
+
+Hvis Client A ikke har sendt noe:
+
+```text
+read(fd 3)
+    ↓
+BLOCKED
+```
+
+selv om Client B allerede har en request klar. Serveren trenger derfor å kunne spørre:
+
+> Hvilken av disse descriptorene har data tilgjengelig?
+
+UNIX tilbyr:
+
+```c
+select();
+```
+
+Konseptuelt:
+
+```text
+fd 3 ─┐
+fd 4 ─┼──→ select() ──→ ready descriptor
+fd 5 ─┘
+```
+
+Hvis Client B sender en request:
+
+```text
+fd 3 ─┐
+fd 4 ─┼──→ select() ──→ fd 4 READY
+fd 5 ─┘
+```
+
+Serveren kan så:
+
+```text
+select()
+   ↓
+find ready fd
+   ↓
+read(request)
+   ↓
+perform operation
+   ↓
+write(reply)
+   ↓
+repeat
+```
+
+`select()` gjør dermed at serveren kan vente på mange communication channels uten busy waiting.
+
+---
+
+### Performance Considerations
+
+Client-server communication krever vanligvis flere transitions mellom processes og kernel.
+
+```text
+Client
+  │
+write()
+  ▼
+Kernel
+  ▼
+Server
+  │
+write()
+  ▼
+Kernel
+  ▼
+Client
+```
+
+Dette gir overhead.
+
+Boka diskuterer derfor noen mulige optimizations.
+
+#### Combining Operations
+
+Client gjør ofte:
+
+```c
+write(request);
+read(reply);
+```
+
+og server:
+
+```c
+read(request);
+write(reply);
+```
+
+Hvis slike operations kan kombineres kan systemet redusere antall kernel crossings.
+
+---
+
+#### Processor Donation
+
+Etter at client har sendt request må den ofte uansett vente.
+
+I stedet for:
+
+```text
+Client
+  ↓
+Kernel
+  ↓
+Scheduler
+  ↓
+eventually Server
+```
+
+kan CPU-en raskere gis videre til serveren:
+
+```text
+Client sends request
+       ↓
+Server gets CPU
+       ↓
+Server handles request
+```
+
+Målet er lavere latency.
+
+---
+
+#### Shared Memory
+
+På en multicore-machine kan client og server kjøre samtidig.
+
+Kernel kan da sette opp et **shared memory region** som begge får tilgang til:
+
+```text
+Client                 Server
+   │                      │
+   └──────┐        ┌──────┘
+          ▼        ▼
+      ┌──────────────┐
+      │ Shared Memory│
+      └──────────────┘
+```
+
+Da kan data overføres uten at hver request må kopieres gjennom et kernel buffer.
+
+```text
+Buffered IPC:
+
+Client → Kernel → Server
+
+
+Shared Memory:
+
+Client ↔ Shared Memory ↔ Server
+```
+
+Kernel er fortsatt nødvendig for å opprette og beskytte shared memory regionen.

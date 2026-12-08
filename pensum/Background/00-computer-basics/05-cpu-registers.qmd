@@ -1,0 +1,281 @@
+---
+title: "Registers"
+---
+
+# Registers
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+**Registers** er små og svært raske lagringsplasser inne i CPU-en.
+:::
+
+- I motsettning til RAM så refererer CPU-en direkte til registers gjennom register-navn eller register-numre,for eksempel `R1` og `R2`.
+
+- Et register kan lagre både vanlige verdier og memory addresses.
+
+- De fungerer derfor som CPU-ens nærmeste og raskeste arbeidsområde.
+
+![Ulike registre i en CPU og der bruksområde](images/CPU_Registers.png){#fig-cpu-registers width=75% fig-align="center"}
+
+## General-purpose registers {.semantic-numbered}
+
+Mange registers er **general-purpose registers**.
+
+Det betyr at de kan brukes til forskjellige typer midlertidig data under execution.
+
+For eksempel:
+
+```text
+R1 = 5
+R2 = 10
+```
+
+kan representere to verdier CPU-en arbeider med akkurat nå.
+
+Registers kan også inneholde memory addresses:
+
+```text
+R1 = 0x1000
+```
+
+Da kan verdien i registeret representere adressen til data i memory.
+
+## Special-purpose registers {.semantic-numbered}
+
+Noen registers har mer spesifikke oppgaver.
+
+Eksempler vi skal se nærmere på:
+
+```text
+Program Counter
+Stack Pointer
+Instruction Register
+Status / Flags Register
+```
+
+Disse er fortsatt registers, men de brukes til bestemte deler av CPU execution.
+
+### Program Counter
+
+**Program Counter (PC)** er et special-purpose register som holder én adressen, addresse til instruction CPU-en skal hente videre.
+
+Forenklet:
+
+```text
+Memory
+
+0x1000    instruction A
+0x1004    instruction B
+0x1008    instruction C
+0x100C    instruction D
+
+Nå: instruksjon utfører B        PC = 0x1008
+Nå: instruksjon utfører C        PC = 0x100C
+```
+
+Det betyr at **CPU-en skal hente instruction som ligger ved denne adressen.**
+
+Program Counter brukes dermed til å holde styr på **hvor CPU-en befinner seg i program execution**.
+
+Etter at en vanlig instruction er utført, oppdateres PC normalt slik at CPU-en går videre til neste instruction.
+
+```text
+PC = 0x1008
+     ↓
+instruction utføres
+     ↓
+PC = 0x100C
+```
+
+PC trenger derimot ikke alltid gå til neste sekvensielle address.
+
+Instructions som:
+
+```text
+jump
+branch
+call
+return
+```
+
+kan endre PC slik at CPU-en fortsetter execution et annet sted i programmet.
+
+For eksempel:
+
+```text
+0x1000    instruction
+0x1004    JUMP 0x2000
+0x1008    instruction
+
+              ↓
+
+0x2000    instruction
+```
+
+Etter `JUMP 0x2000` settes:
+
+```text
+PC = 0x2000
+```
+
+CPU-en fortsetter dermed execution fra denne adressen.
+
+### Instruction Register
+
+**Instruction Register (IR)** er et special-purpose register som holder: `instruction CPU-en arbeider med akkurat nå`.
+
+Når en instruction er hentet fra memory, lagres den midlertidig i Instruction Register slik at CPU-en kan tolke og utføre den.
+
+Forenklet:
+
+```text
+Memory
+  ↓
+instruction hentes
+  ↓
+Instruction Register
+  ↓
+instruction behandles
+```
+### Stack Pointer
+
+**Stack Pointer (SP)** er et special-purpose register som holder adressen til toppen av stacken.
+
+![Oppgaver til SP](images/SP.png){#fig-sp width=75% fig-align="center"}
+
+Forenklet:
+
+```text
+Stack in memory
+
+High addresses
+0x8000    ...
+0x7FFC    local variable
+0x7FF8    return address
+0x7FF4    function argument   ← SP
+Low addresses
+```
+
+Her inneholder Stack Pointer:
+
+```text
+SP = 0x7FF4
+```
+
+Det betyr at SP peker på `toppen` av stacken slik CPU-en ser den akkurat nå.
+
+**Når data legges på stacken eller fjernes fra stacken, oppdateres SP.**
+
+```text
+push
+↓
+SP endres
+
+pop
+↓
+SP endres
+```
+
+Stack Pointer blir senere viktig for:
+
+```text
+function calls
+stack frames
+interrupts
+context switches
+threads
+```
+
+Kort mental modell:
+
+```text
+Stack Pointer
+      ↓
+holder address
+      ↓
+toppen av stack
+```
+
+### Status / Flags Register
+
+**Status Register**, ofte kalt **Flags Register**, er et special-purpose register som lagrer informasjon om resultatet av CPU-operasjoner og deler av CPU-ens nåværende tilstand.
+
+![Oppgaver til SR](images/FLAGS.png){#fig-flags width=75% fig-align="center"}
+
+Etter at ALU-en utfører en operasjon, kan forskjellige flags bli satt.
+
+For eksempel:
+
+```text
+5 - 5 = 0
+```
+
+kan føre til:
+
+```text
+Zero Flag = 1
+```
+
+Vanlige flags er:
+
+```text
+Zero Flag
+→ resultatet var 0
+
+Carry Flag
+→ operasjonen produserte carry eller borrow
+
+Sign / Negative Flag
+→ resultatet var negativt
+
+Overflow Flag
+→ arithmetic overflow oppstod
+```
+
+Forenklet:
+
+```text
+ALU operation
+      ↓
+result
+      ↓
+Status / Flags Register
+
+Zero     = 1
+Carry    = 0
+Negative = 0
+Overflow = 0
+```
+
+Flags kan brukes av CPU-en til å bestemme hva som skal skje videre.
+
+For eksempel kan en conditional branch avhenge av om `Zero Flag` er satt:
+
+```text
+compare values
+      ↓
+Zero Flag settes
+      ↓
+branch instruction
+      ↓
+jump eller fortsett
+```
+
+Status-registeret kan også inneholde annen processor state, avhengig av CPU-arkitekturen.
+
+For operativsystemer blir denne CPU-state-en viktig ved blant annet:
+
+```text
+interrupts
+exceptions
+context switches
+user mode / kernel mode transitions
+```
+
+Kort mental modell:
+
+```text
+Status / Flags Register
+        ↓
+lagrer resultat/status
+fra CPU-operasjoner
+```

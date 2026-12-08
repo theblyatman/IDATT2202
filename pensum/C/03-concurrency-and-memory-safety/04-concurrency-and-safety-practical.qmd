@@ -1,0 +1,782 @@
+---
+title: "Concurrency and Safety - Practical"
+toc-depth: 3
+---
+
+## Overview
+
+Dette heftet samler praktiske oppgaver fra POSIX Threads, Thread Synchronization og Memory Safety. Målet er å kunne lese, analysere og skrive C-kode som bruker flere threads, beskytter shared state og håndterer memory på en sikker måte. De siste oppgavene er direkte knyttet til tidligere eksamener eller kombinerer mekanismer fra hele C-guiden.
+
+Alle besvarelser skrives i **egne `.c`-filer** i `concurrency-and-safety-exercises/`. Oppgaven oppgir filnavnet du skal bruke. Ved kodeanalyse skriver du først prediksjon og begrunnelse som C-comments i filen, før du eventuelt kjører en korrekt versjon av programmet. Ved rene teorioppgaver holder det med comments og en tom `main()` som returnerer 0. Hver fil skal kunne kompileres separat. Ingen fasit eller ferdige løsningsfiler følger med.
+
+| Markering | Betydning |
+|---|---|
+| Original | De opprinnelige faglige kravene er beholdt, med tilpasset leveranseformat. |
+| Modified | En kildeoppgave er bearbeidet, rekonstruert eller utvidet. |
+| New | Egenprodusert oppgave basert på de foregående kapitlene. |
+
+| Level | Betydning |
+|---|---|
+| Basic | Avgrenset oppgave om en sentral mekanisme. |
+| Intermediate | Krever analyse, flere funksjoner eller sammensatt synchronization. |
+| Challenge | Større anvendelse eller supplerende C/POSIX-kunnskap, utover det som er dokumentert som et selvstendig eksamenskrav. |
+
+### Working Environment
+
+Bruk Linux og GCC. Lag arbeidsmappen ved siden av notatene:
+
+```bash
+mkdir -p concurrency-and-safety-exercises
+cd concurrency-and-safety-exercises
+gcc -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -pedantic -g -pthread 01-first-thread.c -o 01-first-thread
+./01-first-thread
+```
+
+Bruk samme compiler options for de øvrige oppgavene, med riktig filnavn. Prøv også `-O2` på ferdige programmer. `-pthread` brukes både ved compilation og linking. Hvis du trenger dokumentasjon, kan du bruke for eksempel `man 3 pthread_create`, `man 3 pthread_join`, `man 3 pthread_mutex_lock`, `man 3 pthread_cond_wait`, `man 3 sem_wait` og `man 3 fgets`.
+
+Ved debugging kan du kompilere en korrekt eller reparert løsning med sanitizers (dersom GCC-miljøet støtter det):
+
+```bash
+gcc -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -g -O1 -pthread -fsanitize=address,undefined -fno-omit-frame-pointer 01-first-thread.c -o check-memory
+./check-memory
+
+gcc -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -g -O1 -pthread -fsanitize=thread 01-first-thread.c -o check-threads
+./check-threads
+```
+
+Dette er separate builds. ThreadSanitizer kombineres ikke med AddressSanitizer. Manglende støtte for sanitizers eller `strace` er ikke til hinder for å løse heftet. En test uten feil er ikke et bevis på at et concurrent program alltid er korrekt.
+
+### General Requirements
+
+- Bruk `pthread_t` som thread handle. Kontroller returverdier; pthread-funksjonene returnerer normalt et error number direkte, mens `sem_wait()` og andre semaphore-funksjoner bruker `-1` og `errno` ved feil. Bruk riktig konvensjon.
+- Opprett og join threads på en måte som holder alle argumenter og resultater gyldige så lenge de brukes. Frigjør heap memory, og destroy synchronization objects først når ingen thread bruker dem lenger.
+- På feil ved thread creation skal allerede startede threads håndteres før ressurser de bruker frigjøres. For en selvstendig, kort demonstrasjon er kontrollert avslutning av hele prosessen ved uventet API-feil også akseptabelt. Ikke fortsett med uinitialiserte handles.
+- Bruk ikke `sleep()` eller `usleep()` som erstatning for synchronization. Ingen oppgave krever en bestemt scheduling order med mindre den er eksplisitt gitt som analyseantakelse.
+- Kode merket **Analysis only** inneholder bevisste feil eller er ufullstendig. Ikke kjør den som en korrekt løsning; analyser den først og kompiler bare den rettede versjonen der det etterspørres.
+- Alle testene bruker egne lokale programmer og testfiler. Ingen oppgave krever å deaktivere memory protection, fremprovosere memory corruption, utnytte en sårbarhet eller endre globale systeminnstillinger.
+- Output order kan variere mellom uavhengige threads. Test det som faktisk er et krav, som antall linjer, resultater, invariants og nødvendige ordering constraints.
+
+| Part | Exercises | Main focus |
+|---|---:|---|
+| 1 - POSIX Threads | 01–07 | Create, join, arguments, return values, shared memory |
+| 2 - Mutexes and Critical Sections | 08–13 | Race conditions, locking, shared objects |
+| 3 - Condition Variables and Semaphores | 14–21 | Predicates, ordering, producer-consumer |
+| 4 - Deadlocks and Liveness | 22–25 | Lock ordering, deadlock analysis, progress |
+| 5 - Memory Safety | 26–32 | Bounds, input, ownership, allocation, mitigations |
+| 6 - Integrated Exam Practice | 33–38 | Original and modified exam tasks, final project |
+
+## Part 1 - POSIX Threads
+
+### Exercise 01 - Your First Thread {.semantic-exercise}
+
+*Modified · Threading exercises §1.1 · Basic · File: `01-first-thread.c`*
+
+Write a C program that starts one thread. The thread prints `Hello from worker` and returns. The main thread waits for the worker to terminate and then prints `Main done`.
+
+```text
+Hello from worker
+Main done
+```
+
+Bruk en start routine med korrekt signature. Forklar i en comment hva de fire argumentene til `pthread_create()` brukes til, og hvorfor `pthread_join()` mottar en thread handle i stedet for adressen til den. Forklar også hva som kan skje hvis du fjerner join-operasjonen og lar `main()` returnere direkte. Test den ferdige løsningen fem ganger. Dersom `strace` er tilgjengelig, observer thread creation med `strace -f -e trace=clone,clone3 ./01-first-thread`.
+
+### Exercise 02 - Creation Order and Join Order {.semantic-exercise}
+
+*Modified · Threading exercises §§1.1.1–1.1.5, OBL2 §2 · Basic · File: `02-thread-order.c`*
+
+Create three threads with logical IDs 1, 2 and 3. Each worker prints `Hello from thread N`, where `N` is its own ID. Main creates all three before joining any of them. It prints `All threads done` after the three joins.
+
+Kjør programmet minst ti ganger. Noter hvilke rekkefølger du observerer, og hvilke rekkefølger du mener er mulige. Endre deretter join order slik at main joiner 3, 2 og 1. Dokumenter om dette endrer kravene til worker-output. Ikke legg inn tidsforsinkelser for å tvinge frem en bestemt rekkefølge.
+
+### Exercise 03 - Passing a Loop Variable {.semantic-exercise}
+
+*New · Chapter 01, Passing Arguments to Threads · Intermediate · File: `03-loop-arguments.c`*
+
+**Analysis only:** Consider the following fragment inside `main()`:
+
+```c
+pthread_t threads[5];
+for (int i = 0; i < 5; i++) {
+    pthread_create(&threads[i], NULL, worker, &i);
+}
+for (int i = 0; i < 5; i++) {
+    pthread_join(threads[i], NULL);
+}
+```
+
+Assume `worker` dereferences its argument as an `int *` and prints the value. Identify all relevant problems with shared access and lifetime. Explain whether joining after the loop alone makes this safe.
+
+Rewrite the program so each worker receives a distinct logical ID from 0 to 4. The five IDs must each appear exactly once. Store the explanation of the original fragment as a comment in the corrected program. Test repeated runs and explain why your argument storage stays valid.
+
+### Exercise 04 - Structs as Thread Arguments {.semantic-exercise}
+
+*New · Chapter 01, Passing Multiple Arguments with Structs; Lab 3, Threading a server program (design pattern) · Intermediate · File: `04-struct-arguments.c`*
+
+Write a program with three workers. Each worker receives its own `Task` struct containing a logical ID, a start value, an end value and a result field. The worker calculates the sum of all integers in its inclusive range and stores the result in its own struct. Use the ranges 1–10, 11–20 and 21–30.
+
+Main creates all workers, joins them, prints their individual results in ID order, and prints the combined result. No global writable result variable is allowed. No mutex is required for this task. Explain why the result fields may be read after successful joins, and what would change if main tried to read them while the workers were running. Use a sufficiently wide integer type for sums.
+
+### Exercise 05 - Returning Heap-Allocated Results {.semantic-exercise}
+
+*Modified · OBL2 §2, H2023 Q11 (return-value pattern) · Intermediate · File: `05-thread-result.c`*
+
+Create a thread that receives an integer `n`, calculates its square for `0 <= n <= 1000`, allocates an integer result on the heap and returns a pointer to it. Main joins the worker, prints the result and releases the allocation. Accept `n` as a command-line argument and reject input outside the range or invalid numeric input.
+
+```bash
+./05-thread-result 12
+./05-thread-result 0
+./05-thread-result 1000
+./05-thread-result -1
+./05-thread-result abc
+```
+
+The first run prints `144`; invalid input must produce an error and a non-zero exit status. Handle allocation failure without dereferencing `NULL`. In a comment explain why returning the address of a worker's ordinary local variable is invalid, and why the address passed to the second parameter of `pthread_join()` must match its declared type. Do not use integer-to-pointer casts to transport the result.
+
+### Exercise 06 - Process Memory vs Thread Memory {.semantic-exercise}
+
+*Modified · Threading exercises §2 · Intermediate · File: `06-fork-vs-thread.c`*
+
+Create a global integer initially set to 0. First create a child process with `fork()`. The child increments its copy, prints the value and exits. The parent waits and prints its value. Only after the child has been reaped, create one pthread that increments the same global variable once. Join the pthread and print the final value in main.
+
+Before running, write down the expected values and explain how address-space sharing differs between a process created with `fork()` and a pthread. Ensure that the child output is flushed before termination and that the parent does not duplicate earlier buffered output. Do not use simultaneous unprotected increments from multiple threads. Observe that the experiment only tests sharing, not synchronization of concurrent writes.
+
+### Exercise 07 - Parallel Reduction {.semantic-exercise}
+
+*Modified · Threading exercises §1.2 · Challenge · File: `07-parallel-reduction.c`*
+
+Allocate an array of `n` integers, fill it with `i % 100` for indices `i = 0 ... n-1`, and calculate its sum in two ways: serially and with `k` pthreads. Take `n` and `k` from the command line with `1 <= n <= 1000000` and `1 <= k <= 32`. Divide all elements among the workers without overlap or omission, including when `n` is not divisible by `k` or when `k > n`. Empty worker ranges are allowed.
+
+Each worker receives a range and stores a private partial result. Main combines the results only after joins. The serial and parallel sums must match. Use a suitable integer type for the sum, and release all allocated resources.
+
+```bash
+./07-parallel-reduction 10 3
+./07-parallel-reduction 1 4
+./07-parallel-reduction 1000000 1
+./07-parallel-reduction 1000000 4
+```
+
+Optional: measure both phases using a monotonic clock or compare repeated runs with `time`. Discuss thread creation overhead and why extra threads are not guaranteed to improve wall-clock time. Timing is not part of the correctness requirement.
+
+## Part 2 - Mutexes and Critical Sections
+
+### Exercise 08 - Identifying a Critical Section {.semantic-exercise}
+
+*Modified · OBL3 §§2–4; Synchronisation exercises §2.1 · Basic · File: `08-critical-section.c`*
+
+**Analysis only:** Two threads both execute the following function, with a shared global `int balance = 0`:
+
+```c
+void *add_one(void *arg) {
+    (void)arg;
+    int value = balance;
+    value++;
+    balance = value;
+    return NULL;
+}
+```
+
+Write a possible conceptual interleaving that loses an update. Which variables are local, and which object is shared? Identify the smallest critical section that must be protected if the function is used exactly as written. Explain why the C language does not guarantee a particular result for the unprotected program. Can a thread holding a lock still be preempted?
+
+Implement a corrected program with two workers and a mutex. The final balance must be 2. Keep the analysis in the same file.
+
+### Exercise 09 - Mutex Lifecycle {.semantic-exercise}
+
+*Modified · Synchronisation exercises §§1.1–1.4 · Basic · File: `09-mutex-lifecycle.c`*
+
+Declare a mutex and initialize it with `pthread_mutex_init()`. In main, acquire it, print `inside the critical section`, release it and destroy it. Repeat using a separate version of the mutex initialized with `PTHREAD_MUTEX_INITIALIZER` (you may put the two demonstrations in separate functions within the file).
+
+Explain the difference between initialization, acquisition, release and destruction. State whether either form of initialization requires `pthread_mutex_init()` afterwards. What must be true about the mutex and its users before it is destroyed? Check all relevant return values.
+
+### Exercise 10 - Balance with Two Workers {.semantic-exercise}
+
+*Modified · Synchronisation exercises §1.6 · Basic · File: `10-balance.c`*
+
+Create two threads. One increments a global balance one million times; the other decrements it one million times. Start at zero. Use one mutex to protect each update and print the balance only after both threads terminate. It must always be zero.
+
+```bash
+for i in $(seq 1 10); do timeout 10 ./10-balance || break; done
+```
+
+Explain which operations belong to the critical section. In comments, compare this version with a hypothetical version that holds the mutex across the entire loop. Would both be correct? What is the tradeoff? Do not execute a version containing unprotected shared writes.
+
+### Exercise 11 - Protecting an Invariant {.semantic-exercise}
+
+*New · Chapter 02, Critical Sections and Atomicity; OBL3 · Intermediate · File: `11-account-transfer.c`*
+
+Two accounts start with balances 1000 and 1000. One worker transfers 1 unit from A to B a thousand times, and another transfers 1 unit from B to A a thousand times. Transfers must be conditional on sufficient funds. Create a third worker that reads a snapshot of both balances 1000 times and reports an error if their sum differs from 2000 or either is negative.
+
+Use a single mutex to protect the complete transfer and the complete snapshot. Start all workers before joining them. At the end print both balances and the combined total; both must again be 1000. Explain why individually protecting each write would not be sufficient to preserve the invariant observed by the reader.
+
+### Exercise 12 - Lock Scope and Performance {.semantic-exercise}
+
+*Modified · Synchronisation exercises §§2–3; H2023 Q12 (general technique) · Intermediate · File: `12-lock-scope.c`*
+
+Four workers each add the integers 1 through 250000 to a shared `long long total`. Implement two versions in the same program: one that locks around each individual addition and another that performs private calculations before updating shared state. Run each version separately from a clean initial state and verify identical results.
+
+Measure each phase with a monotonic clock if available. Explain the number of lock acquisitions in each design, the size of the critical section, and why the result is independent of scheduling. Timing can vary; the assignment does not require a particular speedup. Do not serialize thread creation and joining one worker at a time.
+
+### Exercise 13 - Reviewing Lock Ownership {.semantic-exercise}
+
+*New · Chapter 02, Mutexes; Synchronisation exercises §3.2 · Intermediate · File: `13-lock-review.c`*
+
+**Analysis only:** Assume a shared array has capacity 8 and `count` records its used entries. A mutex protects both.
+
+```c
+int add(int value) {
+    pthread_mutex_lock(&lock);
+    if (count == 8) {
+        return -1;
+    }
+    values[count++] = value;
+    pthread_mutex_unlock(&lock);
+    return 0;
+}
+```
+
+Explain what happens on every return path and what consequence this can have for other threads. Rewrite `add()` with correct lock handling and create a test program with two workers, each attempting ten insertions. The final count must be 8; exactly eight insertions succeed, and the remaining twelve are rejected. Store each worker's success count privately and read them after joining. The actual set of inserted values may vary. Do not read the shared array concurrently without protection.
+
+## Part 3 - Condition Variables and Semaphores
+
+### Exercise 14 - Wait for a Predicate {.semantic-exercise}
+
+*Modified · Synchronisation exercises §4 · Basic · File: `14-wait-ready.c`*
+
+A producer sets a shared integer `value` to 42 and changes a shared boolean-like predicate `ready` from 0 to 1. A consumer must print the value only after it becomes ready. Use one mutex and one condition variable. Write the program so it works regardless of which worker reaches its first synchronization operation first.
+
+Run the program with consumer creation first, then producer creation first. Explain the role of each synchronization object, the state of the mutex while a waiter is blocked, and why notifying before a waiter starts need not cause a hang when the predicate is handled correctly. Do not use sleep or busy waiting.
+
+### Exercise 15 - Waiting with if vs while {.semantic-exercise}
+
+*Modified · Synchronisation exercises §4.1; main curriculum `04-condition-variables.qmd` · Intermediate · File: `15-recheck-predicate.c`*
+
+**Analysis only:** Two consumers share a single-slot buffer. Both are allowed to consume only when `full` is true. They use the same mutex and condition variable.
+
+```c
+pthread_mutex_lock(&lock);
+if (!full) {
+    pthread_cond_wait(&changed, &lock);
+}
+int item = slot;
+full = 0;
+pthread_mutex_unlock(&lock);
+```
+
+A producer can add one item and broadcast to both consumers. Explain a schedule where this code violates the intended condition, even without a spurious wakeup. Explain separately why spurious wakeups matter.
+
+Write a repaired standalone program: one producer provides two items, 11 and 22, and two consumers each take exactly one. Coordinate both an empty and a full slot without busy waiting. Either consumer may receive either value. After joining, main prints both results and checks that each item was consumed exactly once.
+
+### Exercise 16 - Broadcast to Multiple Waiters {.semantic-exercise}
+
+*Modified · Synchronisation exercises §4.1 · Intermediate · File: `16-broadcast.c`*
+
+Start four workers that wait until a shared `start` flag becomes true. Main then sets the flag and permits all four to proceed. Each worker prints its unique logical ID once and exits. Use a mutex and a condition variable. All four threads must terminate even if some have not yet entered the wait operation when main changes `start`.
+
+Explain whether a single notification that wakes one waiter would be sufficient for this specification. Also explain why this mechanism does not enforce a particular print order among the four workers. Test ten runs with a timeout to detect hangs.
+
+### Exercise 17 - Semaphore as a Resource Counter {.semantic-exercise}
+
+*Modified · Synchronisation exercises §5; H2025 Q5 · Intermediate · File: `17-resource-limit.c`*
+
+Create six workers that use a simulated resource with capacity two. Use a POSIX unnamed semaphore to restrict the number of workers that have acquired a resource permit. In addition, keep `active` and `max_active` counters protected by a separate mutex. Each worker acquires a permit, increments `active`, updates `max_active`, performs a small finite task, decrements `active` and releases the permit.
+
+After joining, print `max_active` and `active`. The maximum must be between 1 and 2 inclusive, and the final active count must be zero. Do not require exactly two simultaneous workers because scheduling may serialize them. Explain what changes if the semaphore is initialized to 1 or 0. Handle interrupted `sem_wait()` correctly. Do not run a version initialized to zero without a corresponding producer of permits.
+
+### Exercise 18 - Ordered Events with Semaphores {.semantic-exercise}
+
+*Modified · Synchronisation exercises §5 · Basic · File: `18-ordered-events.c`*
+
+Create two workers A and B. They must print exactly three lines in this order:
+
+```text
+A1
+B1
+A2
+```
+
+A prints the first and third lines, B prints the middle line. Use unnamed semaphores for synchronization; do not use sleep, polling, a condition variable or join between the creation of the two workers. Main joins both after creation. Try reversing creation order and verify that the output remains identical. Explain how the initial semaphore counts and wait/post operations encode the dependencies.
+
+### Exercise 19 - Semaphore vs Condition Variable {.semantic-exercise}
+
+*Modified · Synchronisation exercises §§4–5; main curriculum `08-semaphores.qmd` · Intermediate · File: `19-event-semantics.c`*
+
+For each of these two independent scenarios, predict what happens when a worker begins to wait:
+
+1. A semaphore starts at 0. Another thread has already called `sem_post()` twice before the worker calls `sem_wait()` twice.
+2. A condition variable has received two calls to `pthread_cond_signal()` when no thread was waiting. A later worker locks the mutex and calls `pthread_cond_wait()` without checking any predicate.
+
+Explain whether the notifications are stored in the synchronization object. Implement the first scenario as a finite demonstration. Implement the second scenario only in a corrected form: include a shared integer `available` initially set to 2 under the mutex, and let the worker consume both units without hanging. Explain the difference between a notification and shared state.
+
+### Exercise 20 - Bounded Buffer with Condition Variables {.semantic-exercise}
+
+*New · Main curriculum `04-condition-variables.qmd`, `05-designing-shared-objects.qmd` · Challenge · File: `20-buffer-cond.c`*
+
+Implement a ring buffer of capacity 4 for integers. A producer inserts the integers 1 through 20, in order. A consumer removes exactly 20 integers and prints them in FIFO order. Use one mutex, two condition variables and shared state describing the buffer contents. Producers must wait while the buffer is full; consumers must wait while it is empty. No element may be overwritten or read before it is present.
+
+Main joins both workers and checks that the buffer is empty. Test with capacity 1, 4 and 20 (for example by changing a compile-time constant). Explain which shared fields form the invariant, where each predicate is checked, and why waiting must not prevent the other worker from changing that predicate. Include a short comment explaining how you would support several producers or consumers.
+
+### Exercise 21 - Bounded Buffer with Semaphores {.semantic-exercise}
+
+*New · Main curriculum `08-semaphores.qmd`; Chapter 02, Producer-Consumer · Challenge · File: `21-buffer-sem.c`*
+
+Solve the same FIFO problem as Exercise 20 using a mutex and two counting semaphores instead of condition variables. Use capacity 4, one producer inserting 1–20 and one consumer removing exactly 20. Output must preserve insertion order and the final buffer must be empty.
+
+Explain in a comment what each semaphore counts and why its initial value is correct. Identify the ordering of permit acquisition, mutex acquisition, buffer access, mutex release and permit publication. Explain whether waiting for a resource while already holding the buffer mutex could prevent progress. Test capacities 1, 4 and 20, and compare the implementation to the condition-variable version.
+
+## Part 4 - Deadlocks and Liveness
+
+### Exercise 22 - Acquiring the Same Mutex Twice {.semantic-exercise}
+
+*Modified · Synchronisation exercises §1.5 · Intermediate · File: `22-self-deadlock.c`*
+
+**Analysis only:** A thread locks a non-recursive mutex and calls a helper function that tries to lock the very same mutex before accessing the shared object. The outer function unlocks only after the helper returns.
+
+Explain why this can cause self-deadlock. Distinguish the conceptual behavior of a normal mutex from the unspecified or type-dependent behavior of relocking a default mutex. Redesign the program so one outer function acquires the mutex and updates the object through a helper whose precondition is that the caller holds the mutex. Demonstrate two workers calling the outer function 100 times each; the final counter must be 200. Do not run the deadlocking version.
+
+### Exercise 23 - Circular Wait {.semantic-exercise}
+
+*New · Main curriculum `05-deadlock-fundamentals.qmd`, `06-deadlock-prevention.qmd` · Intermediate · File: `23-lock-order.c`*
+
+**Analysis only:** Thread A acquires `lock_A`, then `lock_B`; thread B acquires `lock_B`, then `lock_A`. Both unlock in reverse acquisition order after their work.
+
+Write a possible interleaving that leaves both waiting. Draw a small wait-for graph using ASCII comments and identify the four necessary conditions for deadlock in this scenario. Can each thread be individually correct about unlocking and the system still deadlock?
+
+Implement a deadlock-free version with a documented global lock order. Each worker must acquire both mutexes, update a pair of integers protected by the two locks, and release them. Run 1000 updates per worker; final counters must both be 2000. Test ten runs under a timeout. A passing test is not a substitute for explaining why circular wait is prevented.
+
+### Exercise 24 - Waiting While Holding a Lock {.semantic-exercise}
+
+*New · Chapter 02, Condition Variables and Deadlocks · Intermediate · File: `24-wait-deadlock.c`*
+
+**Analysis only:** Main locks a mutex `m`, creates worker W, then calls `pthread_join(W, NULL)` before unlocking `m`. W must lock `m` before it can finish. Assume creation succeeds and the initial lock acquisition succeeds.
+
+Explain the dependency cycle. Would replacing `pthread_join()` with `pthread_cond_wait()` automatically solve the problem? State what additional shared state and synchronization protocol would be necessary if main needs to wait for a condition instead of termination.
+
+Implement a corrected program with one worker that sets a shared value to 7. Main must print 7 only after it joins successfully. Explain the chosen lifetime and lock order. Do not execute the original deadlocking pattern.
+
+### Exercise 25 - Safety, Liveness and Lock Contention {.semantic-exercise}
+
+*Modified · OBL3 §§2–6; main curriculum `01-multiprocessor-lock-performance.qmd` · Intermediate · File: `25-liveness-review.c`*
+
+Write a short code review as C-comments for each of the following designs:
+
+- A lock protects all updates to an object, but one thread holds it indefinitely.
+- Two workers repeatedly use `pthread_mutex_trylock()` in a tight retry loop and never block explicitly.
+- Two workers update different integers in the same cache line, and neither accesses the other's integer.
+- A worker checks a shared predicate once and then waits even if another worker has already changed it.
+
+For each, describe whether the primary concern is safety, liveness, or performance, and identify the mechanism involved. Distinguish starvation, deadlock, busy waiting, and false sharing when applicable. If several interpretations are possible, state your assumptions. No executable demonstration is required; a comment-only answer with an empty `main()` is sufficient.
+
+## Part 5 - Memory Safety
+
+### Exercise 26 - Unsafe Input on the Stack {.semantic-exercise}
+
+*Modified · H2025 Q19 (original 2 points); Security exercises §1 · Basic · File: `26-safe-input.c`*
+
+**Analysis only:** The exam presents a program equivalent to the following fragment:
+
+```c
+char buff[32];
+gets(buff);
+printf("%s", buff);
+```
+
+Identify the insecure function call and explain why it cannot guarantee the array's bounds. How many non-null bytes can this buffer store as a valid C string? Why is the placement of other local variables not a portable consequence of the source-code declaration order?
+
+Write a safe version that accepts at most 31 text bytes on one input line (excluding the newline), prints the accepted text followed by a newline and rejects longer lines with a diagnostic on stderr. An empty line is valid. A final line without a newline is valid. EOF before any input may terminate successfully without output. Treat input as ordinary text without embedded null bytes. Do not use `gets()` in a compiled program.
+
+Test empty input, an empty line, 1 character, 30, 31 and 32 characters, and a final line without newline. Explain how your version distinguishes an exact-fit input from a truncated longer input.
+
+### Exercise 27 - String Copy and Truncation {.semantic-exercise}
+
+*New · Chapter 03, Buffer Capacity and Bounds · Intermediate · File: `27-checked-label.c`*
+
+Implement a function `int make_label(char *dst, size_t cap, const char *name, int id)` that formats a label `name:id` into a caller-provided buffer. Assume `name` is a valid null-terminated string, `dst` points to at least `cap` writable bytes when `cap > 0`, and source and destination do not overlap. Return 0 for success and -1 for formatting failure or insufficient capacity. If `cap == 0`, return -1 without accessing `dst`. A truncated label must not be treated as a successful result.
+
+In main, use fixed buffers and test the function with capacity 8 and input `abc`, ID 123 (exact fit including the terminator), and with `abcd`, ID 123 (too long). Test capacity 1 and 0 as well. Print only successful labels. Explain why both negative and non-negative return values from `snprintf()` must be interpreted with care. Do not rely on unsafe copying.
+
+### Exercise 28 - Byte Buffers Are Not Strings {.semantic-exercise}
+
+*New · Chapters 03 and System Programming / File I/O · Intermediate · File: `28-byte-buffer.c`*
+
+Write a program that takes one local filename and copies its entire contents to stdout in chunks of at most 16 bytes. Use POSIX `read()` and `write()`. The program must copy bytes exactly, including embedded null bytes, and must not add newline characters. Handle EOF, read/write errors and partial writes.
+
+```bash
+printf 'abc\000def\n' > bytes.bin
+./28-byte-buffer bytes.bin > copied.bin
+cmp bytes.bin copied.bin
+```
+
+Test an empty file, a file of exactly 16 bytes and a file exceeding 16 bytes. Explain why calling `strlen()` on the buffer, printing it with `%s`, or writing a terminator at index equal to the capacity can be wrong. Limit accesses to initialized bytes. This exercise revisits file I/O from a memory-safety perspective.
+
+### Exercise 29 - Untrusted Format Strings {.semantic-exercise}
+
+*Modified · H2025 Q23 (unsafe output expression in suggested solution); Chapter 03 · Basic · File: `29-format-string.c`*
+
+**Analysis only:** A program obtains a string from `argv[1]` and uses `printf(argv[1]);`.
+
+Explain why the expression is not equivalent to printing an arbitrary string literally. Write a corrected program that takes exactly one string argument and prints the text followed by a newline, regardless of whether it contains percent characters. Do not interpret any part of the input as a format string. Missing or extra arguments must cause a diagnostic and non-zero exit status.
+
+```bash
+./29-format-string '100% complete'
+./29-format-string '%s %d'
+./29-format-string ''
+```
+
+The output must match the supplied text literally, with one additional newline. Compile with `-Wformat=2`. Do not run the unsafe expression with any input.
+
+### Exercise 30 - Checked Dynamic Allocation {.semantic-exercise}
+
+*New · Chapter 03, Allocation Sizes and Integer Overflow · Intermediate · File: `30-checked-allocation.c`*
+
+Write a function `int allocate_array(size_t n, int **out)` that allocates space for `n` integers, initializes each element to zero, and returns 0 on success. It returns -1 on failure and leaves `*out == NULL`. Assume `out` is non-null, points to an initialized `int *` set to `NULL`, and does not alias the allocation. Define zero elements as invalid for this interface. Check that the byte-count calculation is representable before attempting allocation.
+
+In main, test `n = 1`, `n = 10`, `n = 0` and a size greater than `SIZE_MAX / sizeof(int)` (on the Linux target, where `sizeof(int) > 1`). Reject invalid sizes before any allocation attempt. Do not allocate huge memory to test error handling. Verify the initialized elements for successful small requests, then free them. Explain why a multiplication can wrap before `malloc()` sees the result, and why `malloc()` returning non-null alone would not prove that the requested element count fits.
+
+### Exercise 31 - Object Lifetime and Ownership Review {.semantic-exercise}
+
+*New · Chapter 03, Object Lifetime and Ownership · Intermediate · File: `31-ownership.c`*
+
+**Analysis only:** Assume the initial `malloc()` calls in these independent fragments succeed; `realloc()` may fail. For each, identify the invalid behavior or resource leak and explain when the object's lifetime ends.
+
+```c
+/* A */
+int *p = malloc(sizeof *p);
+*p = 4;
+free(p);
+printf("%d\n", *p);
+```
+
+```c
+/* B */
+int *p = malloc(sizeof *p);
+int *alias = p;
+free(p);
+free(alias);
+```
+
+```c
+/* C */
+int *p = malloc(4 * sizeof *p);
+p = realloc(p, 8 * sizeof *p);
+if (p == NULL) {
+    return 1;
+}
+```
+
+```c
+/* D */
+void *worker(void *arg) {
+    (void)arg;
+    int result = 123;
+    return &result;
+}
+```
+
+Write a corrected program demonstrating all four ownership patterns. Check allocation results, retain ownership if resizing fails, and keep returned thread data alive long enough for main to read it. Use a separately stored pointer for any alias that remains valid while the original object is alive; do not evaluate dangling pointer values after release. Explain why setting just one pointer to `NULL` does not repair all aliases. Run a memory sanitizer on the corrected program if supported.
+
+### Exercise 32 - Memory Protection and Mitigations {.semantic-exercise}
+
+*Modified · Security exercises §3; H2024 Q7 and Q19 (2 points each); H2025 Q11 · Intermediate · File: `32-memory-protection.c`*
+
+Write a safe C program that prints the addresses of a local integer, a global integer and an allocated heap integer, using the appropriate format specifier. Free the heap allocation afterwards. Run it several times as a normal user. Record the observed addresses in a comment; there is no requirement that every address must differ.
+
+In comments, explain ASLR, stack canaries, NX and least privilege. Distinguish measures that prevent an invalid memory operation from measures that detect corruption or limit the damage. Explain why a writable memory page may contain several independent C objects and why the kernel does not normally enforce their individual array bounds. Explain why the code segment should normally not be writable. Do not change ASLR settings or disable compiler protections for this exercise.
+
+## Part 6 - Integrated Exam Practice
+
+### Exercise 33 - Thread Return Value: H2023 {.semantic-exercise}
+
+*Original · H2023 Q11, `threading.sum` · Intermediate · File: `33-exam-thread-sum.c` · Original maximum: 10 points*
+
+Write a small C program using the pthread library that starts a new thread that calculates the sum of the integers 1 to 1000 and returns the result as the thread exit status. The main process waits for the thread to complete and prints the result. Pseudocode was acceptable in the original exam, provided the correct pthread function names were used. In this booklet, write a complete C program.
+
+Use the following starting structure (comments and whitespace adapted):
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <pthread.h>
+
+void *calculateSum(void *args) {
+    int sum = 0;
+    /* Write your answer here. */
+}
+
+int main(void) {
+    pthread_t thread;
+    int result;
+    /* Write your answer here. */
+    printf("The sum of integers from 1 to 1000: %d\n", result);
+    return 0;
+}
+```
+
+You may add declarations and change the parameter handling to keep the returned result valid. The result must be transported through the thread return-value interface, not simply through an unprotected global variable. The original question is worth 10 points. Robust allocation and API-error handling are additional practice requirements, not a new official marking scheme.
+
+### Exercise 34 - Minimum Critical Section: H2023 {.semantic-exercise}
+
+*Modified · H2023 Q12, `synchro.sum` · Intermediate · File: `34-exam-global-sum.c` · Original maximum: 10 points*
+
+Consider the previous program. Assume `sum` is global instead of local to `calculateSum`. Main starts ten threads that split the work evenly: thread 1 sums 1–100, thread 2 sums 101–200, and so on until thread 10 sums 901–1000. Each thread must update the global sum with its result.
+
+Answer the original two questions as comments before writing code:
+
+1. Describe the minimum critical section of the thread function `calculateSum`. (5 points)
+2. What synchronization mechanism would you use and where would you place it? (5 points)
+
+The original exam did not require C code or pseudocode. For practice, also implement your design in the same file. The final result must match Exercise 33; main must join all ten workers before printing it. Do not protect unrelated local computation unnecessarily. Compare the number of shared updates with a design that adds each integer directly to the global sum.
+
+### Exercise 35 - Complete the Thread Program: H2024 {.semantic-exercise}
+
+*Modified · H2024 Q23, `Threading` · Intermediate · File: `35-exam-thread-fill.c` · Original maximum: 16 points*
+
+The following program creates five threads and waits for them to finish before printing their return values. Fill in the missing words. This reconstruction preserves the create/join structure of the exam but changes the argument storage and output types so that the completed program can be compiled as valid C.
+
+**Analysis only until completed:**
+
+```c
+#include <BLANK_1>
+#include <BLANK_2.h>
+#define NUMTHREADS 5
+pthread_t threads[NUMTHREADS];
+
+void *go(void *BLANK_3) {
+    int *id = param;
+    printf("Thread %d says hello\n", *id);
+    pthread_BLANK_4(id);
+}
+
+int BLANK_5(void) {
+    int ids[NUMTHREADS];
+    for (int i = 0; i < BLANK_6; i++) {
+        ids[i] = i;
+        pthread_BLANK_7(&threads[i], NULL, BLANK_8, &ids[i]);
+    }
+    for (int i = 0; i < NUMTHREADS; i++) {
+        void *retval;
+        pthread_BLANK_9(threads[i], &retval);
+        printf("main: thread %d returned %d\n", i, *(int *)retval);
+    }
+    return 0;
+}
+```
+
+Word bank (some words are not used): `join`, `stdin`, `pthread`, `go`, `execve`, `param`, `stdio.h`, `NUMTHREADS`, `fork`, `exit`, `create`, `wait`, `main`, `input`, `libc.h`.
+
+First write your filled-in words in a comment. Then complete the code, check pthread return values, and compile and run it. Explain which parts of the output order are fixed. The worker returns the address of its own element in `ids`; no allocation or `free()` is required for those elements. Explain the lifetime requirement. The 16-point total belongs to the original exam, not to a new per-blank marking scheme.
+
+### Exercise 36 - Analyze Synchronized Output: H2025 {.semantic-exercise}
+
+*Modified · H2025 Q21, `threading.sync` · Intermediate · File: `36-exam-sync-order.c` · Original maximum: 8 points*
+
+Study the following C program, adapted from the original exam. The two thread routines preserve the original synchronization and output logic. The `usleep(1000)` call from the original has been omitted: in an actual program such a delay does not guarantee scheduling order.
+
+For the exam-style analysis, assume all calls succeed, B reaches its first `pthread_cond_wait()` before A starts executing, and neither thread experiences spurious wakeups. The assumptions apply only to the first analysis, not to the program's actual executions.
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <pthread.h>
+
+pthread_mutex_t lock_A = PTHREAD_MUTEX_INITIALIZER;
+pthread_cond_t cond_A = PTHREAD_COND_INITIALIZER;
+int ready_A = 0;
+
+pthread_mutex_t lock_B = PTHREAD_MUTEX_INITIALIZER;
+pthread_cond_t cond_B = PTHREAD_COND_INITIALIZER;
+int ready_B = 0;
+
+void *thread_A(void *arg) {
+    (void)arg;
+    printf("Alpha 1\n");
+    pthread_mutex_lock(&lock_A);
+    ready_A = 1;
+    printf("Ready A updated\n");
+    printf("Alpha 2\n");
+    pthread_cond_signal(&cond_A);
+    pthread_mutex_unlock(&lock_A);
+    pthread_mutex_lock(&lock_B);
+    while (!ready_B) {
+        pthread_cond_wait(&cond_B, &lock_B);
+    }
+    pthread_mutex_unlock(&lock_B);
+    printf("Alpha 3\n");
+    return NULL;
+}
+
+void *thread_B(void *arg) {
+    (void)arg;
+    pthread_mutex_lock(&lock_A);
+    while (!ready_A) {
+        printf("Beta 1\n");
+        pthread_cond_wait(&cond_A, &lock_A);
+    }
+    printf("Beta 2\n");
+    pthread_mutex_unlock(&lock_A);
+    printf("Beta 3\n");
+    pthread_mutex_lock(&lock_B);
+    ready_B = 1;
+    printf("Ready B updated\n");
+    pthread_cond_signal(&cond_B);
+    pthread_mutex_unlock(&lock_B);
+    return NULL;
+}
+
+int main(void) {
+    pthread_t tA, tB;
+    if (pthread_create(&tB, NULL, thread_B, NULL) != 0) {
+        return EXIT_FAILURE;
+    }
+    if (pthread_create(&tA, NULL, thread_A, NULL) != 0) {
+        return EXIT_FAILURE;
+    }
+    if (pthread_join(tA, NULL) != 0 ||
+        pthread_join(tB, NULL) != 0) {
+        return EXIT_FAILURE;
+    }
+    return 0;
+}
+```
+
+Write the exact eight-line output under the stated assumptions, before compiling or running. Describe each dependency that constrains the order of the eight lines. In particular, for each condition variable explain when its waiter releases and reacquires the associated mutex. Then remove the scheduling assumptions from your analysis: what lines can vary in occurrence or position? Can either worker finish before the other, and under what interpretation of "finish" (last print versus return from the routine)?
+
+Compile the program and run it ten times; actual execution need not match the exam assumption. The worker functions omit return-value checks on synchronization calls for readability, as in the original exam; add checks in your runnable copy to handle API failures explicitly. In a second experiment, use a synchronization mechanism to guarantee that B reaches its first wait path before A begins its original logic. Explain how your modification provides this guarantee without using a delay. Do not claim that this alone rules out spurious wakeups. The original exam asked for the correct order only (8 points); the additional analysis and modification are practice, not official grading criteria.
+
+### Exercise 37 - Stack and Heap Buffer Overflow: H2023 {.semantic-exercise}
+
+*Original · H2023 Q21, `security.heapbuffer` · Intermediate · File: `37-exam-buffer-overflow.c` · Original maximum: 9 points*
+
+Consider a programming error that leads to a buffer overflow where an attacker can control the data written into the buffer.
+
+1. What consequences can this have when the buffer is stored on the stack? (3 points)
+2. What consequences can this have when the buffer is stored on the heap? (3 points)
+3. There are many measures to mitigate or reduce the impact of buffer overflows. Name one such measure and describe it briefly. (3 points)
+
+Answer as C-comments in the designated file. The original task is theoretical; no vulnerable program, exploitation technique or demonstration of corruption is required. For additional practice, sketch the conceptual layout of a stack frame and a heap containing several allocated objects, without assuming a compiler-specific ordering. Distinguish the bug itself from its potential security consequences. The additional sketch has no official points.
+
+### Exercise 38 - Final Programming Assignment: Concurrent File Statistics {.semantic-exercise}
+
+*New · Integrated practice based on the C guide, threading exercises, synchronization exercises and security exercises · Challenge · File: `38-concurrent-file-stats.c` · Suggested maximum: 30 points (not an official exam question)*
+
+Implement a bounded worker pool that processes local text or binary files concurrently. This is a larger assignment combining command-line arguments, file I/O, pointers, structs, memory allocation, thread creation, shared objects, synchronization and memory safety. It is not intended to represent the length of one ordinary exam question.
+
+#### Interface
+
+```bash
+./38-concurrent-file-stats 3 file1.txt file2.bin file3.txt
+```
+
+The first argument is the number of worker threads, from 1 to 8. All remaining arguments are local filenames to process. Require at least one filename and at most 100. Reject invalid worker counts, missing arguments and excessive file counts before starting workers. Filenames containing spaces or percent characters must be handled literally; the invoking shell may require quoting.
+
+#### Functional Requirements
+
+Main is the producer. It adds one task per filename to a bounded FIFO queue of capacity 4. Each task identifies its filename and its position in the command-line argument list. Create the requested worker threads before submitting tasks. Workers remove a task, process the corresponding file, store its result and return to the queue. After submitting all tasks, main closes the queue for new tasks. Workers must process all pending tasks before exiting; main joins them before generating the final report.
+
+Each worker opens the file in binary read mode (or uses POSIX descriptor I/O) and reads the full file in chunks of at most 1024 bytes. Count the following statistics:
+
+| Statistic | Definition |
+|---|---|
+| `bytes` | Total number of bytes read, including any null bytes. |
+| `newlines` | Number of bytes equal to `\n`. A final line without a newline does not add to this count. |
+| `status` | `OK` when the complete file is successfully processed and closed, otherwise `ERROR`. |
+
+The program is concerned with local regular files only. Test inputs are finite and each file is smaller than 1 GiB. No special files, network resources or permissions changes are required. The total number of bytes and newlines must be representable even if all 100 files approach the size limit; choose an appropriate type. Handle failures of file opening, reading and closing. If a file fails, the remaining tasks must still be processed. Failed files are excluded from totals, even when some bytes were read before an error.
+
+Store one result per input argument in a dynamically allocated array of structs. Each input argument corresponds to exactly one result slot, even if the same filename occurs more than once. Main prints results in original argument order, independent of worker completion order. Use the following exact format, with decimal counts:
+
+```text
+file1.txt: bytes=4 newlines=2
+file2.bin: bytes=5 newlines=0
+file3.txt: ERROR
+TOTAL: bytes=9 newlines=2 ok=2 failed=1
+```
+
+The example assumes `file1.txt` contains `a\nb\n`, `file2.bin` contains five bytes and no newline, and `file3.txt` is missing. Print a useful file-specific diagnostic on stderr for each failed task, with thread-safe output (the order of diagnostics is unspecified). Return a non-zero exit status if any task fails. Otherwise return zero. Assume filenames do not contain newline characters for this report format.
+
+#### Synchronization Requirements
+
+Use a mutex and condition variables to protect the queue. Your queue must support blocking insertion when full, blocking removal when empty and normal termination when the queue is closed and empty. A close operation must allow all waiting workers to notice the changed state. Queue operations must preserve FIFO order when assigning tasks, but actual processing and completion order may vary.
+
+The worker must not hold the queue mutex while opening, reading or closing a file. The result array is read by main only after successful joins; document whether and why your result-slot access needs additional synchronization. Each task must be assigned exactly once. No polling or sleep-based coordination is permitted. Do not use one thread per file or replace the worker pool with serial processing.
+
+Document your queue invariants, the conditions under which producers and consumers wait, and the protocol for shutting down the queue. If thread creation fails partway through setup, close the queue, notify any workers that were created, and join them, or terminate the process safely with a diagnostic. Do not use a handle for a thread that was never created. Unexpected synchronization failures may terminate the whole process rather than attempting to recover in an unknown mutex state.
+
+#### Memory Safety and Resource Management
+
+Allocate exactly enough result slots for the validated number of input arguments, with appropriate size checks. The input filenames may be referenced from `argv` as long as the worker lifetime is contained within `main()`. Alternatively, copy them with checked capacities and clearly documented ownership. Avoid unbounded strings and unsafe format strings. Do not use C-string functions to determine the number of bytes returned by binary file I/O.
+
+Ensure task storage remains valid until the worker no longer needs it. Release allocated memory, file handles, and synchronization objects after their last use. Destroy mutexes and condition variables only when there are no remaining users or waiters. Include a short ownership description as comments.
+
+#### Test Plan
+
+Create local fixtures in the exercise directory:
+
+```bash
+printf 'a\nb\n' > file1.txt
+printf 'A\000BCD' > file2.bin
+: > empty.txt
+printf 'hello' > no-newline.txt
+printf 'x\ny\n' > 'name with spaces.txt'
+printf '100%%\n' > 'percent%.txt'
+```
+
+Use an unused filename for missing-file tests. Check these scenarios:
+
+| Case | Expected property |
+|---|---|
+| One worker, one file | Correct byte and newline counts; successful exit. |
+| Eight workers, one file | One result; all workers exit normally. |
+| One worker, more than four files | All tasks processed even with bounded capacity. |
+| Three workers, six valid files | Correct results in argument order. |
+| Same filename passed twice | Two independent result entries. |
+| Missing file between two valid files | Both valid files still processed; failed count 1; non-zero exit. |
+| Empty and no-newline files | Correct zero counts where appropriate. |
+| Embedded null bytes | Byte count includes every byte. |
+| Filenames with spaces or `%` | Filename is handled and printed literally. |
+| 0, 9, negative or non-numeric worker count | Rejected before worker creation. |
+| No files or more than 100 files | Rejected before worker creation. |
+| Repeated runs with valid inputs | Same report, no hang. |
+
+Examples:
+
+```bash
+timeout 10 ./38-concurrent-file-stats 1 file1.txt
+timeout 10 ./38-concurrent-file-stats 8 file1.txt
+timeout 10 ./38-concurrent-file-stats 3 file1.txt file2.bin empty.txt no-newline.txt 'name with spaces.txt' 'percent%.txt'
+timeout 10 ./38-concurrent-file-stats 3 file1.txt missing.txt file2.bin
+```
+
+Use `wc -c` and `wc -l` to verify the counts independently. Repeat a mixed workload at least ten times with a timeout; also compile with `-O2`. If available, use AddressSanitizer and ThreadSanitizer in separate builds of the finished program. Explain why repeated successful execution is not proof of correctness and use your stated invariants to justify the design.
+
+#### Suggested Assessment
+
+| Criterion | Points |
+|---|---:|
+| Argument validation and correct task/result structure | 4 |
+| Worker creation, joining and lifecycle management | 5 |
+| Bounded FIFO queue with mutex and condition variables | 7 |
+| Correct shutdown and liveness, including wakeup of waiting workers | 4 |
+| Binary-safe file processing and deterministic report | 5 |
+| Memory safety, ownership and error handling | 5 |
+| **Total** | **30** |
+
+Dette er et egenprodusert vurderingsskjema, ikke NTNU sin offisielle poengfordeling. Delvis uttelling er naturlig dersom en avgrenset mekanisme fungerer, selv om integrasjonen ikke er komplett. Det er ikke krav om å implementere sockets, signal handling, fork, lock-free queues eller avanserte scheduling policies i denne oppgaven.
+
+## Sources and Scope
+
+Oppgavene bygger på de følgende vedlagte prosjektkildene og de tre foregående kapitlene. Oppgaver merket New er nye anvendelser, ikke originaloppgaver fra emnet.
+
+| Source | Relevant sections |
+|---|---|
+| `C Programming Exam Study Guide.rtf` | pthread functions, synchronization, security implications of C |
+| `pensum-idatt2202-clean.txt` | 04 Concurrency and Threads; 07 Synchronization; 08 Advanced Synchronization and Deadlocks |
+| `threading-exercises-1.pdf` | §§1.1, 1.2, 2 |
+| `synchronisation-exercises (1).pdf` | §§1–5 |
+| `security-exercises.pdf` | §§1–3 (defensive analysis and safer code) |
+| `02-kernel_threads_processes-solution.pdf` | OBL2 §2 |
+| `03-synchronisation-solution.pdf` | OBL3, critical regions, blocking, race conditions and multicore synchronization |
+| `lab-øvinger-idatt2202.pdf` | Threading a server program (struct-based arguments) |
+| `exam-h2023-solutions.pdf.pdf` | Q11, Q12, Q21 |
+| `idatt2202-exam-h2024-solutions.pdf.pdf` | Q7, Q19, Q23 |
+| `idatt2202-exam-h2025-suggested-solution.pdf` | Q5, Q11, Q19, Q21, Q23 |
+
+De separate Canvas-filene som øvingene henviser til, blant annet `threadHello-unsafe.c`, `no-mutex.c`, `mutex.c`, `cond.c`, `sem.c`, `sem2.c` og `buffo.c`, er ikke tilgjengelige som selvstendige filer i prosjektet. De tilhørende oppgavene er derfor merket Modified og basert på de tilgjengelige oppgavetekstene, eller New der de er egenproduserte. Labben har vedlagt serverkode, men oppgavene her trenger ikke socket-programmering. Eksamensrekonstruksjonene bevarer de faglige kravene, men bruker gyldige pointer-typer, sikker ressursbruk og eksplisitte analyseantakelser. Offisielle poeng er kun oppgitt for kildeoppgavene. Avansert lock-implementering, Banker's algorithm og praktisk utnyttelse av memory corruption inngår ikke i dette C-heftet; bruk de separate OS-notatene for teorien.

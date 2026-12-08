@@ -1,0 +1,478 @@
+
+---
+title: "File System Design Comparison"
+toc-depth: 3
+---
+
+## File System Design Comparison {.semantic-numbered}
+
+FAT, FFS og NTFS løser det samme grunnleggende problemet: De må finne hvilke storage blocks som tilhører en fil, administrere ledig plass og plassere data slik at filoperasjoner blir effektive. Forskjellen er **hvordan de organiserer metadata, finner file blocks og velger hvor nye blocks skal lagres**.
+
+Det finnes ikke én løsning som er best for alle workloads. Små filer bør helst bruke lite storage og få metadata-oppslag, mens store filer trenger effektiv sequential access og random access. Samtidig vet filesystemet vanligvis ikke når en fil opprettes, hvor stor den kommer til å bli eller hvordan den skal brukes.
+
+De viktigste designvalgene er:
+
+| Design Challenge | Spørsmål filesystemet må løse |
+|---|---|
+| **Index Structure** | Hvordan finner vi en bestemt logical file block? |
+| **Index Granularity** | Beskriver én pointer én block eller flere contiguous blocks? |
+| **Free-Space Management** | Hvordan finner vi ledige storage blocks? |
+| **Spatial Locality** | Hvordan plasserer vi data som ofte brukes sammen, nær hverandre? |
+| **Storage Efficiency** | Hvor mye plass brukes på metadata og ubrukte deler av blocks? |
+| **Reliability** | Hvordan unngår vi inkonsistente metadata ved crashes? |
+
+### Overview of FAT, FFS and NTFS
+
+| Egenskap | FAT | FFS | NTFS |
+|---|---|---|---|
+| **Index Structure** | Linked list | Fixed asymmetric tree | Flexible tree |
+| **Index Granularity** | Block | Block | Extent |
+| **File Metadata** | Directory entry | Inode | MFT record |
+| **Free-Space Management** | FAT array | Bitmap | `$Bitmap` file |
+| **Locality Heuristics** | Enkel allocation, defragmentation | Block groups, reserved space | Extents, best fit, defragmentation |
+| **Small Files** | Directory metadata + eventuelle data blocks | Inode + eventuelle data blocks | Kan lagres resident i MFT |
+| **Large Files** | FAT chain | Direct/indirect pointers | Extent mappings |
+| **Random Access** | Følge chain | Beregne pointer-oppslag | Finne extent |
+
+**FAT prioriterer enkelhet, FFS prioriterer effektiv block lookup og spatial locality, mens NTFS bruker en mer fleksibel metadata-struktur og extents for å redusere overhead.**
+
+---
+
+## Index Structures and Random Access {.semantic-numbered}
+
+### FAT: Linked List
+
+FAT bruker én felles `File Allocation Table` med en entry for hver data block. En directory entry inneholder filens start block, mens hver FAT entry forteller hvilken block som kommer neste.
+
+Hvis filen ligger på storage blocks `3, 4, 7, 8`, representeres den slik:
+
+```text
+Directory Entry
+Start Block = 3
+       │
+       ▼
+       3 ──► 4 ──► 7 ──► 8 ──► END
+```
+
+Ved sequential access kan filesystemet følge chain videre fra nåværende block. Men ved random access til logical block `n` må det normalt følge `n` FAT-links fra starten.
+
+For eksempel krever et oppslag av logical block 17 **17 FAT-link-oppslag**. For en fil med én million blocks krever oppslag av logical block 999999 nesten én million links.
+
+FAT-tabellen kan caches i RAM, slik at hvert link-oppslag ikke nødvendigvis krever en disk read. Det endrer likevel ikke at antallet oppslag øker lineært med hvor langt ute i filen dataene ligger.
+
+### FFS: Fixed Asymmetric Tree
+
+FFS bruker en inode med `direct`, `single indirect`, `double indirect` og `triple indirect pointers`.
+
+Filesystemet kan beregne hvilken pointer som representerer ønsket logical file block, uten å følge de foregående data blocks.
+
+```text
+                 Inode
+                   │
+         ┌─────────┴──────────┐
+         ▼                    ▼
+   Direct Pointers       Indirect Pointer
+         │                    │
+         ▼                    ▼
+    Data Blocks          Pointer Block
+                              │
+                              ▼
+                          Data Blocks
+```
+
+Små filer bruker direct pointers, mens større filer kan bruke flere indirect levels. I den klassiske modellen er det maksimalt tre indirect levels.
+
+Dette gjør at FFS kan finne en vilkårlig data block gjennom et **begrenset antall pointer-oppslag**, selv når filen er stor.
+
+### NTFS: Flexible Tree With Extents
+
+NTFS bruker `extents`, der én extent beskriver en sammenhengende rekke storage blocks gjennom en startadresse og en lengde.
+
+Anta at en fil bruker storage blocks `100–199`. NTFS kan representere dette med:
+
+```text
+Extent:
+
+Start Block = 100
+Length      = 100 blocks
+```
+
+FFS trenger derimot en block pointer for hver av de 100 data blocks. FAT trenger en FAT entry som kobler hver block til den neste.
+
+Når NTFS skal finne en logical file block, finner det hvilken extent blocken tilhører og beregner riktig storage address.
+
+**NTFS kan derfor representere store contiguous filer med svært lite metadata.** Hvis filen blir fragmented, øker antallet extents, og filesystemet kan trenge flere MFT records og attribute lists.
+
+### Same File, Different Index Structures
+
+Anta at én fil består av fire logical blocks, fysisk plassert på storage blocks `3, 4, 7, 8`.
+
+```text
+Logical File Blocks:
+
+[0][1][2][3]
+
+
+FAT:
+
+3 → 4 → 7 → 8 → END
+
+
+FFS:
+
+Inode
+ ├── Direct[0] → 3
+ ├── Direct[1] → 4
+ ├── Direct[2] → 7
+ └── Direct[3] → 8
+
+
+NTFS:
+
+Extent A: Start = 3, Length = 2
+Extent B: Start = 7, Length = 2
+```
+
+Alle tre kan representere nøyaktig samme filinnhold og fysiske plassering.
+
+Forskjellen er hvordan de finner en bestemt block:
+
+- **FAT:** Følger chain frem til ønsket logical block.
+- **FFS:** Bruker den relevante pointeren i inode/index structure.
+- **NTFS:** Finner riktig extent og beregner blockens plassering innenfor extenten.
+
+Dette viser at **index structure bestemmer kostnaden ved å finne filens data, mens allocation policy bestemmer hvor dataene ligger fysisk**.
+
+---
+
+## Storage Efficiency: Small and Large Files {.semantic-numbered}
+
+### Small Files
+
+Små filer skaper et spesielt problem fordi metadata og allokert storage kan være mye større enn selve filinnholdet.
+
+Anta at en fil inneholder `100 bytes`, mens filesystemet bruker blocks på `4096 bytes`.
+
+**FAT:** Filens metadata ligger hovedsakelig i directory entryen. Filen trenger normalt én data block, noe som gir ubrukt plass inne i den allokerte blocken. FAT er enkel, men har ingen spesiell mekanisme for å lagre små file data direkte i metadata.
+
+**FFS:** Filen trenger en inode med metadata og én data block. Direct pointers gjør det enkelt å finne dataene, men en fil på 100 bytes kan fortsatt bruke en hel data block.
+
+**NTFS:** Hvis metadata og file data får plass i MFT recorden, kan de 100 bytene lagres som en `resident data attribute`. Da trenger filen ingen separat data block.
+
+| File System | Storage for a Small File |
+|---|---|
+| FAT | Directory entry + allokert data block |
+| FFS | Inode + allokert data block |
+| NTFS | Kan lagre metadata og file data i samme MFT record |
+
+**NTFS kan være mer storage-efficient for svært små filer**, fordi resident data reduserer behovet for separate data blocks.
+
+FFS gir likevel effektiv tilgang til små filer fordi direct pointers ikke krever ekstra indirect blocks. FAT kan være mindre effektivt ved tilgang til mange små filer hvis directory metadata og file data ligger spredt på storage, selv om en fil med bare én block ikke krever noen lang FAT chain.
+
+### Large Files
+
+For store filer blir antallet data blocks og måten de er organisert på viktigere.
+
+**FAT** kan representere store filer gjennom en lang linked list, men random access blir dyrere jo lenger ute i filen dataene ligger. Dersom filen også er fragmented, kan sequential reading kreve flere seeks på HDD.
+
+**FFS** bruker indirect pointers som gjør det mulig å finne data blocks effektivt, uavhengig av filens lengde. Samtidig prøver block groups å holde relaterte blocks nær hverandre. Begrensningen er at filesystemet fortsatt bruker én pointer per data block.
+
+**NTFS** kan representere store contiguous områder med få extents. Dette gjør at metadata overhead kan være lav selv for svært store filer, så lenge antallet extents er lite.
+
+| Design | Fordel for store filer | Begrensning |
+|---|---|---|
+| **FAT** | Enkel sequential traversal | Lang chain ved random access |
+| **FFS** | Effektiv random access gjennom multilevel index | Én pointer per data block |
+| **NTFS** | Få extent pointers for contiguous data | Mange extents ved fragmentation |
+
+Det er altså ikke bare filstørrelsen som avgjør metadata overhead. **For NTFS er graden av fragmentation også viktig**, mens FFS i større grad trenger pointers proporsjonalt med antallet data blocks.
+
+---
+
+## File Creation, Appending and Deletion {.semantic-numbered}
+
+Index structure påvirker også hvor mye arbeid filesystemet må utføre når en fil opprettes, utvides eller slettes.
+
+### Creating a File
+
+Ved opprettelse trenger filesystemet en måte å identifisere filen og lagre dens metadata.
+
+| File System | Hva må opprettes? |
+|---|---|
+| **FAT** | Directory entry med filename, metadata og start block når data allokeres |
+| **FFS** | Ledig inode og directory entry som refererer til inumber |
+| **NTFS** | MFT record med nødvendige attributes og directory entry |
+
+I FAT er dette relativt enkelt, fordi metadata hovedsakelig ligger i directory entryen. FFS må i tillegg allokere en inode, mens NTFS allokerer en MFT record.
+
+Når filen senere får data, må alle tre finne ledig storage og oppdatere sin index structure.
+
+### Appending to a File
+
+Ved `append` må filesystemet finne plass til nye data og oppdatere informasjonen om hvor de ligger.
+
+**FAT:** Filesystemet finner en ledig block og kobler den til slutten av FAT chain. Dersom siste block allerede er kjent, er selve oppdateringen enkel. Hvis ikke, kan filesystemet måtte følge chain for å finne slutten.
+
+**FFS:** Filesystemet allokerer en ny data block og legger inn riktig block pointer i inode eller indirect block. Hvis filen passerer en pointer-grense, kan det også bli nødvendig å allokere nye indirect blocks.
+
+**NTFS:** Hvis det finnes ledig plass rett etter siste extent, kan filesystemet utvide denne ved å oppdatere length. Hvis ikke, opprettes en ny extent som beskriver et annet storage-område.
+
+NTFS kan dermed utvide en contiguous fil uten å legge til en ny pointer for hver data block.
+
+### Deleting a File
+
+Ved sletting må filesystemet frigjøre blocks som ikke lenger tilhører noen fil.
+
+| File System | Hvordan finner det blocks som skal frigjøres? |
+|---|---|
+| **FAT** | Følger FAT chain og markerer entries som ledige |
+| **FFS** | Følger inode pointers og frigjør data- og indirect blocks |
+| **NTFS** | Bruker extent information til å frigjøre de allokerte områdene |
+
+FAT har en enkel sletteprosedyre, men må normalt følge hele chain. FFS bruker sine block pointers, mens NTFS kan beskrive og frigjøre større sammenhengende områder gjennom extents.
+
+**Opprettelse, append og deletion er derfor ikke nødvendigvis like kostbare i de tre filesystemene.** Kostnaden avhenger av hvilke metadata-strukturer som må oppdateres, antallet blocks eller extents og hvor mye som allerede finnes i RAM-cache.
+
+---
+
+## Fragmentation and Spatial Locality {.semantic-numbered}
+
+`Fragmentation` oppstår når blocks som tilhører samme fil, ligger fordelt på flere separate storage-områder.
+
+På en HDD kan dette redusere sequential performance fordi diskarmen må flyttes mellom forskjellige tracks. Selv om index structure gjør det enkelt å finne neste logical block, kan den fysiske tilgangen fortsatt være treg.
+
+### FAT: Simple Allocation
+
+FAT bruker relativt enkle allocation policies. Nye blocks kan bli plassert der filesystemet finner ledig plass, uten at de nødvendigvis ligger nær filens eksisterende blocks.
+
+```text
+Storage:
+
+[ A ][ A ][ B ][ B ][ A ][ A ]
+
+File A:
+0 → 1 → 4 → 5
+```
+
+FAT chain sørger for riktig logisk rekkefølge, men kan ikke fjerne kostnaden ved spredte fysiske blocks.
+
+Dette kan bli verre når disken fylles opp og ledig plass fordeles mellom eksisterende filer. Defragmentation kan forbedre situasjonen ved å flytte filens blocks til mer sammenhengende områder.
+
+### FFS: Block Groups and Reserved Space
+
+FFS forsøker å bevare locality allerede under allocation.
+
+- **Block Groups:** Filer plasseres helst nær parent directory og relaterte filer.
+- **First Fit:** Kan bruke små ledige hull og etterlate større sammenhengende områder.
+- **Reserved Free Space:** Gir filesystemet flere valgmuligheter når nye blocks skal allokeres.
+
+Dette kan gi bedre spatial locality for både file metadata og data blocks.
+
+Hvis en fil er større enn én block group, må den likevel kunne fortsette i andre grupper. FFS kan derfor ikke garantere at alle data blocks ligger sammenhengende.
+
+### NTFS: Extents and Best Fit
+
+NTFS forsøker å allokere sammenhengende områder fordi dette både forbedrer sequential access og reduserer antallet extents.
+
+En `best-fit`-heuristic kan velge det minste ledige sammenhengende området som er stort nok til den aktuelle allocation requesten. På denne måten kan større områder bevares til senere allocations.
+
+Hvis en fil blir fragmented, må NTFS opprette flere extent descriptions. Dette øker metadata overhead, men gjør det fortsatt mulig å finne dataene gjennom extent mappings.
+
+### Comparison
+
+| File System | Hvordan forsøker det å bevare locality? |
+|---|---|
+| **FAT** | Enkle allocation policies og defragmentation |
+| **FFS** | Block groups, local allocation og reserved free space |
+| **NTFS** | Extents, best-fit-varianter og defragmentation |
+
+**FFS forsøker å plassere relaterte filer nær hverandre gjennom block groups, mens NTFS særlig forsøker å holde filens egne data blocks sammenhengende gjennom extents.**
+
+Locality har størst betydning for HDD-er på grunn av seek time og rotational latency. På SSD-er er mekaniske seeks ikke et problem, men større contiguous requests kan fortsatt gi bedre I/O-effektivitet.
+
+---
+
+## Maximum File Size and Scalability {.semantic-numbered}
+
+Et filesystem må kunne representere både små og store filer. Hvor stor en fil kan bli, avhenger blant annet av hvordan index structure og file size representeres.
+
+### FAT32
+
+FAT32 bruker 32-bit FAT entries, men fire bits er reservert. I den forenklede modellen gir dette **28 bits til block addressing**.
+
+Med 4096-byte blocks blir maksimal teoretisk volume size:
+
+$$
+2^{28} \times 4096 = 2^{40} \text{ bytes}
+$$
+
+$$
+\boxed{1 \text{ TiB}}
+$$
+
+FAT32 lagrer dessuten file size i et 32-bit felt:
+
+$$
+\boxed{\text{Max File Size} = 2^{32} - 1 \text{ bytes}}
+$$
+
+Dette tilsvarer **4 GiB minus 1 byte**.
+
+Volume size og maximum file size er dermed forskjellige begrensninger. Et FAT32-volume kan ha mye mer enn 4 GiB ledig plass uten at én enkelt fil kan bruke all plassen.
+
+### FFS
+
+FFS sin maksimale filstørrelse avhenger av hvor mange data blocks direct og indirect pointers kan adressere.
+
+For den klassiske modellen med 12 direct pointers, 4 KiB blocks og 4-byte pointers:
+
+$$
+\text{Max File Size} = 12B + NB + N^2B + N^3B
+$$
+
+Der `B = 4096` og `N = 1024`.
+
+Dette gir en teoretisk index capacity på omtrent **4 TiB**, i tillegg til kapasiteten fra de lavere pointer-nivåene.
+
+Den faktiske grensen kan være lavere på grunn av andre formatbegrensninger. Poenget er at FFS kan adressere svært store filer gjennom flere indirect levels.
+
+### NTFS
+
+NTFS bruker extents og en flexible metadata-struktur som kan utvides med flere MFT records og attribute lists.
+
+Dette betyr at NTFS ikke er begrenset til et fast antall block pointers i én inode. En stor contiguous fil kan representeres med få extent descriptions, mens en fragmented fil kan bruke flere MFT records.
+
+NTFS har fortsatt konkrete format- og implementasjonsgrenser, men disse avhenger av blant annet cluster size og hvordan størrelser representeres. Det viktigste i denne sammenligningen er **hvordan den fleksible strukturen kan vokse med antallet extents**.
+
+---
+
+## Metadata, Directories and Reliability {.semantic-numbered}
+
+### File Metadata
+
+Filesystemene organiserer per-file metadata forskjellig.
+
+**FAT** lagrer metadata hovedsakelig i directory entries. Det gjør strukturen enkel, men begrenser blant annet muligheten til å støtte vanlige Unix hard links og per-file Unix permissions.
+
+**FFS** lagrer metadata i en separat inode. En directory entry inneholder filename og inumber, mens inode inneholder permissions, owner, size og data block pointers. Flere hard links kan derfor referere til samme inode.
+
+**NTFS** bruker MFT records med variable-size attributes. Filens metadata kan inkludere filename, parent directory reference og data attributes. Små data kan lagres resident i MFT recorden, mens større data lagres gjennom extents.
+
+| Egenskap | FAT | FFS | NTFS |
+|---|---|---|---|
+| **File Identity** | Start cluster / FAT chain | Inumber | MFT file reference |
+| **Metadata Location** | Directory entry | Inode | MFT record |
+| **Hard Links** | Ikke vanlige hard links | Ja | Ja |
+| **Permissions** | Enkle file attributes | Unix permission bits | ACL-basert access control |
+
+### Directory Lookup
+
+Alle tre filesystemene trenger en mekanisme som kobler filenames til underliggende filer.
+
+Directory entries kan organiseres med linear search for små directories, mens store directories kan bruke mer effektive index structures, blant annet hashing og B-trees.
+
+Disse mekanismene er forskjellige fra filens data index. **Directory lookup finner hvilken fil navnet refererer til, mens file index finner hvor dataene til filen ligger.**
+
+Dette skillet gjelder uansett om filens data representeres gjennom FAT chains, inode pointers eller NTFS extents.
+
+### Crash Consistency
+
+Når en fil endres, kan filesystemet måtte oppdatere flere datastrukturer, for eksempel file metadata, index structures og free-space information.
+
+Hvis systemet krasjer mellom disse oppdateringene, kan filesystemet ende med inkonsistente metadata.
+
+Tradisjonell FAT har begrenset støtte for avansert crash recovery. NTFS bruker blant annet `journaling` for å beskytte viktige metadata-oppdateringer. FFS-modellen vi har gjennomgått, fokuserer hovedsakelig på indexing og locality, mens recovery-mekanismer avhenger av den konkrete implementasjonen.
+
+**Reliability er dermed et eget designkrav**, men detaljer om journaling og recovery ligger utenfor hovedsammenligningen av FAT, FFS og NTFS.
+
+---
+
+## Choosing a File System for Different Workloads {.semantic-numbered}
+
+De forskjellige designvalgene gjør at FAT, FFS og NTFS passer ulikt godt til forskjellige bruksområder.
+
+### Example: Digital Camera
+
+Anta at vi skal velge filesystem til et digitalt kamera som lagrer bilder på et minnekort. Kameraet trenger hovedsakelig å opprette nye filer, skrive bildene og gjøre dem lesbare på mange forskjellige maskiner.
+
+**FAT** har flere fordeler i dette tilfellet. Strukturen er enkel å implementere, støttes av mange operativsystemer og krever ikke avanserte permissions eller metadata-mekanismer. Kameraet har vanligvis heller ikke behov for hyppig random access langt ute i store filer.
+
+**NTFS** tilbyr mer fleksible metadata, extents, bedre støtte for store filer og mer avansert access control. Men disse egenskapene gir ikke nødvendigvis noen stor fordel når kameraet hovedsakelig skriver bilder sekvensielt. NTFS er også mer komplisert å implementere.
+
+| Kriterium | FAT | NTFS |
+|---|---|---|
+| **Implementation Complexity** | Lavere | Høyere |
+| **Compatibility** | Bred støtte i enkel elektronikk | Mer avhengig av systemstøtte |
+| **Sequential File Writes** | Tilstrekkelig for mange enkle workloads | Effektiv med contiguous extents |
+| **Large Individual Files** | FAT32 har 4 GiB-grense | Støtter langt større filer |
+| **Permissions / Security** | Begrenset | Mer avansert |
+| **Metadata Overhead** | Enkel struktur | Mer fleksibel, men mer kompleks |
+
+For et enkelt digitalt kamera vil **FAT ofte være et mer passende valg enn NTFS**, særlig på grunn av kompatibilitet og implementasjonsenkelhet.
+
+Hvis kameraet derimot skal lagre svært store videofiler, kan FAT32 sin file-size-grense bli et problem. Da må man velge et filesystem som støtter større enkeltfiler.
+
+Poenget er at **et mer avansert filesystem ikke nødvendigvis er det beste valget**. Designet bør passe til workloaden og kravene til storage, kompatibilitet og metadata.
+
+---
+
+## Copy-on-Write as an Alternative Design {.semantic-numbered}
+
+FAT, klassisk FFS og NTFS beskriver først og fremst forskjellige måter å indeksere, allokere og finne filinnhold. Copy-on-Write (COW), som brukes i blant annet ZFS, introduserer i tillegg en annen måte å oppdatere data og metadata på.
+
+Ved `update-in-place` kan filesystemet overskrive eksisterende blocks. Ved `Copy-on-Write` skriver det nye versjoner til ledige blocks og oppdaterer pointer-strukturen opp til en ny root.
+
+```text
+Update-in-Place:
+
+Existing Block → Overwrite
+
+
+Copy-on-Write:
+
+Existing Block
+      │
+      ├── Old Version Remains
+      │
+      ▼
+Write New Block
+      │
+      ▼
+Update Pointers
+      │
+      ▼
+Commit New Root
+```
+
+COW gjør det mulig å bevare tidligere versjoner gjennom snapshots og kan gi bedre crash consistency ved at den gamle metadata-strukturen forblir uendret frem til en ny versjon er committed.
+
+Samtidig krever COW flere data- og metadata-writes og mer avansert free-space management. Dette kan også påvirke fragmentation.
+
+**COW er derfor et annet designvalg enn selve forskjellen mellom FAT chains, FFS pointers og NTFS extents.** Det handler først og fremst om hvordan eksisterende data og metadata oppdateres, ikke bare hvordan filens blocks blir funnet.
+
+---
+
+## Design Tradeoffs {.semantic-numbered}
+
+Vi kan samle de viktigste konsekvensene av de tre filesystem-designene:
+
+| Designmål | FAT | FFS | NTFS |
+|---|---|---|---|
+| **Simplicity** | Svært enkel struktur | Mer avansert | Mest fleksibel og kompleks |
+| **Small-File Efficiency** | Enkel metadata, men block overhead | Effektive direct pointers, men inode + block | Resident data kan redusere overhead |
+| **Large-File Efficiency** | Lang FAT chain | Multilevel index | Extents reduserer metadata |
+| **Random Access** | Svakere for store filer | Effektiv | Effektiv med få extents |
+| **Sequential Access** | Avhenger av fragmentation | Block groups forbedrer locality | Contiguous extents er effektive |
+| **Allocation and Locality** | Enkel allocation | Block groups og reserve | Best fit og extents |
+| **Scalability** | Begrenset, særlig FAT32 | Flere indirect levels | Flexible metadata structures |
+| **Metadata Flexibility** | Begrenset | Per-file inode | Variable-size attributes |
+
+Den sentrale forskjellen mellom filesystemene ligger i **hvilke kostnader de prioriterer å redusere**.
+
+**FAT** bruker en enkel linked list som gjør filadministrasjon lett å implementere, men gir ineffektiv random access til store filer og begrensede metadata-muligheter.
+
+**FFS** bruker inodes med direct og indirect pointers for effektiv random access. Block groups og reserved free space forsøker samtidig å bevare spatial locality for data og metadata.
+
+**NTFS** bruker MFT records, variable-size attributes og extents. Dette gir effektiv lagring av små filer, lav metadata overhead for store contiguous filer og fleksibilitet når filer blir fragmented.
+
+Valget av filesystem handler derfor om å balansere **storage efficiency, random og sequential performance, locality, scalability, metadata overhead og implementation complexity**. Hvilket design som er mest egnet, avhenger av hvordan filene skal brukes og hvilke egenskaper lagringssystemet trenger.

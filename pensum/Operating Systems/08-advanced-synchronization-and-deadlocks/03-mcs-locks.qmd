@@ -1,0 +1,286 @@
+---
+title: "MCS Locks"
+toc-depth: 3
+---
+
+## Why Ordinary Spinlocks Become Slow {.semantic-numbered}
+
+I forrige del så vi hvordan **fine-grained locking**, **per-processor data structures** og **ownership** kan redusere lock contention. Men noen ganger må mange threads fortsatt bruke **samme lock**. Da hjelper det ikke nødvendigvis å dele opp programmet ytterligere. Vi må undersøke hvordan selve locken fungerer når den nesten alltid er `BUSY`.
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+`MCS Lock` — En **queue-based spinlock** der ventende threads stiller seg i en kø og spinner på **hver sin waiting variable**, i stedet for at alle stadig prøver å oppdatere den samme lock-variabelen. MCS står for *Mellor-Crummey and Scott*.
+:::
+
+### The Problem with Test-and-Set
+
+En vanlig spinlock kan bruke en atomic `test-and-set` for å endre lockens verdi fra `FREE` til `BUSY`. Hvis locken er opptatt, prøver threaden på nytt helt til den lykkes.
+
+```text
+acquire(lock):
+    while (test_and_set(&lock) == BUSY):
+        ;  // spin
+
+release(lock):
+    lock = FREE  // atomic release with correct memory ordering
+```
+
+Anta at Thread A holder locken, mens B, C og D spinner på hver sin CPU core. Hver gang de utfører `test-and-set`, må CPU-en få **exclusive access** til cache line som inneholder locken. Dette kan føre til mye cache coherence-trafikk, selv om ingen av dem får tilgang.
+
+```text
+CPU 1 / A             CPU 2 / B        CPU 3 / C        CPU 4 / D
+     │                     │                │                │
+ Holds lock           test-and-set     test-and-set     test-and-set
+     │                     │                │                │
+     │                 BUSY / retry     BUSY / retry     BUSY / retry
+     │                     └────────────────┼────────────────┘
+     │                                      │
+     └───────── Same shared cache line: lock = BUSY ──────────┘
+```
+
+**Problemet er ikke bare at B, C og D må vente.** Alle forsøker å få exclusive access til den samme memory location. Når A skal utføre `release()`, trenger også denne operasjonen tilgang til cache line. Hardware gir ikke automatisk A sin frigjøring høyere prioritet enn forsøkene fra de ventende CPU-ene. Dermed kan contention gjøre både `acquire()` og `release()` tregere.
+
+### Test-and-Test-and-Set
+
+En mulig forbedring er å **lese locken først** og bare bruke atomic `test-and-set` når den ser ut til å være ledig. Dette kalles *test-and-test-and-set*.
+
+```text
+acquire(lock):
+    while (lock == BUSY || test_and_set(&lock) == BUSY):
+        ;  // spin
+```
+
+Her er den første testen en vanlig lesing, mens den andre testen er en atomic oppdatering. Så lenge locken er `BUSY`, kan en CPU ofte lese verdien fra sin egen cache uten å be om exclusive ownership for hvert forsøk. Det reduserer unødvendige atomic writes.
+
+Men når A frigjør locken, må endringen til `FREE` bli synlig for de andre CPU-ene. Da kan **alle de ventende threadene forsøke `test-and-set` nesten samtidig**. Én får locken, mens de andre igjen konkurrerer om den samme cache line. Resultatet er at denne varianten kan redusere noe overhead, men ikke løser problemet med høy contention.
+
+---
+
+## Reducing Cache-Line Contention {.semantic-numbered}
+
+### Delaying or Adapting the Spin Loop
+
+Vi kan også la en thread vente litt mellom hvert forsøk, i stedet for å teste locken så ofte som mulig. Når færre CPU-er prøver å bruke den samme cache line samtidig, kan contention bli mindre.
+
+En variant er **adaptive spinning**: En thread begynner med korte pauser, men venter gradvis lenger hvis locken fortsetter å være opptatt. Det kan hjelpe når mange threads konkurrerer, men det gir også en ulempe. Hvis locken plutselig blir ledig mens en thread venter, kan den bruke unødvendig tid på å reagere.
+
+Vi ønsker derfor en løsning som **reduserer konkurransen uten å gjøre hver enkelt ventende thread tregere enn nødvendig**.
+
+### One Waiting Variable per Thread
+
+MCS bruker en annen idé: I stedet for at alle threads spinner på **én felles verdi**, får hver ventende thread en egen variabel som forteller om det er dens tur.
+
+```text
+Ordinary spinlock:
+
+Thread B ──┐
+Thread C ──┼──► [ shared lock = BUSY ]
+Thread D ──┘
+
+MCS lock:
+
+Thread B ─────► [ B.needToWait = TRUE ]
+Thread C ─────► [ C.needToWait = TRUE ]
+Thread D ─────► [ D.needToWait = TRUE ]
+```
+
+Når locken blir frigjort, trenger den nåværende eieren bare å oppdatere **waiting variable til neste thread i køen**. De andre fortsetter å vente på sine egne variabler og trenger ikke alle å konkurrere om én felles lock-verdi.
+
+MCS fjerner ikke all cache coherence-trafikk: `tail` må fortsatt oppdateres atomisk når nye threads stiller seg i kø, og overføringen til neste thread må bli synlig. Men ventingen blir **fordelt på separate memory locations**, slik at en overføring normalt bare involverer den neste threaden. Dette gjør stor forskjell når mange CPU cores venter på samme lock.
+
+---
+
+## MCS Lock Structure {.semantic-numbered}
+
+### A Linked Queue of Waiting Threads
+
+En MCS lock organiserer threads i en **linked queue**. Hver thread bruker en node, som i kapitlets pseudokode ligger i threadens `TCB` (*Thread Control Block*). Locken selv trenger bare én felles pointer, `tail`, som peker på den siste noden i køen.
+
+| Variable | Hva brukes den til? |
+|---|---|
+| `tail` | Peker på siste thread i køen. `NULL` betyr at locken er ledig. |
+| `myTCB->next` | Peker på neste thread som skal overta locken. |
+| `myTCB->needToWait` | Forteller om denne threaden fortsatt må spinne. |
+
+Tenk at A holder locken, mens B og C har stilt seg i kø:
+
+```text
+    current owner           waiting              waiting
+          A                   B                    C
+       ┌───────┐          ┌───────┐            ┌───────┐
+       │ next ─┼─────────►│ next ─┼───────────►│ NULL  │
+       │ wait=F│          │ wait=T│            │ wait=T│
+       └───────┘          └───────┘            └───────┘
+                                                  ▲
+                                                  │
+                                                 tail
+```
+
+`F` betyr `FALSE`, mens `T` betyr `TRUE`. A holder locken og venter derfor ikke. B og C spinner på hver sin `needToWait`. **A bestemmer når B får fortsette, og B bestemmer senere når C får fortsette.**
+
+En forskjell fra en vanlig *queueing lock* er at MCS fortsatt er en **spinlock**. De ventende threadene legges ikke automatisk i schedulerens `WAITING` state. De står i en intern kø for **hvem som skal få locken**, men fortsetter å spinne på CPU-en så lenge de får kjøre.
+
+### Compare-and-Swap (CAS)
+
+For å stille seg bakerst i køen bruker MCS atomic **compare-and-swap (CAS)**. Den sammenligner en shared memory location med en forventet verdi. Hvis verdien fortsatt er den samme, blir den erstattet med en ny verdi atomisk.
+
+```text
+compare_and_swap(&tail, expected, newValue)
+
+If tail == expected:
+    tail = newValue
+    return SUCCESS
+Else:
+    return FAILURE
+```
+
+Anta at `tail` peker på A. B forsøker da å endre `tail` fra `A` til `B`. Hvis ingen annen thread har endret `tail` i mellomtiden, lykkes B. Hvis C allerede rakk å endre verdien, prøver B igjen med den oppdaterte verdien.
+
+**CAS sørger for at flere threads ikke ødelegger køen når de prøver å legge seg inn samtidig.** Den brukes til å oppdatere den delte `tail`-pointeren, mens hver thread i hovedsak venter på sin egen node.
+
+---
+
+## Acquiring and Releasing an MCS Lock {.semantic-numbered}
+
+### Acquire: Joining the Queue
+
+Når Thread B kaller `acquire()`, prøver den først å legge sin egen node bakerst i køen. Hva som skjer etterpå, avhenger av om en annen thread allerede holder locken.
+
+1. **Forbered noden.** B setter `next = NULL` og `needToWait = TRUE`.
+2. **Oppdater `tail` med CAS.** B forsøker atomisk å gjøre sin egen node til ny `tail`, og får vite hvem som var den forrige siste noden (`oldTail`).
+3. **Hvis `oldTail == NULL`:** Køen var tom. B har fått locken og går rett inn i critical section.
+4. **Hvis `oldTail != NULL`:** B kobler seg til forgjengeren med `oldTail->next = B` og spinner på `B.needToWait`.
+5. **Når forgjengeren setter `B.needToWait = FALSE`:** B har fått locken og kan utføre critical section.
+
+Forenklet pseudokode med samme mekanisme som i forelesningen:
+
+```text
+acquire():
+    myTCB->next = NULL
+    myTCB->needToWait = TRUE
+
+    oldTail = tail
+    while (!compare_and_swap(&tail, oldTail, myTCB)):
+        oldTail = tail
+
+    if (oldTail != NULL):
+        oldTail->next = myTCB
+        publish_link_with_correct_memory_ordering()
+
+        while (myTCB->needToWait):
+            ;  // spin on my own flag
+
+    // Lock acquired
+```
+
+Det er lett å tro at B får locken så snart `tail` peker på B. **Det stemmer ikke.** Oppdateringen av `tail` betyr bare at B er lagt bakerst i køen. Hvis `oldTail` ikke var `NULL`, må B fortsatt vente på at forgjengeren frigjør locken.
+
+### Release: Passing the Lock to the Next Thread
+
+Når A er ferdig med critical section, undersøker den om noen venter etter den.
+
+- **Ingen etterfølger:** Hvis `tail` fortsatt peker på A, er A siste node i køen. A bruker CAS for å sette `tail = NULL`, og locken blir `FREE`.
+- **En etterfølger finnes:** Hvis CAS ikke lykkes, har noen allerede lagt seg bak A. A venter eventuelt på at `A.next` blir satt og endrer deretter `A.next->needToWait` til `FALSE`. Nå kan den neste threaden fortsette.
+
+```text
+release():
+    if (compare_and_swap(&tail, myTCB, NULL)):
+        // Nobody is waiting; lock becomes FREE
+        return
+
+    while (myTCB->next == NULL):
+        ;  // wait until successor has linked its node
+
+    myTCB->next->needToWait = FALSE
+    // Pass lock to successor
+```
+
+Vi bruker CAS også ved `release()` fordi det kan komme nye threads samtidig. A kan ikke bare sette `tail = NULL` uten å kontrollere at den fortsatt er siste node. Da kunne A ha overskrevet en ny `tail` og mistet en ventende thread.
+
+### Why Release Sometimes Waits for `next`
+
+Dette er en viktig detalj i MCS. **Å oppdatere `tail` og å koble inn `next` er to separate steg.** B kan derfor ha lagt seg i køen uten at A ennå ser B gjennom `A.next`.
+
+```text
+CPU 1 / Thread A                    CPU 2 / Thread B
+         │                                    │
+    Holds lock                      CAS: tail = B
+         │                          (oldTail = A)
+         │                                    │
+    release()                                 │
+    CAS(tail, A, NULL) fails                  │
+         │                                    │
+    A.next == NULL                            │
+    Spin briefly                              │
+         │                          A.next = B
+         │                                    │
+    A sees next = B                           │
+    B.needToWait = FALSE ────────────────────►│
+                                             │
+                                       B acquires lock
+```
+
+Når A prøver å frigjøre locken, peker `tail` allerede på B. Derfor feiler CAS-forsøket på å sette `tail = NULL`. Men `A.next` kan fortsatt være `NULL`, fordi B ennå ikke har skrevet pointeren. **A må vente på at B fullfører koblingen**, ellers kunne B ha blitt stående og spinne for alltid.
+
+Dette er en kort, spesifikk venting inne i lock-algoritmen, ikke en ny tur bakerst i køen. Når A ser etterfølgeren, vekker den nettopp B ved å endre B sitt flagg.
+
+### Example: Three Threads in Order
+
+Hele forløpet med A, B og C kan oppsummeres slik:
+
+```text
+1. A calls acquire()
+   tail: NULL -> A
+   A enters critical section
+
+2. B calls acquire()
+   tail: A -> B
+   A.next = B
+   B spins on B.needToWait
+
+3. C calls acquire()
+   tail: B -> C
+   B.next = C
+   C spins on C.needToWait
+
+4. A calls release()
+   B.needToWait = FALSE
+   B enters critical section
+
+5. B calls release()
+   C.needToWait = FALSE
+   C enters critical section
+
+6. C calls release()
+   CAS(tail, C, NULL) succeeds
+   Lock becomes FREE
+```
+
+Hver thread får locken i den rekkefølgen den ble satt inn i MCS-køen. **Ingen av de ventende threadene må kjempe med alle de andre om locken på nytt når A frigjør den.** A gir locken direkte videre til B, og B gir den videre til C.
+
+Pseudokoden viser algoritmens logikk. I ekte C må `tail`, `next` og waiting-flaggene håndteres med **riktige atomic operations og memory ordering**, slik at andre CPU cores ser oppdateringene i riktig rekkefølge. Vanlige ubeskyttede reads og writes på disse feltene ville ikke vært en korrekt C-implementasjon. Selve `TCB`- og CAS-koden er derfor ikke ment som et komplett C-program som kan kompileres direkte.
+
+---
+
+## MCS Performance and Tradeoffs {.semantic-numbered}
+
+### Why MCS Scales Better
+
+Når mange threads spinner på en vanlig `test-and-set`-lock, prøver de stadig å få exclusive access til **samme cache line**. Med MCS spinner de fleste på hver sin waiting variable. Bare den neste threaden trenger å få beskjed når locken overføres.
+
+Dette gir mindre cache-line ping-pong og gjør overføringen mellom ventende threads mer forutsigbar. I målingene fra Chapter 6.3.1, Figure 6.4, øker overheaden kraftig for `test-and-set` når flere CPU-er konkurrerer om locken, mens MCS skalerer vesentlig bedre ved høy contention. Forelesningen viser samme sammenligning på slide 16.
+
+| Lock | Hvordan ventes det? | Typisk egnet når |
+|---|---|---|
+| **Test-and-set** | Alle utfører atomic forsøk på samme lock-verdi. | Locken som regel er `FREE`. |
+| **Test-and-test-and-set** | Leser først, prøver atomic oppdatering når locken ser ledig ut. | Contention er begrenset; reduserer noe unødvendig trafikk. |
+| **MCS** | Threads stiller seg i kø og spinner på egne flagg. | Mange CPU cores ofte venter på samme lock. |
+
+MCS har også noen begrensninger. Hver thread må administrere en node og en linked queue, noe som gir **ekstra overhead når locken sjelden er opptatt**. Og selv om threads venter på forskjellige flagg, bruker de fremdeles CPU-tid på spinning. Hvis locken holdes lenge, kan en **blocking queueing lock** være et bedre alternativ. MCS gir heller ikke flere threads lov til å utføre samme critical section samtidig; den gjør bare selve ventingen og overføringen mer effektiv.
+
+En annen fordel er **FIFO-ordering**: Locken overføres i køens rekkefølge. Det gjør det vanskeligere for nye threads å gå foran threads som allerede venter. Men hvis den neste threaden ikke får CPU-tid av scheduler, må de andre fortsatt vente på den.
+
+**Hovedideen:** En MCS lock er nyttig når problemet ikke lenger kan løses ved å redusere hvor ofte en lock brukes. Ved å organisere ventende threads i en kø og la hver thread spinne på **sin egen memory location**, reduserer MCS cache coherence-trafikken som gjør vanlige spinlocks dyre ved høy contention.
+
+I neste del ser vi på **Read-Copy-Update (RCU)**, som løser et annet synchronization-problem: shared data med svært mange readers og relativt få writers.
+
+---

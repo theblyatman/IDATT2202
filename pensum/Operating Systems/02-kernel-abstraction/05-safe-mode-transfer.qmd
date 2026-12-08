@@ -1,0 +1,678 @@
+---
+title: "Safe Mode Transfer"
+---
+
+## Safe Mode Transfer {.semantic-numbered}
+
+I forrige del så vi **hvorfor** execution beveger seg mellom User Mode og Kernel Mode:
+
+```text
+User Mode -> Interrupt / Exception / System Call -> Kernel Mode
+```
+
+Vi vet altså hva som kan starte en `Mode Transfer`.
+
+Men vi har fortsatt et viktig problem:
+
+> **Hvordan kan CPU-en faktisk gjennomføre denne overgangen uten at user-process får mulighet til å manipulere kernel eller miste sin egen execution state (CPU state + Other execution state)?**
+
+Under en mode transfer må flere deler av CPU state endres feilfritt, for å kunne regnes som korrekt transition.
+
+![Safe Mode Transfer](images/Safe%20Mode%20Transfer.png){#fig-process-abstraction width=90% fig-align="center"} 
+
+Samtidig må state fra user process bevares slik at execution senere kan fortsette. Dette er problemet `Safe Mode Transfer` løser.
+
+---
+
+## Why Must a Mode Transfer Be Safe? {.semantic-numbered}
+
+Tenk at processor-en endret privilege level til Kernel **før** resten av CPU state var satt opp riktig:
+
+```text
+Mode: Kernel Privileges
+Stack: User-Controlled
+```
+Da kunne kernel ende opp med å bruke memory som ondsinnet user process kontrollerer.
+
+Eller tenk at user process selv fikk sette PC til velge hvor i kernel execution skulle begynne:
+
+```text
+User Process
+     ↓
+arbitrary kernel address
+     ↓
+Kernel Mode
+```
+
+Da kunne user processen potensielt hoppe forbi security checks.
+
+En safe mode transfer må derfor gjøre mer enn bare:
+
+```text
+User Mode → Kernel Mode
+```
+
+`Den må kontrollere hele transition-en.`
+
+---
+
+## Requirements for a Safe Mode Transfer {.semantic-numbered}
+
+Boka beskriver tre sentrale requirements:
+
+```text
+Safe Mode Transfer
+
+├── Limited Entry into the Kernel
+│
+├── Atomic Changes to Processor State
+│
+└── Transparent, Restartable Execution
+```
+
+Disse løser tre forskjellige problemer:
+
+| Requirement | Hovedproblem |
+|---|---|
+| **Limited Entry** | User process må ikke kunne hoppe hvor som helst i kernel |
+| **Atomic State Change** | CPU må ikke havne i en farlig mellomtilstand |
+| **Transparent Execution** | Processen må kunne fortsette akkurat der den stoppet |
+
+---
+
+### Limited Entry into the Kernel
+
+Når execution går inn i kernel må user process **ikke få velge hvilken kernel instruction som skal utføres**.
+Et user-program skal bare gå inn i kernel mode gjennm bestemte, forhåndsdefinerte entry-points. Dette vil hindre programmer i 
+å omgå sikkerhetskontroller, fordi kernel handlers ofte starter med security checks.
+
+Tenk for eksempel på en file operation:
+
+```text
+System Call
+    ↓
+Kernel Handler
+    ↓
+Permission Check
+    ↓
+Perform Operation
+```
+
+Hvis user process kunne hoppe direkte til `Perform Operation` og dermed hoppe over `Permission Check`, ville protection-systemet bryte sammen.
+
+Derfor må hardware sørge for at User Mode bare kan enter kernel gjennom **predefined entry points**.
+
+---
+
+### Atomic Changes to Processor State
+
+En mode transfer krever at flere CPU-properties endres.
+Fra:
+
+```text
+Mode:             (User Mode -> Kernel)
+
+Program counter:  (user code -> kernel handler)
+Stack Pointer :   (user stack -> kernel stack)
+Protection:       (user rights -> kernel rights)
+```
+Problemet er at vi ikke ønsker en mellomtilstand som:
+
+```text
+Mode:             Kernel
+
+Program counter:  user code 
+Stack Pointer :   user stack 
+Protection:       kernel rights
+```
+
+Transition-en må derfor være `atomic`.
+
+`Atomic` — betyr at når CPU bytter mellom user og kernel mode, må flere deler/attributter av Execution State endres samtidig. 
+Dette må skje som en udelelig operasjon, slik at CPU ikke havner i en mellom-tilstand, der programmet kan ha uautorisert tilgang til kernel mode. 
+
+---
+
+### Transparent, Restartable Execution
+
+Et interrupt kan oppstå mellom nesten hvilke som helst instructions.
+
+Eksempel:
+
+```text
+instruction 40
+instruction 41
+      ↓
+ INTERRUPT
+      ↓
+[kernel execution]
+      ↓
+instruction 42
+instruction 43
+```
+
+Processen skal normalt ikke trenge å vite at interrupten skjedde.
+
+Fra application sitt perspektiv ser det ut som ingentig har skjedd:
+
+```text
+instruction 40
+instruction 41
+instruction 42
+instruction 43
+```
+
+For å få dette til må operating system kunne restore **nøyaktig samme CPU state** som processen hadde før interrupten.
+
+Dette inkluderer blant annet:
+
+```text
+Program Counter
+Stack Pointer
+Processor Status
+Registers
+```
+
+Konseptuelt:
+
+```text
+User Process State
+        ↓
+      SAVE
+        ↓
+Kernel Handler
+        ↓
+     RESTORE
+        ↓
+Same User Process State
+```
+
+Da kan processen fortsette omtrent som om interrupten aldri skjedde.
+
+
+---
+
+## Interrupt Vector Table {.semantic-numbered}
+
+Vi vet nå at execution må gå til en **controlled kernel entry point**.
+
+Men processor-en må også vite:
+
+> **Hvilken handler skal kjøres?**
+
+`Handler` - Er en spesialisert funksjon innad i OS kernel som kan bli kalt som et svar på én spesifikk system hendelse, som en interrupt eller exception. 
+En timer interrupt, divide-by-zero exception og system call trenger forskjellige kernel handlers.
+
+Løsningen er en `Interrupt Vector Table`.
+
+`Interrupt Vector Table` — En table i kernel memory som inneholder pointers til forskjellige kernel handlers, som Kernel kan bruke når noe skjer i systemet utenom vanlig program flyt.
+
+
+![IVT](images/InterruptVectorTable.png){#fig-interrupt-vector-table width=90% fig-align="center"}
+
+Når en event oppstår:
+
+```text
+Interrupt / Exception / System Call
+              ↓
+Hardware identifies event type
+              ↓
+Interrupt Vector Table
+              ↓
+Select correct entry
+              ↓
+Kernel Handler
+```
+
+---
+
+### Choosing the Correct Handler
+
+Hardware finner ut **hva som forårsaket mode transfer til Kernel mode**.
+
+For eksempel:
+
+```text
+System Call Instruction
+      ↓
+System Call Trap
+      ↓
+System Call Handler
+```
+
+Interrupt Vector Table fungerer derfor som en mapping:
+
+```text
+{Event Type : Handler Address}
+```
+
+CPU-en setter deretter `Program Counter` til starten av riktig kernel handler.
+
+---
+
+### Why Must the Vector Table Be Protected?
+
+Interrupt Vector Table må ligge i protected kernel memory.
+
+Hvis application kunne endre table-en:
+
+```text
+Application
+     ↓
+changes timer entry
+     ↓
+Timer Interrupt
+     ↓
+Application-controlled code
+```
+
+kunne user code hijacke kernel control flow.
+
+Det samme gjelder hardware-registeret som peker på Interrupt Vector Table.
+
+```text
+User Mode
+→ cannot modify vector table pointer
+
+Kernel Mode
+→ may configure vector table
+```
+
+Dette er et konkret eksempel på `Limited Entry into the Kernel`.
+
+
+---
+
+## The Kernel Interrupt Stack {.semantic-numbered}
+
+Vi har nå funnet riktig kernel handler.
+
+Men vi har fortsatt et problem:
+
+> **Hvor bør interrupted process`s state bli lagret og hvilken stack bør kernel-handler bruke?**
+
+`Kernel Interrupt Stack` — Protected kernel memory brukt til å lagre user execution state og kernel handler state under en mode transfer.
+
+Vi kan ikke bare begynne å bruke processens vanlige stack.
+
+Operating system bruker derfor en `Kernel Interrupt Stack`.
+
+
+---
+
+### Saving User State
+
+Når mode transfer begynner, lagrer hardware først kritisk CPU state.
+
+Konseptuelt:
+
+```text
+Before Transfer
+
+CPU
+├── PC = user instruction
+├── SP = user stack
+├── Status = user mode
+└── Registers = user values
+```
+
+Hardware begynner transition-en:
+
+```text
+User CPU State
+      ↓
+save critical values to kernel-level interrupt stack
+      ↓
+switch kernel stack
+```
+
+På kernel stack kan vi for eksempel få:
+
+```text
+Kernel-Level Interrupt Stack
+
+┌─────────────────────────┐
+│ Saved Program Counter   │
+├─────────────────────────┤
+│ Saved Stack Pointer     │
+├─────────────────────────┤
+│ Saved Processor Status  │
+├─────────────────────────┤
+│ Saved Registers         │
+└─────────────────────────┘
+```
+
+Når kernel kjører handlere , blir resterende registre som ikke ble lagret i første omgang, lagret i Interrupt Stack,
+før handler utfører noen håndterings operasjoner. Når handleren er ferdig, skjer prosessen baklengs, registrene blir gjennopprettet
+slik at processen kan fortsette der den stoppa. 
+
+---
+
+### Why Not Use the User Stack?
+
+Det finnes to viktige grunner til at kernel ikke bør stole på processens user stack:
+
+`Reliability`- User-Stack kan være ødelagt eller peke til en ugyldig minne adresse.
+Derfor bruker kernelen en egene stack som den vet er trygg og gyldig. 
+Dette hindrer at interrupt-håndteringen feiler underveis 
+
+`Security` - User-Stack kan endres av user-level programmer. Hbis kernel data kunne lagres der, så kunne en potensiell programm manipulere kernel data under handler håndteringen. For eksempel endre return minneaddresse. Kernel stacken ligger derfor i kernel-level minne som er utilgjengelig for user-programs.
+
+---
+
+### Restoring Execution
+
+Når kernel handler er ferdig må transition-en reverseres.
+
+```text
+Kernel Handler
+      ↓
+restore saved registers
+      ↓
+restore Program Counter
+      ↓
+restore Stack Pointer
+      ↓
+restore Processor Status
+      ↓
+User Mode
+      ↓
+Process continues
+```
+
+Dermed får processen tilbake CPU state den hadde før mode transfer.
+
+```text
+Before Interrupt
+
+PC = instruction 42
+Registers = A
+SP = X
+
+        ↓
+
+Kernel Handler
+
+        ↓
+
+After Return
+
+PC = instruction 42 / next valid instruction
+Registers = A
+SP = X
+```
+
+For en system call må return point normalt justeres slik at execution fortsetter **etter instructionen som utførte system call trap**.
+Ellers ville man bare kalt samme syscal/trap-function om og om igjen i en loop. 
+
+---
+
+## Two Stacks per Process {.semantic-numbered}
+
+Vi har tidligere lært at en process har en `User Stack`.
+
+Men når processen kan kjøre både application code og kernel code, trenger vi i praksis to forskjellige stacks:
+
+```text
+Process
+
+├── User Stack
+│
+└── Kernel Stack
+```
+
+De brukes i forskjellige privilege modes.
+
+---
+
+### User Stack
+
+`User Stack` brukes når processens application code kjører i User Mode.
+
+```text
+User Mode
+
+Application
+    ↓
+User Stack
+├── function calls
+├── local variables
+├── parameters
+└── return addresses
+```
+
+Dette er stacken vi tidligere har sett som en del av processens address space.
+
+---
+
+### Kernel Stack
+
+`Kernel Stack` brukes når kernel kjører **på vegne av processen**.
+
+```text
+Kernel Mode
+
+Kernel Handler
+     ↓
+Kernel Stack
+├── saved user CPU state
+├── kernel function calls
+├── kernel local variables
+└── handler state
+```
+
+Når processen kjører normalt i User Mode:
+
+```text
+User Stack
+→ active
+
+Kernel Stack
+→ unused / empty
+```
+
+Når processen gjør en system call eller blir interrupted:
+
+```text
+User Stack
+→ suspended
+
+Kernel Stack
+→ active
+```
+
+---
+
+
+## Interrupt Masking {.semantic-numbered}
+
+Interrupts er `asynchronous`. Det betyr at et interrupt også kan oppstå mens kernel allerede utfører viktig arbeid.
+
+Eksempel:
+
+```text
+Kernel modifying critical state
+        ↓
+Interrupt arrives
+        ↓
+another handler starts
+        ↓
+shared state may become inconsistent
+```
+
+I enkelte deler av kernel ønsker vi derfor å midlertidig utsette nye interrupts.
+
+Dette kalles `Interrupt Masking`.
+
+`Interrupt Masking` — Hardware mechanism som midlertidig **defer** delivery av interrupts.
+
+---
+
+### Why Interrupts Are Temporarily Deferred
+
+Tenk at CPU-en er midt i selve User → Kernel transition-en. Hvis en ny interrupt fikk avbryte transition-en midtveis kunne state bli vanskelig å håndtere.
+
+Vi ønsker derfor:
+
+```text
+Mask Interrupts
+      ↓
+perform critical transition
+      ↓
+Unmask Interrupts
+```
+
+Interrupten blir ikke nødvendigvis slettet. Den blir normalt bare utsatt:
+
+```text
+Interrupt arrives
+      ↓
+Interrupt Masked
+      ↓
+event pending
+      ↓
+Interrupt Unmasked
+      ↓
+event delivered
+```
+Operations som maskerer interrupts må være `privileged`.
+
+---
+
+## Saving and Restoring CPU State {.semantic-numbered}
+
+Hele poenget med safe mode transfer er at processens execution kan fortsette korrekt etter kernel handleren er ferdig med håndterings operasjonene.
+
+Det krever at nødvendig `CPU State` lagres.
+
+De viktigste delene er:
+
+```text
+CPU State
+
+├── Program Counter
+├── Stack Pointer
+├── Processor Status
+└── General Registers
+```
+
+---
+
+### Program Counter
+
+`Program Counter` forteller hvilken instruction execution skal fortsette fra.
+
+Før interrupt:
+
+```text
+PC
+→ instruction 42
+```
+
+Når kernel kjører:
+
+```text
+PC
+→ kernel handler instruction
+```
+
+Den gamle PC-en må derfor lagres:
+
+```text
+User PC
+   ↓
+saved on kernel stack
+```
+
+slik at den senere kan restore-s.
+
+---
+
+### Stack Pointer
+
+`Stack Pointer` peker på current stack.
+
+I User Mode:
+
+```text
+SP
+→ User Stack
+```
+
+I Kernel Mode:
+
+```text
+SP
+→ Kernel Stack
+```
+
+User Stack Pointer må lagres før CPU-en bytter til kernel stack.
+
+---
+
+### Processor Status
+
+Processor status inneholder state som påvirker execution.
+
+Dette kan blant annet inkludere:
+
+```text
+condition flags
+current privilege state
+interrupt state
+other processor flags
+```
+
+Disse må restore-s korrekt slik at application får samme execution environment når den fortsetter.
+
+---
+
+### General Registers
+
+Application bruker CPU registers til intermediate values:
+
+```text
+r1 = value A
+r2 = value B
+r3 = pointer C
+```
+
+Kernel handler kommer også til å bruke registers.
+
+Hvis vi ikke saver de gamle verdiene:
+
+```text
+User Register Values
+        ↓
+Kernel overwrites registers
+        ↓
+return to user
+        ↓
+wrong program state
+```
+
+Derfor:
+
+```text
+Before Handler
+→ save registers
+
+Kernel Handler
+→ may use registers
+
+Before Return
+→ restore registers
+```
+
+---
+
+### Hardware and Software Cooperate
+
+Hardware saver vanligvis den mest kritiske state-en automatisk når mode transfer starter.
+
+Kernel handler saver deretter eventuell remaining state som den kommer til å bruke.
+
+Nøyaktig hvilke registers hardware og software saver varierer mellom processor architectures.
+
+---
+

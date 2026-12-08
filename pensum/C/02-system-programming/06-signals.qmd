@@ -1,0 +1,565 @@
+---
+title: "Signals"
+toc-depth: 3
+---
+
+## Signals and Upcalls {.semantic-numbered}
+
+I de foregående kapitlene har vi brukt system calls til å be kernel om å gjøre noe. En `signal` går i motsatt retning: kernel varsler en process om en event, uten at programmet nødvendigvis har bedt om informasjon akkurat da. Dette er UNIX sitt eksempel på en **upcall**.
+
+En annen process kan be kernel om å sende et signal, men kernel kan også generere signals selv, for eksempel når en child terminerer eller en process gjør en ugyldig memory access. Signals brukes først og fremst til notifications og process control, ikke til å overføre store mengder data slik vi gjør med pipes.
+
+```text
+Process A                     Process B
+kill(pid, SIGTERM)              normal execution
+       |                              |
+       +-----> Kernel ---- signal ---> handler / default action
+```
+
+Når en handler skal kjøres, lagrer kernel nødvendig processor state og forbereder execution slik at processen starter i handleren i user mode. Når handleren returnerer, kan kernel gjenopprette den opprinnelige execution state. Handleren kjører som en del av processen, ikke som en ny process eller nødvendigvis en ny thread. Vanligvis bruker den user stack; en alternativ signal stack kan konfigureres, men det går vi ikke inn på her.
+
+Signals er ofte asynchronous, men noen, som `SIGSEGV` etter en ugyldig memory access, skyldes en synchronous exception. Et hardware interrupt og et UNIX signal er altså ikke det samme.
+
+## Signal Types and Dispositions {.semantic-numbered}
+
+Hvert signal har et symbolsk navn i `<signal.h>`. Bruk navnene i C i stedet for å hardkode tall, siden signalnumre ikke nødvendigvis er like på alle systemer.
+
+| Signal | Typical cause / purpose | Default action on Linux |
+|---|---|---|
+| `SIGINT` | Ctrl+C i terminalen | Terminate |
+| `SIGTERM` | Forespørsel om termination | Terminate |
+| `SIGKILL` | Tvungen termination | Terminate |
+| `SIGSTOP` | Stoppe execution midlertidig | Stop |
+| `SIGCONT` | Fortsette en stoppet process | Continue |
+| `SIGTSTP` | Vanligvis Ctrl+Z i terminalen | Stop |
+| `SIGCHLD` | En child endrer state, f.eks. terminerer | Ignore |
+| `SIGPIPE` | Skriving til en pipe uten readers | Terminate |
+| `SIGSEGV` | Ugyldig memory access | Terminate, core dump hvis aktivert |
+| `SIGUSR1`, `SIGUSR2` | Application-defined notification | Terminate |
+| `SIGALRM` | Timer fra `alarm()` | Terminate |
+
+`Disposition` beskriver hva processen skal gjøre når et bestemt signal leveres: bruke default action (`SIG_DFL`), ignorere signalet (`SIG_IGN`) eller kjøre en custom signal handler. `SIGKILL` og `SIGSTOP` kan verken catches, ignores eller blocks. `SIGTERM` kan derimot håndteres slik at programmet får mulighet til å rydde opp før det avsluttes.
+
+Ikke forveksle `SIGSTOP` med termination. En stoppet process finnes fortsatt og kan fortsette med `SIGCONT`. Default action for `SIGCHLD` er også et viktig spesialtilfelle: selv om signalet normalt ignoreres, beholder kernel termination status til parent henter den med `wait()`/`waitpid()`. Eksplisitt `SIG_IGN` for `SIGCHLD` har andre POSIX-semantics, og brukes derfor ikke i eksemplene våre.
+
+## Sending Signals {.semantic-numbered}
+
+Fra en Linux-terminal kan vi sende et signal til en process som vi har permission til å signalisere:
+
+```bash
+sleep 60 &
+pid=$!
+kill -TERM "$pid"
+wait "$pid"
+```
+
+`$!` er shell-variabelen som inneholder PID-en til den sist startede background jobben (her én process). Vi bruker vår egen `sleep` slik at vi ikke risikerer å sende signalet til et annet program. `kill` sender et signal; navnet betyr ikke at signalet alltid terminerer processen.
+
+I POSIX C er interfacet:
+
+```c
+#include <signal.h>
+int kill(pid_t pid, int sig);
+```
+
+| Argument / return | Meaning |
+|---|---|
+| Positive `pid` | Signal til processen med denne PID-en |
+| `sig` | Signal type, f.eks. `SIGTERM` |
+| `sig == 0` | Kontroller existence/permission uten å sende et signal |
+| `0` | Forespørselen lykkes |
+| `-1` | Feil; sjekk `errno`, f.eks. `ESRCH` eller `EPERM` |
+
+Andre PID-verdier kan adressere process groups eller flere processes. Her bruker vi bare positive PID-er i `kill()`. En vellykket returverdi betyr ikke at mottakeren allerede har avsluttet. Hvis mottakeren er vår child, kan vi bruke `waitpid()` til å observere termination.
+
+`raise(sig)` sender et signal til programmet selv (til calling thread i POSIX). Den er en standard C-funksjon og er nyttig for små demonstrasjoner der vi vil utløse en handler uten å åpne en ekstra terminal.
+
+## Installing a Signal Handler with signal() {.semantic-numbered}
+
+Studieguiden nevner `signal()` eksplisitt. Funksjonen installerer en handler; den sender ikke et signal. Signaturen kan se litt uvanlig ut fordi både argumentet og returverdien er function pointers:
+
+```c
+void (*signal(int sig, void (*handler)(int)))(int);
+```
+
+Les den som en funksjon som tar signalnummeret og en pointer til en funksjon med signaturen `void handler(int)`. Den returnerer den tidligere dispositionen, eller `SIG_ERR` ved feil. `SIG_DFL` og `SIG_IGN` kan også brukes som andre argument.
+
+### Complete Example: signal_demo.c
+
+```c
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+static volatile sig_atomic_t received = 0;
+
+static void handle_interrupt(int sig)
+{
+    (void)sig;
+    received = 1;
+}
+
+int main(void)
+{
+    if (signal(SIGINT, handle_interrupt) == SIG_ERR) {
+        fprintf(stderr, "Could not install handler\n");
+        return EXIT_FAILURE;
+    }
+
+    puts("Before signal");
+    if (raise(SIGINT) != 0) {
+        fprintf(stderr, "Could not raise signal\n");
+        return EXIT_FAILURE;
+    }
+
+    if (received)
+        puts("Handler was called");
+
+    puts("Program continues");
+    return EXIT_SUCCESS;
+}
+```
+
+```bash
+gcc -std=c11 -Wall -Wextra signal_demo.c -o signal_demo
+./signal_demo
+```
+
+```text
+Before signal
+Handler was called
+Program continues
+```
+
+`handle_interrupt` uten parenteser er en function pointer. Vi gir denne til `signal()` slik at kernel kan sørge for at funksjonen blir kjørt når signalet leveres. Vi kaller den ikke selv. Parameteren `sig` identifiserer signalet; `(void)sig` viser at vi med vilje ikke bruker den.
+
+`received` er en global flag-variable med typen `volatile sig_atomic_t`. Handleren setter flagget, og vanlig programkode undersøker det etterpå. Eksempelet sender bare ett signal til seg selv. `signal()` har historisk hatt forskjellige semantics på UNIX-systemer, blant annet om handleren blir stående etter levering. For nye POSIX-programmer foretrekker vi derfor `sigaction()`.
+
+## Writing Safe Signal Handlers {.semantic-numbered}
+
+En handler kan bli kjørt midt i en vanlig library function, for eksempel mens `printf()` endrer interne buffers eller `malloc()` endrer allocator state. Hvis handleren da kaller samme type funksjon på nytt, kan den avbryte en operasjon som ikke er ferdig og ødelegge state eller føre til deadlock.
+
+En god enkel handler setter derfor bare et flagg. `sig_atomic_t` er en type som kan aksesseres atomisk i forbindelse med asynchronous signals; `volatile` gjør at compiler ikke bare kan anta at flaggets verdi er uendret mellom lesinger. `volatile` gjør ikke en vanlig variabel thread-safe, og `flag++` er ikke en generell atomic read-modify-write-operasjon.
+
+| Operation in handler | Guidance |
+|---|---|
+| Assign a value to `volatile sig_atomic_t` | Godt mønster for en enkel notification |
+| `write()` | Async-signal-safe i POSIX; kan likevel blocke |
+| `_exit()` | Async-signal-safe i POSIX; avslutter uten stdio cleanup |
+| `printf()`, `fprintf()`, `malloc()`, `free()`, `exit()` | Ikke async-signal-safe i POSIX |
+
+Et async-signal-safe interface er spesifisert slik at det kan brukes fra en asynchronous signal handler. Hvis en handler bruker funksjoner som kan endre `errno`, må den normalt lagre og gjenopprette `errno`. Vanlig programkode kan derimot bruke `printf()` og `free()` etter at handleren har returnert.
+
+::: {.callout-note .semantic-warning}
+## A correction to the course examples
+
+I hovedkildens Upcalls og Kernel Abstraction practical brukes `printf()` inne i en handler for å demonstrere at den blir kjørt. Det illustrerer mekanismen, men er ikke trygg POSIX-praksis. I dette kapittelet bruker vi flagg og skriver ut i vanlig execution. Å installere en handler for en faktisk `SIGSEGV` og så returnere er heller ikke en generell måte å gjenopprette programmet etter en memory error.
+:::
+
+## Installing Handlers with sigaction() {.semantic-numbered}
+
+`sigaction()` er POSIX-interfacet som gir oss bedre kontroll over handler, signal masking og restart behavior. For å gjøre POSIX-deklarasjonene tilgjengelige også ved `gcc -std=c11`, definerer vi `_POSIX_C_SOURCE` før alle headers.
+
+```c
+#define _POSIX_C_SOURCE 200809L
+#include <signal.h>
+
+int sigaction(int sig, const struct sigaction *act,
+              struct sigaction *oldact);
+```
+
+| Member / argument | Purpose |
+|---|---|
+| `sa_handler` | Handler, `SIG_DFL` eller `SIG_IGN` |
+| `sa_mask` | Ekstra signals som skal blocks under handler execution |
+| `sa_flags` | Options, f.eks. `SA_RESTART` |
+| `act` | Pointer til ønsket disposition og options |
+| `oldact` | Pointer til tidligere configuration, eller `NULL` |
+
+Funksjonen returnerer `0` ved success og `-1` ved feil. Bruk en initialisert struct, `sigemptyset()` for et tomt signal set og `sigaddset()` for å legge til bestemte signals. En vanlig handler blokkerer automatisk sitt eget signal mens den kjører, i tillegg til signals i `sa_mask`.
+
+```c
+// Fragment: handle_interrupt is defined as in the previous example.
+struct sigaction sa = {0};
+sa.sa_handler = handle_interrupt;
+sigemptyset(&sa.sa_mask);
+sa.sa_flags = SA_RESTART;
+
+if (sigaction(SIGINT, &sa, NULL) == -1) {
+    perror("sigaction");
+    return EXIT_FAILURE;
+}
+```
+
+`&sa` sender adressen til structen slik at `sigaction()` kan lese innstillingene. Kernel lagrer dispositionen; `sa` trenger ikke leve videre etter installasjonen. Handleren må derimot fortsatt være gyldig code når signalet leveres.
+
+### Interrupted System Calls and SA_RESTART
+
+Hvis en process er blocked i en system call og en handler blir kjørt, kan kallet avbrytes. Mange blocking calls kan returnere `-1` med `errno == EINTR`. `SA_RESTART` ber om at enkelte calls restartes automatisk når det er mulig. Det gjelder ikke alle calls; f.eks. `sigsuspend()` og `nanosleep()` restartes ikke på denne måten.
+
+Vi har allerede brukt følgende pattern i process management:
+
+```c
+pid_t result;
+do {
+    result = waitpid(pid, &status, 0);
+} while (result == -1 && errno == EINTR);
+```
+
+Ved `read()` og `write()` må vi i tillegg ta hensyn til partial transfers: en positiv returverdi kan bety at bare noen bytes er behandlet. Vi skal ikke gjenta en hel write blindt etter delvis success. Bruk returverdiene slik vi gjorde i File I/O.
+
+## Signal Masks and Pending Signals {.semantic-numbered}
+
+Å blokkere et signal betyr at delivery utsettes. Dette er ikke det samme som å ignorere det. Et signal som har oppstått, men ennå ikke er levert, kan være `pending`. Flere forekomster av samme standard signal kan slås sammen til én pending notification; en vanlig handler er derfor ikke en pålitelig teller for hvor mange ganger signalet ble sendt.
+
+| API | Purpose |
+|---|---|
+| `sigemptyset(&set)` | Initialize empty signal set |
+| `sigaddset(&set, SIGTERM)` | Add signal to set |
+| `sigprocmask(SIG_BLOCK, &set, &old)` | Block signals and optionally save old mask |
+| `sigprocmask(SIG_UNBLOCK, &set, NULL)` | Unblock signals |
+| `sigprocmask(SIG_SETMASK, &old, NULL)` | Restore mask |
+| `sigsuspend(&mask)` | Temporarily change mask and wait atomically |
+
+Signal masks er per thread i POSIX; her er alle programmene single-threaded, så `sigprocmask()` er tilstrekkelig. I multithreaded programmer bruker vi `pthread_sigmask()` når vi trenger å endre masken.
+
+### Complete Example: graceful_stop.c
+
+Dette er en trygg variant av upcall-demonstrasjonen fra pensum. Programmet venter på `SIGTERM`, setter et flagg i handleren og avslutter fra vanlig programkode. Vi bruker `sigsuspend()` for å unngå en race mellom å sjekke flagget og å begynne å vente.
+
+```c
+#define _POSIX_C_SOURCE 200809L
+#include <errno.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+static volatile sig_atomic_t stop = 0;
+
+static void request_stop(int sig)
+{
+    (void)sig;
+    stop = 1;
+}
+
+int main(void)
+{
+    sigset_t blocked, old_mask, wait_mask;
+    sigemptyset(&blocked);
+    sigaddset(&blocked, SIGTERM);
+    if (sigprocmask(SIG_BLOCK, &blocked, &old_mask) == -1) {
+        perror("sigprocmask");
+        return EXIT_FAILURE;
+    }
+
+    struct sigaction sa = {0};
+    sa.sa_handler = request_stop;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0;
+    if (sigaction(SIGTERM, &sa, NULL) == -1) {
+        perror("sigaction");
+        return EXIT_FAILURE;
+    }
+
+    wait_mask = old_mask;
+    sigdelset(&wait_mask, SIGTERM);
+    printf("Ready: PID %ld\n", (long)getpid());
+    fflush(stdout);
+
+    while (!stop) {
+        if (sigsuspend(&wait_mask) == -1 && errno != EINTR) {
+            perror("sigsuspend");
+            return EXIT_FAILURE;
+        }
+    }
+
+    if (sigprocmask(SIG_SETMASK, &old_mask, NULL) == -1) {
+        perror("sigprocmask");
+        return EXIT_FAILURE;
+    }
+
+    puts("Stop requested; cleaning up");
+    return EXIT_SUCCESS;
+}
+```
+
+```bash
+gcc -std=c11 -Wall -Wextra graceful_stop.c -o graceful_stop
+./graceful_stop
+```
+
+Programmet skriver PID-en sin. Fra en annen terminal, etter at `Ready` vises, sender du `kill -TERM PID` (erstatt PID med det faktiske tallet). Forventet output i første terminal:
+
+```text
+Ready: PID 12345
+Stop requested; cleaning up
+```
+
+`SIGTERM` er blokkert før handleren installeres og mens `while` sjekker flagget. `sigsuspend()` bytter atomisk til en mask som tillater `SIGTERM` og venter. Når handleren returnerer, gjenopprettes den tidligere masken, og `sigsuspend()` returnerer `-1` med `EINTR`, som her er forventet. Vi sjekker flagget på nytt og avslutter. Her er cleanup bare en utskrift; i et reelt program kan det være å lukke filer og frigjøre memory.
+
+En enklere, men feilaktig løsning ville vært `while (!stop) pause();` uten koordinert mask. Hvis signalet kommer etter sjekken av `stop`, men før `pause()`, kan processen bli sittende og vente på et nytt signal. `sigsuspend()`-mønsteret er supplerende POSIX-kunnskap; forstå hvorfor det brukes, men ikke bruk tid på å memorere hele eksempelet hvis oppgaven bare spør om `signal()`.
+
+## Signals and Child Processes {.semantic-numbered}
+
+`fork()` gjør at child arver parent's signal dispositions og mask, men ikke parent's pending signals. Ved vellykket `exec()` blir custom handlers normalt tilbakestilt til default disposition, mens ignored signals normalt forblir ignored (POSIX tillater et unntak for `SIGCHLD`). Signal masken bevares. Dette er viktig i en shell: vi må ikke ubevisst overføre en uønsket signal configuration til programmet vi starter.
+
+### Complete Example: terminate_child.c
+
+Vi oppretter en child som venter, sender den `SIGTERM`, og bruker `waitpid()` til å skille signal termination fra normal exit. Vi setter eksplisitt default disposition og unblocks `SIGTERM` før `fork()` slik at child arver den konfigurasjonen. Det er ikke nødvendig å vente et bestemt antall sekunder for at child skal bli klar; dispositionen er allerede konfigurert før `fork()`.
+
+```c
+#define _POSIX_C_SOURCE 200809L
+#include <errno.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+int main(void)
+{
+    struct sigaction sa = {0};
+    sa.sa_handler = SIG_DFL;
+    sigemptyset(&sa.sa_mask);
+    if (sigaction(SIGTERM, &sa, NULL) == -1) {
+        perror("sigaction");
+        return EXIT_FAILURE;
+    }
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set, SIGTERM);
+    if (sigprocmask(SIG_UNBLOCK, &set, NULL) == -1) {
+        perror("sigprocmask");
+        return EXIT_FAILURE;
+    }
+
+    pid_t pid = fork();
+    if (pid == -1) {
+        perror("fork");
+        return EXIT_FAILURE;
+    }
+    if (pid == 0) {
+        for (;;)
+            pause();
+    }
+
+    if (kill(pid, SIGTERM) == -1) {
+        perror("kill");
+        return EXIT_FAILURE;
+    }
+
+    int status;
+    pid_t result;
+    do {
+        result = waitpid(pid, &status, 0);
+    } while (result == -1 && errno == EINTR);
+    if (result == -1) {
+        perror("waitpid");
+        return EXIT_FAILURE;
+    }
+
+    if (WIFSIGNALED(status) && WTERMSIG(status) == SIGTERM) {
+        puts("Child terminated by SIGTERM");
+        return EXIT_SUCCESS;
+    }
+    fprintf(stderr, "Unexpected child status\n");
+    return EXIT_FAILURE;
+}
+```
+
+```bash
+gcc -std=c11 -Wall -Wextra terminate_child.c -o terminate_child
+./terminate_child
+```
+
+```text
+Child terminated by SIGTERM
+```
+
+`pause()` brukes her bare for å holde child levende uten busy waiting. Det er ikke noe flagg som må sjekkes samtidig; default action for `SIGTERM` terminerer child. `WIFSIGNALED()` sjekker hvordan child avsluttet, og først da gir det mening å bruke `WTERMSIG()`. Parent leser statusen og reaps child, akkurat som ved en normal exit. Returverdien fra `kill()` alene ville ikke gitt oss denne informasjonen.
+
+## Signal Handling in a Shell {.semantic-numbered}
+
+Programming API exercises §2.5 foreslår å la shell-en håndtere `SIGINT` og bruke `sigaction()` med `SA_RESTART`. Vi ønsker at Ctrl+C skal kunne avslutte en foreground command uten at shell-en selv forsvinner. I en enkel shell uten job control deler shell og child normalt foreground process group. Terminal-driveren sender `SIGINT` til gruppen når Ctrl+C behandles som interrupt character (normalt med `ISIG` aktivert).
+
+```text
+Ctrl+C -> Terminal driver -> SIGINT to foreground process group
+                               |                    |
+                           Parent shell           Child
+                           custom handler        SIG_DFL
+                           survives              terminates
+                               |
+                         waitpid returns
+                               |
+                         next prompt
+```
+
+En full shell bruker vanligvis process groups og terminal job control. Her holder vi oss til samme foreground group, slik at vi kan konsentrere oss om dispositions. En enkel strategi er en parent-handler som ikke gjør noe, og eksplisitt `SIG_DFL` i child før `execvp()`. Hvis vi i stedet bruker `SIG_IGN` i parent, er tilbakestillingen særlig viktig fordi ignored dispositions normalt overlever `exec()`.
+
+### Complete Example: foreground.c
+
+Dette er den isolerte execution-delen av en shell. Programmet tar en command og argumentene direkte fra sin egen `argv`, slik at vi ikke trenger å gjenta parseren fra forrige kapittel. Vi blokkerer `SIGINT` rundt `fork()` slik at child ikke rekker å håndtere signalet med parent's handler før sin egen disposition er satt. Etterpå gjenoppretter begge masken (med `SIGINT` unblocked). En signal notification som ble generert før child eksisterte, blir ikke automatisk overført til child.
+
+```c
+#define _POSIX_C_SOURCE 200809L
+#include <errno.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+static void shell_interrupt(int sig)
+{
+    (void)sig;
+    // The parent survives SIGINT.
+}
+
+int main(int argc, char *argv[])
+{
+    if (argc < 2) {
+        fprintf(stderr, "Usage: %s command [args...]\n", argv[0]);
+        return EXIT_FAILURE;
+    }
+
+    sigset_t set, old_mask;
+    sigemptyset(&set);
+    sigaddset(&set, SIGINT);
+    if (sigprocmask(SIG_BLOCK, &set, &old_mask) == -1) {
+        perror("sigprocmask");
+        return EXIT_FAILURE;
+    }
+    sigdelset(&old_mask, SIGINT);
+
+    struct sigaction sa = {0};
+    sa.sa_handler = shell_interrupt;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_RESTART;
+    if (sigaction(SIGINT, &sa, NULL) == -1) {
+        perror("sigaction");
+        return EXIT_FAILURE;
+    }
+
+    pid_t pid = fork();
+    if (pid == -1) {
+        perror("fork");
+        return EXIT_FAILURE;
+    }
+    if (pid == 0) {
+        sa.sa_handler = SIG_DFL;
+        sa.sa_flags = 0;
+        if (sigaction(SIGINT, &sa, NULL) == -1 ||
+            sigprocmask(SIG_SETMASK, &old_mask, NULL) == -1) {
+            perror("child signal setup");
+            _exit(126);
+        }
+        execvp(argv[1], &argv[1]);
+        perror("execvp");
+        _exit(127);
+    }
+
+    if (sigprocmask(SIG_SETMASK, &old_mask, NULL) == -1) {
+        perror("sigprocmask");
+        return EXIT_FAILURE;
+    }
+
+    int status;
+    pid_t result;
+    do {
+        result = waitpid(pid, &status, 0);
+    } while (result == -1 && errno == EINTR);
+    if (result == -1) {
+        perror("waitpid");
+        return EXIT_FAILURE;
+    }
+
+    if (WIFSIGNALED(status))
+        printf("Child terminated by signal %d\n", WTERMSIG(status));
+    else if (WIFEXITED(status))
+        printf("Child exit status: %d\n", WEXITSTATUS(status));
+
+    puts("Parent continues");
+    return EXIT_SUCCESS;
+}
+```
+
+```bash
+gcc -std=c11 -Wall -Wextra foreground.c -o foreground
+./foreground sleep 30
+```
+
+Trykk Ctrl+C mens `sleep` kjører. Typisk output på Linux (terminalen kan også vise `^C`):
+
+```text
+Child terminated by signal 2
+Parent continues
+```
+
+Ved `./foreground echo hello` får vi i stedet `hello`, `Child exit status: 0` og `Parent continues` på hver sin linje. `&argv[1]` peker til første argument etter programnavnet og er allerede avsluttet med `NULL` fra `main()` sitt argument-array. Dermed kan det brukes direkte som argumentliste til `execvp()`.
+
+For å overføre mønsteret til shell-en fra forrige kapittel installerer vi handleren i parent, blokkerer `SIGINT` rundt opprettelsen av child, tilbakestiller disposition og unblocks i hver child før `execvp()`, og lar parent vente som før. Ved pipelines må begge children få riktig configuration. `waitpid()` må fortsatt håndtere `EINTR`.
+
+Dette er et undervisningseksempel, ikke komplett job control. Det håndterer ikke `SIGTSTP`, stopped jobs, separate process groups, terminal ownership eller avbrutt input ved en interaktiv prompt. Det returnerer success når selve demonstrasjonen lykkes, også ved signal termination av child; en full shell ville også lagret commandens exit status.
+
+## SIGCHLD and Background Children {.semantic-numbered}
+
+Hvis en shell starter background processes uten å vente på dem, må den likevel reap dem når de terminerer. `SIGCHLD` er en notification om endring i en childs state. Det er ikke selve exit status, og én notification er ikke nødvendigvis lik én avsluttet child.
+
+En mulig strategi i en shell som bare har background children er å sette et flagg i `SIGCHLD`-handleren og i vanlig programkode kjøre følgende loop når den får anledning. Dette er et fragment, ikke en komplett background-job implementation:
+
+```c
+// Called in normal execution, not in the signal handler.
+int status;
+for (;;) {
+    pid_t pid = waitpid(-1, &status, WNOHANG);
+    if (pid > 0) {
+        // Record this child's status before continuing.
+        continue;
+    }
+    if (pid == 0)
+        break;  // Children exist, but none are ready to reap.
+    if (errno == EINTR)
+        continue;
+    if (errno != ECHILD)
+        perror("waitpid");
+    break;
+}
+```
+
+`-1` betyr hvilken som helst child, mens `WNOHANG` gjør at vi ikke blockes hvis ingen status er klar. Loopen er nødvendig fordi flere children kan ha avsluttet før shell-en får behandlet notificationen. En virkelig shell må koordinere denne reaping-strategien med foreground waits, ellers kan den hente statusen til en foreground child før `waitpid(pid, ...)` gjør det. Den må også koordinere flaggsjekk, venting og signal masking slik at en notification ikke går tapt mens shell-en venter på input. Dette er videreføring av §2.5, ikke noe vi implementerer fullstendig her.
+
+## Exam Relevance {.semantic-numbered}
+
+::: {.callout-important .semantic-exam title="Viktig til eksamen"}
+C Programming Exam Study Guide nevner `signal()` som en funksjon du skal kunne bruke, og hovedpensumet forklarer signal delivery som en upcall. Programming API exercises §2.5 knytter `sigaction()` og `SA_RESTART` til shell-programmering. Quiz- og eksamensrelevansen ligger særlig i å forstå upcalls og kunne lese process-management code; det er ikke grunnlag her for å påstå at hele job-control-systemet eller `sigsuspend()` må kunne implementeres uten hjelp.
+:::
+
+| Should be able to write / explain | Mainly recognize and understand |
+|---|---|
+| `void handler(int sig)`, installere med `signal()` eller en enkel `sigaction()` | Detaljert signal mask og atomisk venting med `sigsuspend()` |
+| Skille sending (`kill()`) fra handling (`signal()`/`sigaction()`) | `SIGCHLD`-basert background-job management |
+| Default action, `SIG_DFL`, `SIG_IGN`, `SIGINT`, `SIGTERM`, `SIGKILL` | Full process-group og terminal job control |
+| Hvorfor shell og child trenger ulike dispositions | Alternativ signal stack og saved processor state i detalj |
+| Sjekke `WIFSIGNALED()` før `WTERMSIG()` | Valg av `SA_RESTART` og hvilke calls som restartes |
+| Bruke en liten, trygg handler og forklare upcall | Avanserte async-signal-safe patterns |
+
+Les relevante manual pages på Linux hvis du trenger nøyaktige signatures eller return values:
+
+```bash
+man 2 kill
+man 2 sigaction
+man 2 sigprocmask
+man 2 sigsuspend
+man 7 signal
+man 7 signal-safety
+```
+
+Dette kapittelet handler om UNIX signals. `pthread_cond_signal()` fra synchronization-kapitlene er en annen mekanisme, selv om begge bruker ordet signal.
+
+## Sources
+
+- `C Programming Exam Study Guide.rtf` — eksplisitt bruk av `signal()` og simple shell.
+- `pensum-idatt2202-clean.txt` — `02-kernel-abstraction/08-upcalls.qmd`, `11-practical.qmd` (Part 5), `03-programming-interface/01-process-managment.qmd` (Signals), `06-practical.qmd` (§2.8).
+- `programming-api-exercises-2.pdf` — §2.5, Signal handling og Background processes.
+- Supplerende POSIX/C-kunnskap: async-signal safety, disposition inheritance, signal masks, `sigsuspend()` og robust status handling. Kodeeksemplene er egenproduserte pedagogiske demonstrasjoner, ikke originale eksamensoppgaver. Presiseringen om `printf()` i handleren er en korrigering av demonstrasjonskoden i hovedkilden.

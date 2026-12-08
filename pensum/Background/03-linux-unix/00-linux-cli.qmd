@@ -1,0 +1,409 @@
+---
+title: "Linux CLI"
+---
+
+
+## Terminal vs Shell {.semantic-numbered}
+
+Når du bruker Linux fra kommandolinjen, er det nyttig å skille mellom **terminalen** og **shell**.
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+`Terminalen` - er selve grensesnittet der du skriver kommandoer og ser output. Det kan for eksempel være GNOME Terminal, macOS Terminal eller terminalen inne i VS Code. Terminalen viser altså det du skriver, men det er vanligvis ikke terminalen selv som tolker kommandoen.
+
+`Shell`- Det er **shell** som leser kommandoene dine og bestemmer hva de betyr. Vanlige shells er `bash`, `zsh` og `sh`. Shell kan starte programmer, tolke arguments og options, håndtere variables og senere også ting som redirection og pipes. Er altså programmet som tolker kommandoene
+:::
+
+Forenklet kan vi tenke:
+
+```text
+        User -> Terminal -> Shell -> Program
+```
+
+Hvis du skriver:
+
+```{.bash .code-terminal}
+ls -l
+```
+
+viser terminalen teksten du skriver, mens shell tolker `ls -l` og starter `ls`-programmet med option `-l`.
+
+
+
+## Command syntax {.semantic-numbered}
+
+`Linux-command` - består ofte av en **command**, eventuelle **options** og eventuelle **arguments**.
+
+Den generelle formen er:
+
+```text
+command -[options] [arguments]
+```
+
+For eksempel:
+
+```{.bash .code-terminal}
+ls -l /home
+```
+
+Her er `ls` selve command. `-l` er en option som endrer hvordan `ls` viser resultatet, og `/home` er et argument som forteller hvilket directory programmet skal arbeide med.
+
+Et annet eksempel er:
+
+```{.bash .code-terminal}
+cp file1.txt file2.txt
+```
+
+Her er `cp` command, mens `file1.txt` og `file2.txt` er arguments. Programmet bruker disse argumentene til å vite hvilken fil som skal kopieres og hva kopien skal hete.
+
+Options brukes vanligvis til å endre hvordan et program oppfører seg. For eksempel:
+
+```bash
+ls -a //viser også skjulte filer
+ls -l //viser mer detaljert informasjon
+```
+
+Den viktigste modellen er:
+
+```text
+command
+→ hva som skal kjøres
+
+options
+→ hvordan det skal kjøres
+
+arguments
+→ hvilke verdier eller ressurser programmet skal jobbe med
+```
+
+## Working Directory {.semantic-numbered}
+
+Når du bruker shell, befinner du deg alltid i én bestemt directory om gangen. Denne kalles **current working directory**.
+
+Mange kommandoer tolker relative paths ut fra denne directory-en. Derfor er det viktig å vite hvor du befinner deg før du begynner å jobbe med filer.
+
+Du kan se current working directory med:
+
+```bash
+$ pwd
+/home/nikita/IDATT2202
+```
+
+Da vet vi at shell akkurat nå arbeider fra /home/nikita/IDATT2202:
+
+Mental modell er:
+
+```text
+Filesystem
+/
+└── home
+    └── nikita
+        └── IDATT2202   ← current working directory
+```
+
+Current working directory fungerer dermed som utgangspunktet når du bruker relative paths.
+
+---
+
+## Paths {.semantic-numbered}
+
+En **path** beskriver hvor en fil eller directory befinner seg i filesystem.
+
+Det finnes to hovedtyper:
+
+```text
+absolute path
+relative path
+```
+
+`En Absolute Path beskriver hele veien fra roten av filesystemet.`
+
+Eksempel:
+
+```bash
+/home/nikita/IDATT2202/pensum
+```
+
+Absolute paths starter med:
+
+```text
+/ -> filesystemets root directory
+```
+
+For eksempel her er en fullstendig address i filesystemet.:
+
+```text
+/home/nikita/IDATT2202/pensum
+```
+
+
+
+`En **relative path** beskriver derimot veien fra current working directory.`
+
+Hvis current working directory er:
+
+```text
+/home/nikita/IDATT2202
+```
+
+kan vi referere til `pensum` bare som:
+
+```bash
+pensum
+```
+
+i stedet for:
+
+Forskjellen er altså:
+
+Eksempel:
+
+```bash
+cd /home/nikita/IDATT2202/pensum    -> bruker en absolute path.
+cd pensum                           -> bruker en relative path
+```
+Mens:
+
+```bash
+
+```
+---
+
+## Navigation {.semantic-numbered}
+
+| Command / symbol | Meaning | Example |
+|---|---|---|
+| `pwd` | Vis current working directory | `pwd` |
+| `ls` | Vis innholdet i current directory | `ls` |
+| `ls -l` | Vis detaljert liste | `ls -l` |
+| `ls -a` | Vis også hidden files | `ls -a` |
+| `cd directory` | Gå inn i en directory | `cd pensum` |
+| `cd ..` | Gå ett nivå opp | `cd ..` |
+| `cd ../..` | Gå to nivåer opp | `cd ../..` |
+| `cd ~` | Gå til home directory | `cd ~` |
+| `cd /` | Gå til filesystem root | `cd /` |
+| `.` | Current directory | `./program` |
+| `..` | Parent directory | `cd ..` |
+| `~` | Home directory | `cd ~/Documents` |
+| `/` | Root directory / start på absolute path | `/home/user/file.txt` |
+
+
+## Stdin/Stdout/Stderr {.semantic-numbered}
+
+Når et program kjører i Linux har det vanligvis tre standard communication channels tilgjengelig:
+
+* `stdin` - brukes som standard input til programmet. Hvis et program for eksempel venter på at du skal skrive noe i terminalen, kommer denne inputen normalt gjennom stdin.
+
+* `stdout` - brukes til vanlig output fra programmet. Hvis et program skriver et resultat til terminalen, sendes dette vanligvis gjennom stdout.
+
+* `stderr` - brukes til error messages og annen diagnostic output. Dette gjør det mulig å skille vanlig program-output fra feilmeldinger.
+
+Forenklet:
+
+```text
+                stdin
+                  ↓
+              ┌─────────┐
+              │ Program │
+              └────┬────┘
+                   │
+            ┌──────┴──────┐
+            ↓             ↓
+          stdout        stderr
+            ↓             ↓
+         Terminal      Terminal
+```
+
+Et enkelt eksempel er:
+
+```bash
+cat
+```
+
+Hvis `cat` startes uten et filename, kan programmet lese tekst fra stdin og skrive den samme teksten tilbake til stdout.
+
+```text
+keyboard -> stdin -> cat -> stdout -> termianl
+```
+
+I C møter vi de samme tre standard streams:
+
+```c
+stdin
+stdout
+stderr
+```
+
+For eksempel:
+
+```c
+printf("Hello\n");
+```
+
+skriver vanligvis til `stdout`, mens:
+
+```c
+fprintf(stderr, "Something went wrong\n");
+```
+
+skriver til `stderr`.
+
+
+## Exit status {.semantic-numbered}
+
+`exit status` - Når en command er ferdig, forteller den shell om den ble avsluttet normalt eller om noe gikk galt.
+
+```text
+0
+→ success
+
+non-zero
+→ error eller annen spesiell status
+```
+
+## Environment Variables {.semantic-numbered}
+
+Når shell starter et program, kan det sende med informasjon om miljøet programmet kjører i. Denne informasjonen lagres i **environment variables**.
+
+En environment variable består av et navn og en verdi.
+
+Eksempel:
+
+```bash
+USER=nikita
+HOME=/home/nikita
+SHELL=/bin/bash
+```
+
+Programmer kan lese disse verdiene og bruke dem til å tilpasse hvordan de oppfører seg.
+
+For eksempel inneholder `HOME` vanligvis path til brukerens home directory.
+
+```bash
+echo $HOME
+```
+
+kan gi:
+
+```text
+/home/nikita
+```
+
+Her betyr:
+
+```text
+$HOME -> at shell skal hente verdien som ligger i environment variable `HOME`.
+```
+
+
+
+---
+
+### Common Variables
+
+
+Noen environment variables brukes ofte i Linux:
+
+| Variable | Meaning |
+|---|---|
+| `HOME` | Brukerens home directory |
+| `USER` | Brukernavnet |
+| `SHELL` | Hvilket shell brukeren bruker |
+| `PATH` | Directories shell søker i etter commands |
+| `PWD` | Current working directory |
+
+Du kan se alle environment variables med:
+
+```bash
+env
+printenv
+```
+---
+
+### Shell vs Environment Variables
+
+
+Du kan lage en vanlig shell variable slik:
+
+```bash
+name="Nikita"
+```
+
+og lese den med:
+
+```bash
+echo $name
+```
+
+En vanlig shell variable finnes i shell, men blir ikke nødvendigvis sendt videre til programmer som shell starter.
+
+Hvis vi vil gjøre variabelen tilgjengelig for child processes, kan vi bruke:
+
+```bash
+export name="Nikita"
+```
+
+Da blir variabelen en del av environment som nye programmer kan arve.
+
+Forenklet:
+
+```text
+Shell
+  │
+  │ environment variables
+  ▼
+Program
+```
+
+Dette blir senere viktig når vi ser på `fork()` og `exec()`, fordi nye processes og programmer kan arve environment fra prosessen som starter dem.
+
+---
+
+### Example
+
+::: {.callout-tip .semantic-example title="Eksempel"}
+Vi kan lage en environment variable:
+
+```bash
+export COURSE="IDATT2202"
+```
+
+og lese den:
+
+```bash
+echo $COURSE
+```
+
+Output:
+
+```text
+IDATT2202
+```
+
+Et program som startes fra dette shell-et kan også få tilgang til denne environment variable-en.
+:::
+
+---
+
+## Help & Manuals {.semantic-numbered}
+
+| Command | Purpose |
+|---|---|
+| `man command` | Åpne manualen til en command |
+| `command --help` | Kort hjelp og options |
+| `which command` | Vis hvilken executable som brukes |
+| `type command` | Vis hva slags command det er |
+| `man -k word` | Søk etter man pages relatert til et ord |
+
+Den viktigste arbeidsmåten er derfor:
+
+```text
+Husker ikke syntax?
+        ↓
+command --help
+
+Trenger mer forklaring?
+        ↓
+man command
+```
+
+I Linux er det vanlig å slå opp commands mens man jobber. Målet er derfor ikke å memorere alle options, men å kunne finne dokumentasjonen raskt.

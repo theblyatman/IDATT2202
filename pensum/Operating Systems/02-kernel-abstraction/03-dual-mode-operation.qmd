@@ -1,0 +1,923 @@
+---
+title: "Dual-Mode Operation"
+---
+
+## Dual-Mode Operation {.semantic-numbered}
+
+I de forrige delene etablerte vi at en `process` skal kjøre med **restricted rights**.
+
+Fra application sitt perspektiv ønsker vi:
+
+```text
+"My code runs directly on the CPU"
+"I have my own address space"
+"I cannot interfere with other processes"
+"I cannot control the entire machine"
+```
+
+Dette skaper et grunnleggende problem:
+
+> **Hvordan kan application code kjøre direkte på CPU-en for god performance, samtidig som den hindres fra å utføre operations den ikke har permission til?**
+
+Application skal altså kunne execute effektivt, men ikke kunne påvirke operating system, andre processes eller hardware på en ukontrollert måte.
+
+Dette er problemet `Dual-Mode Operation` løser.
+
+```text
+Direct Execution + Limited Privileges = Dual-Mode Operation
+```
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+[Dual-Mode Operation]{.term} — Hardware support som lar CPU-en execute instructions med **forskjellige privilege levels**.
+:::
+
+Den grunnleggende modellen bruker: `User Mode` vs `Kernel Mode`
+
+---
+
+### The Protection Problem
+
+Vi ønsker at application code skal kjøre **direkte på processor-en**.
+
+```text
+Application Instructions --> CPU executes instructions directly
+```
+
+Dette er viktig for performance fordi operating system ikke trenger å kontrollere hver normale instruction i koden.
+
+Problemet er at application code kan være:
+
+```text
+buggy
+malicious
+untrusted
+```
+
+Hvis application hadde de samme privileges som kernel, kunne den i prinsippet:
+
+```text
+read or overwrite arbitrary memory
+modify kernel memory
+control I/O devices directly
+access arbitrary disk data
+disable protection mechanisms
+interfere with other processes
+```
+
+Da ville `Process Abstraction` ikke lenger vært protected.
+
+Vi trenger derfor:
+
+```text
+Direct Execution + Hardware-Enforced Protection
+```
+
+---
+
+### A Thought Experiment
+
+I stedenfor en dedikert Hardware-Enforced Protectio, en mulig løsning kunne vært å la operating system kontrollere **hver eneste instruction** før den utføres.
+
+```text
+Application Instruction
+        ↓
+Operating System checks:
+"Is this allowed?"
+        ↓
+    [yes / no]
+        ↓
+Execute or reject
+```
+
+Dette ville gitt god kontroll. Men problemet er `performance`.
+
+Hver instruction ville fått ekstra software overhead:
+
+```text
+Instruction
+    ↓
+OS check
+    ↓
+Instruction
+    ↓
+OS check
+    ↓
+Instruction
+    ↓
+   ...
+...
+```
+
+Vi ønsker derfor heller:
+
+```text
+Application Code
+      ↓
+runs directly on CPU
+      ↓
+Hardware automatically
+enforces restrictions
+```
+
+Poenget er altså å flytte protection checks fra en software simulator til **hardware**.
+
+Det er her `Dual-Mode Operation` kommer inn.
+
+---
+
+## The Two CPU Modes {.semantic-numbered}
+
+`Dual-Mode Operation` betyr at processor-en kan execute code med forskjellige privilege levels.
+
+For denne delen bruker vi to modes:
+
+![CPU Modes](images/CPU-Modes.png){#fig-cpu-modes width=70% fig-align="center"}
+
+`User Mode`
+: CPU execution med **limited privileges**.
+
+`Kernel Mode`
+: CPU execution med **full hardware privileges**.
+
+
+---
+
+Forskjellen håndheves av **hardware**, ikke av application selv.
+
+Application bestemmer altså ikke selv hvilke privileges den har.
+
+---
+
+### User Mode
+
+Vanlige applications kjører normalt i `User Mode`.
+
+Application code kan utføre vanlige instructions direkte på CPU-en:
+
+```text
+arithmetic
+comparisons
+branches
+function calls
+loads / stores to permitted memory
+```
+
+Dette gir:
+
+```text
+Application
+     ↓
+User Mode
+     ↓
+CPU executes instructions directly
+```
+
+Men application får ikke utføre operations som kan bryte systemets protection.
+
+User Mode code skal for eksempel ikke kunne:
+
+```text
+modify kernel memory
+change memory protection
+control arbitrary I/O devices
+disable protection mechanisms
+give itself more privileges
+```
+
+User Mode betyr derfor:
+
+> **Execution with only the privileges granted by the operating system kernel.**
+
+---
+
+### Kernel Mode
+
+Operating system `kernel` kjører i `Kernel Mode`.
+
+Kernel trenger full privileges fordi den er ansvarlig for å administrere hele machine.
+
+Kernel må blant annet kunne kontrollere:
+
+```text
+memory protection
+process execution
+I/O devices
+interrupts
+hardware configuration
+```
+
+Forenklet:
+
+```text
+User Mode
+→ application code
+→ restricted privileges
+
+
+Kernel Mode
+→ kernel code
+→ full hardware privileges
+```
+
+
+### The Mode Bit
+
+CPU-en må kunne vite **hvilken privilege mode den kjører i akkurat nå**.
+
+Boka bruker en enkel conceptual model hvor dette representeres av en `mode bit` i processorens `status register`.
+
+```text
+Processor Status Register
+
+┌─────────────────────────────┐
+│ Condition Flags             │
+│ Other Processor State       │
+│ ...                         │
+│ Mode Bit                    │
+└─────────────────────────────┘
+```
+
+[Mode Bit]{.term} — Hardware state som forteller processor-en hvilket privilege level som gjelder for instructions som utføres.
+
+I bokas conceptual model:
+
+```text
+Mode Bit = 0
+→ User Mode
+→ restricted privileges
+
+
+Mode Bit = 1
+→ Kernel Mode
+→ full privileges
+```
+
+Mode bit er altså en del av CPU state:
+
+```text
+CPU State
+
+├── Program Counter
+│   └── where execution is
+│
+├── Registers
+│
+├── Stack Pointer
+│
+├── Processor Status Register
+│   ├── condition flags
+│   └── mode bit <--
+│
+└── other processor state
+```
+
+`Program Counter` og `Mode Bit` har forskjellige roller:
+
+```text
+Program Counter
+→ WHICH instruction should execute?
+
+Mode Bit
+→ WITH WHICH privileges should it execute?
+```
+
+Når CPU-en skal execute en protected operation kan hardware kontrollere current mode:
+
+```text
+CPU fetches instruction
+        ↓
+Check current mode
+        ↓
+Is operation permitted?
+        │
+        ├── yes → execute
+        │
+        └── no  → protection fault / exception
+```
+
+Application kan `ikke` bare sette mode_bit selv og gi seg selv Kernel Mode.
+
+Processor status register er kontrollert av hardware og er `ikke direkte modifiable` av vanlig application code.
+
+Hvordan  transitions kan skje **sikkert** kommer senere under `Mode Transfer`.
+
+---
+
+## Hardware Enforcement {.semantic-numbered}
+
+Det er ikke nok at CPU-en bare har to forskjellige modes.
+
+Hardware må også sørge for at forskjellen mellom dem faktisk **håndheves/enforces**.
+
+Vi trenger minst `tre sentrale mechanisms`:
+
+```text
+Dual-Mode Hardware Support:
+|
+├── Privileged Instructions
+│   └── what operations may execute?
+│
+├── Memory Protection
+│   └── what memory may be accessed?
+│
+└── Hardware Timer
+    └── how does kernel regain the CPU?
+```
+
+![Hardware Enforcement](images/HardwareEnforcement.png){#fig-process-abstraction width=90% fig-align="center"}
+
+**De løser tre forskjellige protection problems.**
+
+
+### Privileged Instructions
+
+Noen processor instructions er så powerful at applications ikke får lov til å execute dem direkte.
+
+Disse kalles `privileged instructions`.
+
+`Privileged Instruction` — En instruction som bare kan utføres når CPU-en kjører med tilstrekkelig privilege, typisk `Kernel Mode`.
+
+Forenklet:
+
+```text
+Instruction
+    ↓
+Privileged?
+    │
+    ├── no
+    │    ↓
+    │  execute normally
+    │
+    └── yes
+         ↓
+      Current Mode?
+         │
+         ├── Kernel Mode → execute
+         │
+         └── User Mode   → exception
+```
+
+`Vanlig application code` som den under kan kjøre direkte i User Mode:
+
+```text
+addition
+comparison
+branch
+normal function call
+```
+
+`Sensitive operations` som påvirker protection eller hardware control må derimot beskyttes.
+
+**Hvorfor trenger vi privileged instructions?**
+
+Tenk at en application fikk lov til å deaktivere memory protection selv:
+
+```text
+Application
+     ↓
+disable memory protection
+     ↓
+read / write arbitrary memory
+     ↓
+Process Isolation broken
+```
+
+Operating system kunne da ikke håndhevet isolation eller security.
+
+Derfor:
+
+```text
+Sensitive Hardware Operation
+          ↓
+Privileged Instruction
+          ↓
+Kernel Mode required
+```
+
+Eksempler på typer operations som må beskyttes er:
+
+```text
+changing memory protection
+configuring hardware devices
+controlling interrupts
+configuring protection mechanisms
+```
+
+::: {.callout-important .semantic-warning}
+## Privileged Instructions
+
+`Privileged instruction` betyr ikke bare en "important instruction".
+
+Det betyr en instruction som hardware **ikke tillater vanlig User Mode code å execute direkte**.
+
+:::
+
+---
+
+### Memory Protection
+
+Privileged instructions beskytter `hvilke operations` application kan utføre.
+
+Men vi trenger også å beskytte **hvilke memory locations** process får access til.
+
+Vi har tidligere etablert at `Process Abstraction` krever at hver process opplever sitt eget isolerte address space:
+
+```text
+Process A
+→ Address Space A
+
+Process B
+→ Address Space B
+
+Kernel
+→ Protected Kernel Memory
+```
+
+Denne isolation-en fungerer bare dersom hardware faktisk **håndhever grensene**.
+
+---
+
+**Problemet**
+
+Anta at Process A kunne access arbitrary memory locations:
+
+```text
+Process A
+     ↓
+arbitrary memory access
+     ↓
+Kernel Memory
+```
+
+Da kunne application potensielt lese eller overskrive data som tilhører operating system.
+
+Det samme gjelder andre processes:
+
+```text
+Process A ─────X────→ Process B
+```
+
+Uten memory protection kunne en buggy eller malicious application dermed:
+
+```text
+read another process' memory
+write another process' memory
+modify kernel data
+overwrite kernel code
+access protected information
+```
+
+Da ville `Process Isolation` bare vært en regel applications ble forventet å følge.
+
+Det er ikke godt nok.
+
+---
+
+**Hardware-Enforced Memory Access**
+
+Operating system konfigurerer hardware slik at process bare får access til memory den har permission til å bruke.
+
+```text
+Operating System
+      ↓
+configures memory protection
+      ↓
+Hardware
+      ↓
+checks memory accesses
+```
+
+Når process gjør en memory access:
+
+```text
+User Process
+     ↓
+memory access
+     ↓
+Hardware checks
+memory permissions
+     │
+     ├── allowed
+     │      ↓
+     │   access memory
+     │
+     └── forbidden
+            ↓
+     processor exception
+```
+
+Dette betyr at operating system ikke trenger å kontrollere hver `load` og `store` instruction i software.
+
+Application kan fortsatt kjøre direkte på CPU-en:
+
+```text
+Application
+     ↓
+User Mode
+     ↓
+CPU executes directly
+     ↓
+Hardware checks memory access
+```
+
+Process isolation håndheves dermed av **hardware**.
+
+---
+
+#### Base and Bound
+
+Boka introduserer `Base and Bound` som en enkel hardware mechanism for memory protection.
+
+CPU-en har to ekstra registers:
+
+```text
+Base Register
+→ start of the process memory region
+
+Bound Register
+→ end of the process memory region
+```
+
+Konseptuelt:
+
+![BaseAndBound](images/BaseAndBound.png){#fig-base-and-bound width=90% fig-align="center"}
+
+Hardware tillater bare memory addresses som ligger innenfor processens område:
+
+```text
+Base ≤ Address < Bound
+```
+
+Når CPU-en skal fetch en instruction eller lese/skrive memory:
+
+```text
+Generated Address
+       ↓
+Hardware checks:
+Base ≤ Address < Bound ?
+       │
+       ├── YES -> access allowed
+       │    ↓
+       │
+       └── NO -> processor exception; stop
+
+```
+
+Boka beskriver at både `instruction fetches` og `data memory accesses` kontrolleres mot disse grensene. Hvis en address ligger utenfor området, stopper hardware execution og overfører control til kernel gjennom en processor exception. :contentReference[oaicite:1]{index=1}
+
+---
+
+**Who Controls Base and Bound?**
+
+Application må selvfølgelig ikke kunne endre disse registerne selv.
+
+Hvis application kunne gjøre:
+
+```text
+Base  = 0
+Bound = entire physical memory
+```
+
+ville den kunne access hele machine. Støtter ikke Isolation
+
+Derfor kan `Base` og `Bound` bare endres gjennom **privileged instructions**.
+
+```text
+Kernel Mode -> may change Base / Bound
+
+User Mode -> cannot change Base / Bound
+```
+
+Dette kobler memory protection direkte til det vi nettopp lærte:
+
+```text
+Dual-Mode Operation
+        ↓
+Privileged Instructions
+        ↓
+Kernel configures Base + Bound
+        ↓
+Hardware enforces memory limits
+        ↓
+Result: Process Isolation
+```
+
+---
+
+#### Limitations of Base and Bound
+
+`Base and Bound` gir protection, men løsningen har flere viktige limitations.
+
+Boka trekker spesielt frem fire problemer. :contentReference[oaicite:2]{index=2}
+
+**1. Heap and Stack Growth**
+
+Med bare ett base- and bound- register-par per process, 
+får processen i praksis ett sammenhengende minneområde. 
+Men dette passer dårlig fordi heap og stack vokser uavhenig av hverandre mens programmet kjører.
+
+---
+
+**2. Memory Sharing**
+
+Base and Bound gjør det vanskelig å dele samme minne mellom flere processer. 
+Dette er upraktisk når flere processer ønsker å dele på samme programkode eller biblioteker.
+
+---
+
+**3. Physical Address Problem**
+
+Med fysisk adressering kan programmet lastes på forskjellige locations i physical memory.
+
+```text
+Run 1
+→ loaded at physical address 1000
+
+Run 2
+→ loaded at physical address 8000
+```
+
+Da må addresses brukt av programmet passe med hvor programmet faktisk blir plassert.
+
+Dette gjør loading og relocation vanskeligere.
+
+---
+
+**4. Memory Fragmentation**
+
+Når en process starter og avslutter, oppstår det små ledige områder mellom de aktive processer sine base/bound memory blocks.
+Selv det totalt finnes nok ledig RAM, kan det mangle en stort nok sammenhengende minneområde som vil være stor nok til å plassere en ny process der. 
+Dette er ueffektivt minnebruk
+
+---
+
+#### From Physical to Virtual Addresses
+
+Base and Bound gir oss protection, men limitations gjør løsningen `lite fleksibel`.
+
+Derfor introduserer moderne systems et ekstra nivå med indirection:
+
+`Virtual Addresses`.
+
+I stedet for at application arbeider direkte med physical memory, arbeider application med:
+
+```text
+Application
+     ↓
+Virtual Address
+     ↓
+Hardware Translation
+     ↓
+Physical Address
+```
+
+Hver process kan dermed oppleve at den har sitt eget memory space:
+
+```text
+Process A
+Virtual Address 0x1000
+        ↓
+Physical Location x2932921
+
+
+Process B
+Virtual Address 0x1000
+        ↓
+Physical Location x5950332
+```
+
+Begge processes kan altså bruke samme **virtual address**, samtidig som hardware mapper dem til forskjellige physical locations.
+
+Dette gir operating system mye større fleksibilitet.
+
+Blant annet kan:
+
+```text
+Heap
+→ grow independently
+
+Stack
+→ grow independently
+
+Physical memory
+→ reorganized without changing
+   application's virtual addresses
+```
+
+---
+
+#### Address Space Layout Randomization — ASLR
+
+Virtual addresses gjør det også mulig å variere hvor forskjellige deler av processens address space plasseres.
+
+Dette brukes blant annet til `Address Space Layout Randomization (ASLR)`.
+
+`ASLR` — Operating system randomiserer enkelte virtual addresses hver gang et program kjøres.
+
+For eksempel:
+
+```text
+Run 1
+
+Stack → 0x7FF10000
+Heap  → 0x55000000
+
+
+Run 2
+
+Stack → 0x7FFA0000
+Heap  → 0x56300000
+```
+
+Programmet fungerer fortsatt på samme måte, men memory layout er ikke helt predictable.
+
+```text
+Without ASLR
+→ attacker can predict addresses more easily
+
+With ASLR
+→ addresses vary between executions
+→ exploitation becomes harder
+```
+
+Boka nevner spesielt randomisering av blant annet `stack` og `heap`, og enkelte systems randomiserer også code og static-data locations.
+
+ASLR er altså **ikke selve memory protection mechanismen**.
+
+Det er et `security mechanism` som bygger videre på `virtual address abstraction`:
+
+```text
+Virtual Address Space -> allows flexible layout
+
+ASLR -> less predictable memory addresses
+```
+
+---
+
+### Hardware Timer
+
+Det finnes fortsatt et protection problem.
+
+Anta at application kjører:
+
+```c
+int main(void)
+{
+    while (1) {
+        ;
+    }
+}
+```
+
+Application går inn i en infinite loop.
+
+Hvis application kjører direkte på CPU-en:
+
+```text
+Application
+     ↓
+CPU
+     ↓
+while (1)
+     ↓
+while (1)
+     ↓
+while (1)
+     ↓
+...
+```
+
+Hvordan får operating system kontroll over CPU-en tilbake?
+
+Application kommer ikke frivillig til å returnere til kernel.
+
+**Regaining Control**
+
+Løsningen er en `Hardware Timer`.
+
+`Hardware Timer` — En hardware device som periodisk kan interrupt processor-en og returnere control til kernel.
+
+Kernel setter opp timer-en:
+
+```text
+Kernel
+   ↓
+configures timer
+   ↓
+Application runs in User Mode
+   ↓
+CPU executes application
+   │
+   │ time passes
+   ↓
+Timer expires
+   ↓
+Hardware Interrupt
+   ↓
+Kernel regains control
+```
+
+Operating system trenger dermed **ikke å stole på at application frivillig gir fra seg CPU-en**.
+
+Selv:
+
+```c
+while (1) {
+}
+```
+
+kan avbrytes av hardware.
+
+**Who Controls the Timer?**
+
+Timer-en må kontrolleres av OS kernel.
+
+Hvis user code kunne deaktivere den `ville protection-systemet bryte sammen`.:
+
+Derfor:
+
+```text
+Kernel
+→ controls the timer
+
+User Process
+→ cannot disable this protection
+```
+
+---
+
+
+
+## From Dual-Mode to Mode Transfer {.semantic-numbered}
+
+Dual-mode operation har nå gitt oss to forskjellige execution environments:
+
+```text
+User Mode
+→ application execution
+→ restricted privileges
+
+
+Kernel Mode
+→ operating system execution
+→ full privileges
+```
+
+Vi har dermed svart på:
+
+> **WHO får lov til å utføre privileged operations?**
+
+Men dette skaper et nytt problem.
+
+En application som kjører i User Mode trenger ofte services den **ikke har permission til å utføre selv**.
+
+For eksempel:
+
+```text
+read a file
+write to a device
+communicate over network
+request protected OS resources
+```
+
+Application skal ikke få direkte hardware access. I stedet må application kunne `be kernel` utføre operationen på dens vegne.
+
+```text
+Application
+     │
+     │ needs privileged service
+     ↓
+User Mode
+     ↓
+"I need help"
+     ↓
+Kernel Mode
+     ↓
+Operating System
+```
+
+Vi trenger derfor en **safe way to transfer control between User Mode and Kernel Mode**.
+
+Dette gir skillet:
+
+```text
+Dual-Mode Operation
+        ↓
+defines
+WHO has which privileges
+
+
+Mode Transfer
+        ↓
+defines
+HOW control moves
+between privilege modes
+```
+
+Det finnes flere reasons for å gå fra User Mode til Kernel Mode:
+
+Hvordan `interrupts`, `exceptions` og `system calls` trigger disse transitions er temaet i neste del:
+
+> **Types of Mode Transfer**
+
+---

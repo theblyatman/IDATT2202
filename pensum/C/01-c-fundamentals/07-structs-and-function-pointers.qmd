@@ -1,0 +1,464 @@
+---
+title: "Structs and Function Pointers"
+toc-depth: 3
+---
+
+## Structs in C {.semantic-numbered}
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+En `struct` (structure) lar oss samle flere verdier som hører sammen i én datatype. Et array inneholder elementer av samme type, mens en struct kan inneholde forskjellige typer. Dette er nyttig når vi for eksempel skal beskrive en jobb, en fil eller argumentene som en thread trenger for å utføre en oppgave.
+:::
+
+En struct ligner litt på en Java-class som bare inneholder fields, eller en TypeScript-type som beskriver et objekt. I C definerer en struct først og fremst hvordan data er organisert. Den har ikke innebygde metoder, constructors eller inheritance slik vi kjenner fra Java. Funksjoner som arbeider med en struct, definerer vi separat.
+
+### Declaration and Initialization
+
+```c
+struct Job {
+    int id;
+    int duration;
+    char name[20];
+};
+```
+
+Her definerer vi typen `struct Job` med tre **members** (felter). Definisjonen oppretter ikke i seg selv et Job-objekt. Vi må deklarere en variabel av typen for å få et objekt med plass til disse feltene. Legg merke til semikolonet etter den avsluttende klammeparentesen.
+
+```c
+#include <stdio.h>
+
+struct Job {
+    int id;
+    int duration;
+    char name[20];
+};
+
+int main(void) {
+    struct Job job = {1, 5, "Backup"};
+
+    printf("Job %d: %s (%d seconds)\n",
+           job.id, job.name, job.duration);
+
+    job.duration = 8;
+    printf("New duration: %d\n", job.duration);
+    return 0;
+}
+```
+
+```text
+Job 1: Backup (5 seconds)
+New duration: 8
+```
+
+Vi bruker `.` (member access operator) for å lese eller endre et felt i en struct. Initialiseringen `{1, 5, "Backup"}` følger rekkefølgen feltene er deklarert i. `name` er et character array med plass til 20 bytes, inkludert null terminator for en C string.
+
+Vi kan også bruke **designated initializers**, slik at det kommer tydelig frem hvilket felt som får hvilken verdi. Felter som ikke er oppgitt ved slik initialisering, blir nullinitialisert.
+
+```c
+struct Job job = {
+    .id = 1,
+    .duration = 5,
+    .name = "Backup"
+};
+
+struct Job empty = {0};
+```
+
+`{0}` initialiserer alle feltene til null i dette eksempelet. For `name` betyr det at arrayet inneholder null bytes, og dermed representerer en tom string. En vanlig lokal `struct Job job;` uten initialisering har derimot ikke automatisk gyldige startverdier. Initialiser feltene før du leser dem.
+
+Et felt som er et array, følger fortsatt array-reglene fra forrige kapittel. `job.name = "Other";` er ikke gyldig etter at objektet er deklarert. Vi må endre tegnene i arrayet eller kopiere en string inn i det med en egnet funksjon og kontrollere kapasiteten.
+
+### Structs in Memory
+
+Feltene i en struct ligger i samme objekt. Compiler kan legge inn **padding**, altså ekstra bytes mellom eller etter feltene for å oppfylle alignment-krav. Vi bør derfor bruke `sizeof(struct Job)` eller `sizeof(job)` fremfor å regne ut størrelsen ved å summere feltenes størrelser.
+
+```text
+struct Job job
++------+----------+--------------------+
+| id   | duration | name[20]           |
+| 1    | 5        | B a c k u p \0 ... |
++------+----------+--------------------+
+```
+
+Figuren viser den logiske organiseringen av feltene, ikke en garanti om nøyaktige byte offsets eller fravær av padding. En lokal struct har vanligvis automatic storage duration, mens en struct som vi allokerer med `malloc()` har allocated storage duration. Selve struct-typen bestemmer ikke hvor objektet lagres.
+
+Vi kan også ha arrays av structs. Hvert element er da et helt struct-objekt, og vi bruker vanlig indexing før vi velger et felt.
+
+```c
+struct Job jobs[2] = {
+    {.id = 1, .duration = 5, .name = "Backup"},
+    {.id = 2, .duration = 3, .name = "Print"}
+};
+
+jobs[1].duration = 4;
+```
+
+Dette er samme grunnleggende mønster som brukes når et program holder styr på flere oppgaver eller sett med thread arguments. Vi trenger ikke implementere avanserte datastrukturer her.
+
+## Struct Pointers {.semantic-numbered}
+
+En pointer kan peke på en struct på samme måte som den kan peke på en `int`. Når vi har selve struct-objektet, bruker vi `.`. Når vi har en pointer til objektet, bruker vi vanligvis `->` (arrow operator).
+
+```c
+struct Job job = {.id = 1, .duration = 5};
+struct Job *ptr = &job;
+
+ptr->duration = 8;
+```
+
+`ptr->duration` betyr det samme som `(*ptr).duration`. Først følger vi pointeren til struct-objektet, og deretter velger vi feltet. Parentesene er nødvendige i den siste skrivemåten fordi `.` har høyere precedence enn unary `*`.
+
+| Expression | Betydning |
+|---|---|
+| `job` | Struct-objektet |
+| `job.duration` | Feltet `duration` i objektet |
+| `&job` | Adressen til objektet, av typen `struct Job *` |
+| `ptr` | Pointeren som inneholder adressen |
+| `*ptr` | Struct-objektet pointeren peker på |
+| `ptr->duration` | Feltet i struct-objektet pointeren peker på |
+| `&ptr->duration` | Adressen til feltet, av typen `int *` |
+
+`->` krever en gyldig pointer til en struct. Operatoren sjekker ikke automatisk om pointeren er `NULL`, om objektet fortsatt eksisterer eller om programmet har lov til å aksessere det.
+
+### Passing Structs to Functions
+
+C bruker fortsatt **pass by value** når vi sender en struct til en funksjon. Funksjonen får da en kopi av struct-verdien. Dersom vi vil endre originalen, sender vi en pointer til den.
+
+```c
+#include <stdio.h>
+
+struct Job {
+    int id;
+    int duration;
+};
+
+void change_copy(struct Job job) {
+    job.duration = 10;
+    printf("Inside change_copy: %d\n", job.duration);
+}
+
+void change_original(struct Job *job) {
+    job->duration = 20;
+}
+
+int main(void) {
+    struct Job job = {1, 5};
+
+    change_copy(job);
+    printf("After change_copy: %d\n", job.duration);
+
+    change_original(&job);
+    printf("After change_original: %d\n", job.duration);
+    return 0;
+}
+```
+
+```text
+Inside change_copy: 10
+After change_copy: 5
+After change_original: 20
+```
+
+`change_copy()` endrer bare sin lokale kopi. `change_original()` får også argumentet sitt by value, men det som kopieres er adressen til det opprinnelige objektet. Når funksjonen bruker `->`, endrer den originalen gjennom denne adressen. Dette er ikke pass by reference i C-språket, selv om effekten ligner.
+
+Hvis en funksjon bare skal lese en struct, kan vi bruke en pointer til `const` for å unngå å kopiere hele objektet og samtidig gjøre det tydelig at funksjonen ikke skal endre det gjennom pointeren.
+
+```c
+int get_duration(const struct Job *job) {
+    return job->duration;
+}
+```
+
+Eksempelet forutsetter en gyldig pointer. Vi kan også returnere en struct by value fra en funksjon. Det er ikke nødvendig å allokere memory på heap bare fordi en funksjon skal returnere flere verdier samlet.
+
+### Copying Structs
+
+I motsetning til arrays kan structs av samme type kopieres med `=`. Alle feltene kopieres, inkludert eventuelle arrays som ligger direkte i structen. Hvis et felt er en pointer, kopieres bare pointer-verdien, ikke objektet den peker på. Dette kalles ofte en **shallow copy**.
+
+```c
+struct Job first = {1, 5};
+struct Job second = first;
+second.duration = 12;
+```
+
+Endringen i `second.duration` påvirker ikke `first.duration`. Men dersom begge structs har et pointer-felt som peker til samme heap-objekt, vil endringer gjennom disse pointerne kunne påvirke det samme objektet. Kopiering oppretter heller ikke automatisk en ekstra dynamisk allokering. Vi må fortsatt vite hvem som eier og skal frigjøre den opprinnelige allokeringen.
+
+## typedef {.semantic-numbered}
+
+`typedef` gir et eksisterende typenavn et alias. Det oppretter ikke et nytt objekt og allokerer ikke memory. For en struct kan det gjøre deklarasjonene kortere, fordi vi slipper å skrive `struct` hver gang vi bruker typen.
+
+```c
+typedef struct Job {
+    int id;
+    int duration;
+} Job;
+
+Job job = {.id = 1, .duration = 5};
+Job *ptr = &job;
+```
+
+I dette eksempelet er `Job` et alias for `struct Job`. Vi kan fortsatt skrive `struct Job job;` dersom vi ønsker det. Et annet vanlig mønster er en anonymous struct med typedef, der structen ikke har et eget tag-navn.
+
+```c
+typedef struct {
+    int x;
+    int y;
+} Point;
+```
+
+Typedef brukes også i standard C og POSIX. Disse typene er definert i header files, og vi skal bruke dem fremfor å gjette hvilken underliggende representasjon systemet har valgt.
+
+| Type | Header | Bruk |
+|---|---|---|
+| `size_t` | `<stddef.h>` | Størrelser og antall bytes (standard C) |
+| `pid_t` | `<sys/types.h>` | Process IDs (POSIX) |
+| `pthread_t` | `<pthread.h>` | Thread identifier (POSIX) |
+| `pthread_mutex_t` | `<pthread.h>` | Mutex (POSIX) |
+
+Ikke alle disse typene er structs. Et typedef kan være et alias for en enkel type, en struct, en pointer eller andre typer. Vi trenger normalt ikke vite den interne representasjonen av `pthread_t` for å bruke pthread API korrekt.
+
+## Dynamic Struct Allocation and Generic Arguments {.semantic-numbered}
+
+Vi kan allokere en struct på heap med nøyaktig samme mønster som vi brukte for dynamiske arrays. `malloc(sizeof(*ptr))` ber om nok memory til ett objekt av typen pointeren peker på. Dette er en nyttig skrivemåte fordi størrelsen fortsatt blir riktig dersom typen til pointeren endres.
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct {
+    int id;
+    int duration;
+} Job;
+
+int main(void) {
+    Job *job = malloc(sizeof(*job));
+    if (job == NULL) {
+        return EXIT_FAILURE;
+    }
+
+    job->id = 1;
+    job->duration = 5;
+    printf("Job %d: %d seconds\n", job->id, job->duration);
+
+    free(job);
+    return EXIT_SUCCESS;
+}
+```
+
+```text
+Job 1: 5 seconds
+```
+
+Vi kontrollerer resultatet av `malloc()` før vi bruker `->`. Minnet som er allokert, er ikke initialisert, så vi setter begge feltene før utskrift. `free(job)` frigjør hele den dynamisk allokerte structen, ikke bare ett av feltene. Hvis structen selv inneholder pointers til andre dynamiske allokeringer, må vi håndtere disse separat.
+
+### Passing Multiple Values Through a void Pointer
+
+En del API-er tar imot én `void *` slik at programmereren kan bestemme hvilken type data som skal overføres. I pthread API mottar en thread function for eksempel ett argument av typen `void *`. Hvis funksjonen trenger flere verdier, kan vi samle dem i en struct og sende adressen til structen som dette ene argumentet.
+
+Vi starter uten threads, slik at vi kan konsentrere oss om C-syntaksen:
+
+```c
+#include <stdio.h>
+
+typedef struct {
+    int id;
+    int count;
+} TaskArgs;
+
+void *worker(void *arg) {
+    TaskArgs *task = arg;
+
+    printf("Task %d, count %d\n", task->id, task->count);
+    return NULL;
+}
+
+int main(void) {
+    TaskArgs args = {.id = 3, .count = 10};
+    worker(&args);
+    return 0;
+}
+```
+
+```text
+Task 3, count 10
+```
+
+`&args` har typen `TaskArgs *` og kan konverteres til `void *` når funksjonen kalles. Inne i `worker()` konverteres den tilbake til `TaskArgs *`, slik at compiler vet hvilke felter vi kan aksessere. I C trenger vi ikke en eksplisitt cast ved konvertering mellom `void *` og en object pointer. `return NULL;` passer med funksjonens return type `void *`, men vi returnerer ikke noe resultatobjekt her.
+
+Dette er fortsatt et vanlig, synkront funksjonskall. Ingen ny thread blir opprettet av `worker(&args)`. Vi bruker denne signaturen nå fordi den også er signaturen en POSIX thread function må ha.
+
+```text
+TaskArgs args                       worker(void *arg)
++-----------+                       +------------------+
+| id = 3    | <-------------------- | TaskArgs *task   |
+| count = 10|       address         | task->id         |
++-----------+                       | task->count      |
+                                    +------------------+
+```
+
+Det er viktig at den faktiske typen stemmer med typen vi konverterer tilbake til. En `void *` inneholder ikke automatisk informasjon om hvilken type objekt den peker på. Vi kan ikke bare velge en vilkårlig struct-type og anta at memory har riktig layout.
+
+### Argument Lifetime
+
+I eksempelet over eksisterer `args` gjennom hele kallet til `worker()`. Når vi senere starter en thread, kan thread-funksjonen begynne å kjøre etter at funksjonen som opprettet den har fortsatt videre. Da må argumentobjektet fortsatt eksistere når threaden bruker det.
+
+To vanlige løsninger er å beholde argumentobjektene i funksjonen som oppretter og venter på threadene, eller allokere dem dynamisk og avtale hvem som frigjør dem. Vi må også unngå å sende adressen til den samme løkkevariabelen til alle threadene hvis de skal motta forskjellige verdier. Dette utdypes i POSIX Threads og Thread Synchronization.
+
+I laboppgaven *Threading a server program* samles file descriptor og socket address i `struct connection_params`. Koden allokerer structen med `malloc()` i serverens løkke og sender pointeren til `handle_connection()`. Dette gir threaden et argumentobjekt som kan overleve iterasjonen der det ble opprettet. En kommentar i labkoden sier at objektet må ligge på stack, men koden og hensikten tilsier det motsatte: det dynamisk allokerte objektet har allocated lifetime, mens den lokale pointer-variabelen vanligvis har automatic lifetime.
+
+Labkoden har også uttrykket `struct connection_params conn = *(struct connection_params *)params;`. Det konverterer pointeren til riktig type, derefererer den og **kopierer struct-verdien** inn i en lokal variabel. Det er ikke en ny pointer. Den originale allokeringen frigjøres gjennom `params`, ikke gjennom den lokale struct-kopien. Vi trenger ikke forstå socket API i detalj for å forstå dette mønsteret.
+
+## Function Pointers {.semantic-numbered}
+
+En vanlig object pointer peker til data. En **function pointer** refererer i stedet til en funksjon som kan kalles. Dette gjør at vi kan sende en funksjon som argument til en annen funksjon, uten å kjøre den med én gang. Det ligner på å sende en funksjon som argument i Python eller TypeScript, men i C må funksjonstypen stemme med pointerens type.
+
+```c
+#include <stdio.h>
+
+int add(int a, int b) {
+    return a + b;
+}
+
+int main(void) {
+    int (*operation)(int, int) = add;
+
+    printf("Result: %d\n", operation(4, 3));
+    return 0;
+}
+```
+
+```text
+Result: 7
+```
+
+`int (*operation)(int, int)` deklarerer en pointer til en funksjon som tar to `int`-argumenter og returnerer en `int`. Parentesene rundt `*operation` er viktige. Uten dem, som i `int *operation(int, int)`, deklarerer vi i stedet en funksjon som returnerer `int *`.
+
+| Declaration | Betydning |
+|---|---|
+| `int *ptr` | Pointer til en `int` |
+| `int add(int, int)` | Funksjon som returnerer `int` |
+| `int (*operation)(int, int)` | Pointer til en funksjon som returnerer `int` |
+| `void (*handler)(int)` | Pointer til en funksjon som tar `int` og ikke returnerer en verdi |
+| `void *(*worker)(void *)` | Pointer til en funksjon som tar `void *` og returnerer `void *` |
+
+Når et funksjonsnavn brukes i denne sammenhengen, konverteres det automatisk til en function pointer. Vi kan derfor skrive både `operation = add;` og `operation = &add;`. Kallet `operation(4, 3)` er det samme som `(*operation)(4, 3)`. `operation = add(4, 3);` ville derimot prøve å tilordne resultatet (en `int`), ikke adressen til funksjonen.
+
+Function pointers og object pointers er forskjellige typer. C garanterer ikke at en function pointer kan representeres i `void *`. Ikke bruk en cast for å skjule en feil signatur: å kalle en funksjon gjennom en inkompatibel function pointer gir undefined behaviour.
+
+### Callbacks
+
+En callback er en funksjon som vi gir til annen kode slik at den koden kan kalle funksjonen når det passer. Vi sender altså funksjonen, ikke resultatet av et funksjonskall. Dette mønsteret brukes i blant annet threading API og signal handlers.
+
+```c
+#include <stdio.h>
+
+typedef int (*Operation)(int, int);
+
+int add(int a, int b) {
+    return a + b;
+}
+
+int multiply(int a, int b) {
+    return a * b;
+}
+
+int calculate(int a, int b, Operation op) {
+    return op(a, b);
+}
+
+int main(void) {
+    printf("Add: %d\n", calculate(4, 3, add));
+    printf("Multiply: %d\n", calculate(4, 3, multiply));
+    return 0;
+}
+```
+
+```text
+Add: 7
+Multiply: 12
+```
+
+`Operation` er et typedef for function pointer-typen. `calculate()` trenger ikke vite hvilken konkret funksjon den mottar, så lenge den har riktig signatur. Ved første kall får den `add`, ved andre kall får den `multiply`. I dette eksempelet kjøres callbacken med en gang fra `calculate()`, men en callback kan også lagres og kalles senere av et API. Eksempelet forutsetter at `op` er en gyldig function pointer.
+
+## Recognizing Function Pointers in OS Code {.semantic-numbered}
+
+### POSIX Threads
+
+I *Threading exercises* §1.1 opprettes threads med `pthread_create()`, og funksjonen `hello` sendes inn som det tredje argumentet. API-et trenger å vite både hvilken funksjon threaden skal kjøre, og hvilke data funksjonen skal få. En forenklet lesning av den relevante signaturen er:
+
+```c
+int pthread_create(pthread_t *thread,
+                   const pthread_attr_t *attr,
+                   void *(*start_routine)(void *),
+                   void *arg);
+```
+
+`start_routine` er en function pointer, mens `arg` er en object pointer. De har to forskjellige oppgaver. `start_routine` bestemmer koden threaden skal kjøre. `arg` gir denne koden tilgang til dataene den trenger. `thread` peker til en variabel hvor API-et kan lagre den nye threadens identifier.
+
+| Argument | Eksempel | Hensikt |
+|---|---|---|
+| `thread` | `&thread` | Motta thread identifier |
+| `attr` | `NULL` | Bruke standard thread attributes |
+| `start_routine` | `worker` | Funksjonen som skal kjøres |
+| `arg` | `&args` | Data til funksjonen |
+
+Med `worker()` og `TaskArgs` fra tidligere kunne et kall se slik ut:
+
+```c
+// Fragment: krever <pthread.h> og worker/TaskArgs fra eksempelet over.
+pthread_t thread;
+TaskArgs args = {.id = 3, .count = 10};
+
+int result = pthread_create(&thread, NULL, worker, &args);
+```
+
+Dette er kun et fragment for å vise argumentene. Et komplett program må kontrollere `result` og håndtere threadens levetid, for eksempel ved å joine en vellykket opprettet joinable thread før `args` går ut av scope. Vi skriver slike programmer i POSIX Threads-kapittelet.
+
+Legg merke til at vi skriver `worker`, ikke `worker(&args)`. Det første gir API-et en function pointer; det andre kjører funksjonen direkte og gir tilbake dens return value. `pthread_create()` forventer at funksjonen har signaturen `void *worker(void *arg)`. En funksjon av typen `void worker(int id)` kan ikke brukes direkte som start routine.
+
+### Signal Handlers
+
+Det samme prinsippet brukes når et program registrerer en signal handler med `signal()`. Handleren har en annen signatur enn en thread function: den mottar et signalnummer som `int` og returnerer `void`.
+
+```c
+#include <signal.h>
+
+static volatile sig_atomic_t received = 0;
+
+void handler(int signal_number) {
+    (void)signal_number;  // Parameteren brukes ikke i dette eksempelet.
+    received = 1;
+}
+```
+
+Dette er en handler-definisjon, ikke et komplett program. Et senere kall som `signal(SIGINT, handler)` gir biblioteket en function pointer som kan brukes når signalet mottas. Vi skal ikke skrive `handler(SIGINT)` i registreringen, for det ville kjørt funksjonen direkte.
+
+`sig_atomic_t` og `volatile` brukes her i et avgrenset signal-handler-mønster: handleren setter et enkelt flagg som programmet kan sjekke. Dette er ikke en generell synchronization-mekanisme mellom threads. Selve registreringen, returverdier og begrensninger på hva en signal handler kan gjøre, kommer i Signals-kapittelet. Vi unngår blant annet `printf()` inne i en asynkron signal handler fordi det ikke er garantert async-signal-safe.
+
+## Exam Relevance {.semantic-numbered}
+
+::: {.callout-important .semantic-exam title="Viktig til eksamen"}
+Det viktigste er å kunne deklarere en enkel struct, bruke `.` og `->` riktig, sende en struct gjennom en pointer, og forstå forskjellen mellom en function pointer og en object pointer. Vi bør kunne lese en funksjonssignatur som `void *worker(void *arg)` og forstå hvorfor en struct kan være nyttig når en thread trenger flere argumenter. Det er ikke nødvendig å lære kompliserte function pointer-deklarasjoner eller implementere et eget callback-framework.
+:::
+
+| Kilde | Relevant kompetanse |
+|---|---|
+| Eksamen 2023, oppgave 14 | Identifisere function pointer som parameter til en forenklet thread creation-wrapper |
+| Eksamen 2023, oppgave 11 | Forstå signaturen til thread function og dens argument/return value |
+| Eksamen 2024, oppgave 23 | Lese og fylle ut kode som sender en start routine til `pthread_create()` |
+| Quiz 04, spørsmål 5–6 | Forstå rollen til `pthread_create()` og funksjonen som representerer threadens oppgave |
+| Threading exercises, §1.1–1.2 | Konvertere `void *` tilbake til riktig object pointer og forstå argumentoverføring |
+| Laboppgave 3 | Samle flere argumenter i en struct og håndtere lifetime |
+
+Structs og typedef er nødvendige forkunnskaper for å lese flere av fagets kodeeksempler, men de er ikke oppført som egne temaer i C Programming Exam Study Guide. Function pointers har direkte relevans i quiz og eksamen, mens padding, designated initializers og shallow copies er korte supplerende C-forklaringer. Disse skal støtte forståelsen, ikke utvikles til egne avanserte eksamenstemaer.
+
+## Sources
+
+- `C Programming Exam Study Guide.rtf` – krav om pointers, `pthread_*` og `signal()`.
+- `pensum-idatt2202-clean.txt`: `04-concurency-threads/03-simple-thread-api.qmd`, `02-kernel-abstraction/08-upcalls.qmd` og `06-caching/06-memory-mapped-files.qmd` under `pensum/Operating Systems/` – thread functions, handler functions og bruk av structs i systemprogrammering.
+- `threading-exercises-1.pdf`, §1.1–1.2 – thread arguments og `void *`.
+- `02-kernel_threads_processes-solution.pdf`, OBL2 §2 – thread functions og pthread API.
+- `lab-øvinger-idatt2202.pdf`, lab 3: *Threading a server program* – `struct connection_params`, `malloc()` og argumentoverføring.
+- `Operativsystemer_alle_quizer_oppdatert.pdf`, Quiz 04, spørsmål 5–6.
+- `exam-h2023-solutions.pdf.pdf`, oppgave 11 og 14; `idatt2202-exam-h2024-solutions.pdf.pdf`, oppgave 23.
+
+Kodeeksemplene er egne, forenklede demonstrasjoner. C11-reglene for struct-kopiering, typedef, initialisering, padding og function pointer-syntaks supplerer prosjektkildene. I enkelte eldre løsningsforslag brukes integer-to-pointer casts og pointer-verdier med uegnede formatspesifikatorer; vi bruker i stedet gyldige object pointers og typekorrekte signaturer. Detaljert pthread-programmering og signal handling behandles i sine respektive kapitler.

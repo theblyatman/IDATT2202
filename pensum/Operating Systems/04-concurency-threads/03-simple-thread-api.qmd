@@ -1,0 +1,997 @@
+---
+title: "Simple Thread API"
+toc-depth: 3
+---
+
+## Simple Thread API {.semantic-numbered}
+
+I forrige del så vi **hva en thread er**:
+
+![Process Abstraction](images/ThreadProperties.png){#fig-process-abstraction width=75% fig-align="center"}
+
+Nå går vi fra abstraction til **programming interface**:
+
+> **Hvordan kan et program faktisk opprette threads, la dem kjøre og vente på at de blir ferdige?**
+
+Boka bruker et forenklet thread API basert på POSIX `pthreads`. Målet er ikke å lære alle detaljer i et bestemt thread library, men å forstå de grunnleggende operations som de fleste thread API-er tilbyr.
+
+```text
+Thread Abstraction
+        ↓
+   Thread Application Programming Interface
+        ↓
+create → execute → finish → join
+```
+
+De fire sentrale operations i boka er:
+
+```text
+thread_create()
+thread_yield()
+thread_exit()
+thread_join()
+```
+
+---
+
+## The Core Thread API {.semantic-numbered}
+
+### Creating a Thread — `thread_create()`
+
+```c
+thread_create(thread, func, arg);
+```
+
+`thread_create()` oppretter en **ny thread**.
+
+Den nye thread-en begynner execution i function `func` med argumentet `arg`.
+
+```text
+Calling Thread
+      │
+      │ thread_create(thread, func, arg)
+      │
+      ├──────────────────────────────┐
+      │                              │
+      ▼                              ▼
+caller continues                New Thread
+execution                           │
+                                    ▼
+                                 func(arg)
+```
+
+Det viktige er at caller **ikke venter på at `func()` skal bli ferdig**.
+
+Etter `thread_create()` finnes det to execution sequences som kan kjøre concurrently:
+
+```text
+Thread A                  Thread B
+   │                         │
+   ▼                         ▼
+continues                 func(arg)
+```
+
+`thread_create()` oppretter altså execution, men bestemmer ikke nøyaktig **når** scheduler lar den nye thread-en kjøre.
+
+---
+
+### Voluntarily Yielding — `thread_yield()`
+
+```c
+thread_yield();
+```
+
+`thread_yield()` betyr at den running thread-en **frivillig gir fra seg processor-en** slik at andre threads kan få kjøre.
+
+```text
+Thread A
+RUNNING
+   │
+   │ thread_yield()
+   ▼
+Scheduler
+   │
+   │ chooses a thread
+   ▼
+Thread B
+RUNNING
+```
+
+Thread A er ikke ferdig. Scheduler kan senere velge å resume den.
+
+```text
+yield()  ≠ thread finished
+```
+
+Dette kobler direkte tilbake til **cooperative multithreading** fra 4.2.
+
+---
+
+### Finishing a Thread — `thread_exit()`
+
+```c
+thread_exit(ret);
+```
+
+`thread_exit()` avslutter den **current thread** og lagrer return value `ret`.
+
+```text
+Thread
+   │
+   │ RUNNING
+   ▼
+thread_exit(ret)
+   │
+   ▼
+Thread finished
+   │
+   └── return value = ret
+```
+
+Hvis en annen thread allerede venter på denne thread-en gjennom `thread_join()`, kan den waiting thread-en nå fortsette.
+
+> `thread_exit()` avslutter thread-en, ikke nødvendigvis hele process-en.
+
+---
+
+### Waiting for a Thread — `thread_join()`
+
+```c
+result = thread_join(thread);
+```
+
+`thread_join()` brukes for å vente på at en bestemt annen thread blir ferdig.
+
+Hvis thread-en fortsatt kjører:
+
+```text
+Main Thread                         Worker Thread
+     │                                   │
+     │ thread_join(worker)               │
+     ▼                                   │
+   waits                              working
+                                         │
+                                         ▼
+                                  thread_exit(42)
+                                         │
+                  ┌──────────────────────┘
+                  ▼
+           join returns 42
+```
+
+Hvis worker allerede er ferdig når `thread_join()` kalles, kan `join` returnere med en gang.
+
+```text
+Worker already finished
+          ↓
+thread_join(worker)
+          ↓
+returns immediately
+```
+
+Bokas API tillater bare at `thread_join()` kalles **én gang per thread**.
+
+---
+
+## Threads as Asynchronous Procedure Calls {.semantic-numbered}
+
+Boka bruker en nyttig modell for å forstå thread API-et:
+
+> En thread kan sees som en **asynchronous procedure call**. Altså, du starter en function i en ny thread, og den original thread-en kan fortsette å kjøre mens child thread function-en utføres.
+
+Ved en vanlig function call:
+
+```c
+result = function(arg);
+```
+
+må caller vente:
+
+```text
+Caller
+   │
+   │ function(arg)
+   ▼
+Function runs
+   │
+   │ return result
+   ▼
+Caller continues
+```
+
+Call og return skjer som én sammenhengende synchronous operation.
+
+Med threads separeres **call** og **return**:
+
+```text
+Caller
+   │
+   │ thread_create(func, arg)
+   │
+   ├────────────────────────┐
+   ▼                        ▼
+continues                 func(arg)
+running                   running
+                            │
+                            ▼
+                         thread_exit()
+```
+
+Senere kan caller hente resultatet:
+
+```text
+Caller
+   │
+   │ thread_join(thread)
+   ▼
+wait if necessary
+   │
+   ▼
+receive result from funct(args)
+```
+
+
+### Connection to `fork()`, `exec()` and `wait()`
+
+Boka kobler dette til process API-et fra Chapter 3.
+
+```text
+THREADS                         PROCESSES
+
+thread_create()                fork() + exec()
+      │                              │
+      ▼                              ▼
+start another                 start another
+execution sequence            process/program
+
+-----------------------------------------------------
+thread_join()                  wait()
+      │                              │
+      ▼                              ▼
+wait for completion           wait for completion
+```
+
+De er **ikke samme mechanism**, men programming pattern er lignende:
+
+---
+
+## A Multi-Threaded Hello World {.semantic-numbered}
+
+Boka bruker et program som oppretter `10 threads` for å demonstrere hvordan thread API-et brukes i praksis.
+
+```c
+#include <stdio.h>
+#include "thread.h"
+
+#define NTHREADS 10
+
+static thread_t threads[NTHREADS];
+
+void go(int n) {
+    printf("Hello from thread %d\n", n);
+    thread_exit(100 + n);
+}
+
+int main(void) {
+    int i;
+    long exitValue;
+
+    for (i = 0; i < NTHREADS; i++) {
+        thread_create(&(threads[i]), &go, i);
+    }
+
+    for (i = 0; i < NTHREADS; i++) {
+        exitValue = thread_join(threads[i]);
+
+        printf("Thread %d returned with %ld\n",
+               i, exitValue);
+    }
+
+    printf("Main thread done.\n");
+    return 0;
+}
+```
+
+Programmet demonstrerer tre sentrale deler av thread interface-et:
+
+```text
+thread_create()
+      ↓
+worker runs
+      ↓
+thread_exit()
+      ↓
+thread_join()
+```
+
+---
+
+### `thread_t threads[NTHREADS]`
+
+```c
+static thread_t threads[NTHREADS];
+```
+
+`thread_t` representerer en thread i API-et.
+
+Arrayen lagrer en identifier for hver thread som opprettes:
+
+```text
+threads[0] → Thread 0
+threads[1] → Thread 1
+threads[2] → Thread 2
+...
+```
+
+Disse identifierne brukes senere av `thread_join()` for å spesifisere **hvilken thread main skal vente på**.
+
+---
+
+### `thread_create()`
+
+```c
+thread_create(&(threads[i]), &go, i);
+```
+
+Oppretter en ny thread og gjør den tilgjengelig for scheduling.
+
+```text
+&(threads[i]) -> address of where the thread identifier is stored
+
+&go -> function where the new thread starts execution
+
+i -> argument passed to go() function that thread run 
+```
+
+For eksempel:
+
+```c
+thread_create(&(threads[5]), &go, 5);
+```
+
+betyr konseptuelt:
+
+```text
+create Thread 5
+      ↓
+store thread identifier in threads[5]
+      ↓
+Thread 5 runs go(5) when scheduler allows it
+```
+---
+
+### `thread_exit()`
+
+Worker function-en avslutter med:
+
+```c
+thread_exit(100 + n);
+```
+
+`thread_exit(value)`:
+
+```text
+terminates current thread
+          +
+stores its exit value
+```
+
+For Thread 5:
+
+```c
+thread_exit(105);
+```
+
+gir:
+
+```text
+Thread 5 finishes
+      ↓
+exit value = 105
+```
+
+Exit value kan senere hentes av en annen thread gjennom `thread_join()`.
+
+---
+
+### `thread_join()`
+
+Main bruker:
+
+```c
+exitValue = thread_join(threads[i]);
+```
+
+`thread_join()` har to purposes:
+
+```text
+1. Wait -> wait until the specified thread finishes
+
+2. Retrieve result -> return the thread's exit value
+```
+
+Hvis thread-en fortsatt kjører:
+
+```text
+thread_join(Thread 5)
+        ↓
+Thread 5 still running
+        ↓
+caller waits
+        ↓
+Thread 5 finishes
+        ↓
+join returns exit value
+```
+
+Hvis thread-en allerede er ferdig, kan `thread_join()` returnere direkte.
+
+Koblingen mellom worker og main blir derfor:
+
+```text
+Worker Thread                     Main Thread
+
+thread_exit(105)
+       │
+       └──────────────────────→ thread_join(Thread 5)
+                                      │
+                                      ▼
+                                 returns 105
+```
+
+---
+
+### Create Phase vs. Join Phase
+
+Programmet oppretter først alle worker threads:
+
+```c
+for (i = 0; i < NTHREADS; i++) {
+    thread_create(&(threads[i]), &go, i);
+}
+```
+
+Deretter venter main på dem:
+
+```c
+for (i = 0; i < NTHREADS; i++) {
+    exitValue = thread_join(threads[i]);
+}
+```
+
+```text
+Main
+ │
+ ├── create T0
+ ├── create T1
+ ├── create T2
+ │      ...
+ └── create T9
+        ↓
+   workers execute
+        ↓
+ ├── join T0
+ ├── join T1
+ ├── join T2
+ │      ...
+ └── join T9
+```
+
+Denne strukturen gjør at flere workers kan eksistere og kjøre concurrently før main begynner å samle inn resultatene.
+
+---
+
+### Execution Order
+
+Thread creation gir ingen garanti om execution order.
+
+```text
+Creation Order
+      ≠
+Execution Order
+      ≠
+Completion Order
+```
+
+Selv om main oppretter:
+
+```text
+T0 → T1 → T2 → T3
+```
+
+kan scheduler kjøre dem i en annen rekkefølge:
+
+```text
+T0 → T3 → T1 → T2
+```
+
+Grunnen er:
+
+```text
+thread_create()
+      ↓
+thread becomes schedulable
+      ↓
+scheduler decides when it runs
+```
+
+Dette følger direkte fra thread abstractionen i 4.2: hver thread oppfører seg som om den har sin egen **virtual processor with unpredictable speed**.
+
+---
+
+### `join()` Introduces Ordering
+
+Worker threads kan bli ferdige i vilkårlig rekkefølge, men main gjør:
+
+```c
+thread_join(threads[0]);
+thread_join(threads[1]);
+thread_join(threads[2]);
+```
+
+Anta:
+
+```text
+T2 finishes first
+T0 finishes second
+T1 finishes last
+```
+
+Main observerer likevel resultatene gjennom:
+
+```text
+join(T0)
+   ↓
+join(T1)
+   ↓
+join(T2)
+```
+
+Dermed må vi skille mellom:
+
+```text
+actual thread completion order
+
+          and
+
+order in which main collects results
+```
+
+`thread_join()` kan altså brukes til å introdusere **ordering constraints** mellom threads.
+
+---
+
+### Core Takeaway
+
+Programmet demonstrerer hele basic thread lifecycle gjennom API-et:
+
+```text
+thread_create()
+      ↓
+new thread becomes schedulable
+      ↓
+thread executes go(i)
+      ↓
+thread_exit(value)
+      ↓
+thread terminates
+      ↓
+thread_join()
+      ↓
+caller retrieves result
+```
+
+Det viktigste å kunne lese ut fra koden er derfor:
+
+```text
+thread_t
+→ identifies a thread
+
+thread_create()
+→ creates a new schedulable execution sequence
+
+thread_exit()
+→ terminates the current thread and provides an exit value
+
+thread_join()
+→ waits for a thread and retrieves its exit value
+```
+
+---
+
+## Fork-Join Parallelism {.semantic-numbered}
+
+Det simple thread API-et kan brukes til et viktig programming pattern kalt **fork-join parallelism**.
+
+![Process Abstraction](images/ForkJoinParallelism.png){#fig-fork-join-parallelism width=75% fig-align="center"}
+
+Her betyr:
+
+```text
+fork
+→ create child/worker threads
+
+join
+→ wait for their results
+```
+
+`fork` i uttrykket **fork-join parallelism** betyr ikke nødvendigvis UNIX `fork()` system call.
+
+Det beskriver selve pattern-et:
+
+```text
+One execution
+      ↓
+split into concurrent executions
+      ↓
+perform work
+      ↓
+join together again
+```
+
+---
+
+### Split → Fork → Work → Join
+
+En stor oppgave kan deles opp:
+
+```text
+Large Task
+    │
+    ▼
+Split Work
+    │
+    ▼
+Fork Threads
+    │
+    ├─────────┬─────────┐
+    ▼         ▼         ▼
+  Work A    Work B    Work C   |Parallelism
+    │         │         │
+    └─────────┴─────────┘
+              │
+              ▼
+             Join
+              │
+              ▼
+        Result Complete
+```
+
+Dette gjør det mulig å utnytte flere CPU cores dersom deloppgavene kan kjøres parallelt.
+
+---
+
+### Safe Sharing in Fork-Join
+
+Threads i samme process deler memory. Derfor kan både parent og worker threads lese og skrive til den samme dataen.
+
+Problemet oppstår hvis flere threads prøver å bruke eller endre samme data **samtidig**.
+
+I enkelte fork-join patterns kan vi unngå dette ved å bruke `thread_create()` og `thread_join()` som tydelige grenser for når data blir skrevet og lest.
+
+---
+
+#### Parent Prepares Data Before `thread_create()`
+
+Parent kan først klargjøre dataen worker-en trenger:
+
+```text
+Parent
+  │
+  │ writes input data
+  ▼
+thread_create()
+  │
+  ▼
+Worker starts
+  │
+  ▼
+reads input data
+```
+
+Worker-en starter først etter `thread_create()`.
+
+Dermed vet vi at data som parent skrev **før** `thread_create()` allerede er på plass når worker-en begynner å bruke den.
+
+For eksempel:
+
+```c
+int value = 42;
+
+thread_create(...);
+```
+
+```text
+value = 42
+    ↓
+create worker
+    ↓
+worker reads value
+```
+
+Poenget er at parent gjør setup først, og worker-en bruker dataen etterpå.
+
+---
+
+#### Worker Produces a Result Before `thread_join()` Returns
+
+Den motsatte situasjonen gjelder når worker-en produserer et resultat.
+
+```text
+Worker
+  │
+  │ writes result
+  ▼
+finishes
+  │
+  ▼
+thread_join()
+  │
+  ▼
+Parent continues
+  │
+  ▼
+reads result
+```
+
+Når `thread_join()` returnerer, vet parent at worker-en er ferdig.
+
+Parent kan derfor lese resultatet etter `join()`:
+
+```text
+Worker writes result
+        ↓
+Worker finishes
+        ↓
+Parent joins worker
+        ↓
+Parent reads result
+```
+
+---
+
+Dermed får vi et vanlig fork-join pattern:
+
+```text
+Parent prepares input
+        ↓
+thread_create()
+        ↓
+Worker processes data
+        ↓
+Worker produces result
+        ↓
+thread_join()
+        ↓
+Parent uses result
+```
+
+Det viktige er altså ikke at shared memory automatisk er safe.
+
+Det viktige er at `create` og `join` gir en tydelig **ordering**:
+
+```text
+Parent setup
+    ↓
+CREATE
+    ↓
+Worker work
+    ↓
+JOIN
+    ↓
+Parent continues
+```
+
+Hvis parent og worker derimot prøver å endre **samme shared data samtidig**, trenger vi egne synchronization mechanisms som locks. Det kommer senere i pensum.
+
+
+## Parallel Block Zero {.semantic-numbered}
+
+Boka bruker **zeroing av en memory region** som eksempel på fork-join parallelism.
+
+Når operating systemet skal gjenbruke physical memory fra en gammel process, må innholdet fjernes slik at en ny process ikke kan lese data fra den forrige.
+
+En stor memory region kan deles opp:
+
+![Process Abstraction](images/ParallelBlockZero.png){#fig-parallel-block-zero width=75% fig-align="center"}
+
+Hver thread får en `partisjon` av memory som må:
+
+```text
+Thread 0 → Region 0
+Thread 1 → Region 1
+Thread 2 → Region 2
+Thread 3 → Region 3
+```
+
+Det betyr at threadene ikke skriver til de samme bytes.
+
+---
+
+### Passing Multiple Arguments
+
+Worker function-en trenger her mer enn ett argument:
+
+```text
+buffer address
++
+region length
+```
+
+Boka pakker derfor argumentene inn i en `struct`:
+
+```c
+typedef struct bzeroparams {
+    unsigned char *buffer;
+    int length;
+} bzeroparams;
+```
+
+Da kan hver thread få en pointer til sin egen parameter-struct:
+
+```text
+Multiple values
+      ↓
+    struct
+      ↓
+pointer to struct
+      ↓
+thread_create()
+      ↓
+worker receives all parameters
+```
+
+Et forenklet eksempel:
+
+```c
+void go(struct bzeroparams *p) {
+    memset(p->buffer, 0, p->length);
+}
+```
+
+Parent deler memory-regionen opp før worker threads blir started:
+
+```c
+params[i].buffer = p + i * length / NTHREADS;
+params[i].length = length / NTHREADS;
+```
+
+Deretter:
+
+```text
+create all workers
+        ↓
+workers zero separate regions
+        ↓
+join all workers
+        ↓
+memory is ready
+```
+
+---
+
+### Choosing Useful Work Granularity
+
+Threads er ikke gratis å opprette og schedule.
+
+Derfor gir parallelism mest mening når arbeidet er stort nok:
+
+```text
+Very Small Task
+      +
+Thread Creation Overhead
+      ↓
+little or no benefit
+```
+
+mens:
+
+```text
+Large Task
+    ↓
+split into substantial pieces
+    ↓
+multiple cores work in parallel
+    ↓
+potential speedup
+```
+
+Bokas memory-zeroing eksempel illustrerer dette: for en stor memory region kan selve arbeidet være mye større enn overheaden ved å opprette worker threads.
+
+Boka beskriver også at zeroing kan kjøres i background threads. Operating systemet kan da gjøre annet arbeid og først `join` når memory faktisk må være klar.
+
+```text
+Start background zeroing
+          ↓
+kernel continues other work
+          ↓
+memory is eventually needed
+          ↓
+thread_join()
+     ┌────┴────┐
+     ▼         ▼
+finished     not finished
+already         │
+     │          ▼
+     │         wait
+     └────┬─────┘
+          ▼
+memory safe to reuse
+```
+
+---
+
+## POSIX Threads in C {.semantic-numbered}
+
+Bokas API er et **simplified API**. I kursets C-oppgaver brukes POSIX threads, altså `pthread`.
+
+Den viktigste mappingen er:
+
+| **Book API** | **POSIX Threads** | **Purpose** |
+|---|---|---|
+| `thread_create()` | `pthread_create()` | Create a new thread |
+| `thread_join()` | `pthread_join()` | Wait for a thread |
+| `thread_exit()` | `pthread_exit()` | Finish current thread |
+| `thread_yield()` | yielding/scheduling operation | Voluntarily give up CPU |
+
+Et enkelt POSIX-eksempel:
+
+```c
+#include <pthread.h>
+#include <stdio.h>
+
+void *go(void *arg) {
+    long n = (long)arg;
+
+    printf("Hello from thread %ld\n", n);
+
+    pthread_exit((void *)(100 + n));
+}
+
+int main(void) {
+    pthread_t thread;
+    void *result;
+
+    pthread_create(&thread, NULL, go, (void *)5);
+
+    pthread_join(thread, &result);
+
+    printf("Thread returned with %ld\n", (long)result);
+
+    return 0;
+}
+```
+
+Flowen er den samme som i bokas simplified API:
+
+```text
+main thread
+    │
+    │ pthread_create()
+    ▼
+worker thread
+    │
+    │ go(...)
+    ▼
+pthread_exit(...)
+    │
+    ▼
+worker finished
+    │
+    ▼
+pthread_join()
+    │
+    ▼
+main receives result
+```
+
+Kursets obligatoriske oppgave bruker nettopp dette mønsteret med flere `pthread_create()` og `pthread_join()` calls.
+
+Koden kan kompileres med pthread library:
+
+```bash
+gcc threadHello.c -o threadHello -lpthread
+./threadHello
+```
+
+---

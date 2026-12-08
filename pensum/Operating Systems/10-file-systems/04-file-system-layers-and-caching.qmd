@@ -1,0 +1,467 @@
+
+---
+title: "File System Layers and Caching"
+toc-depth: 3
+---
+
+## Software Layers Between Application and Storage {.semantic-numbered}
+
+Når et program kaller `read()` eller `write()`, betyr det ikke at operativsystemet må kontakte SSD-en eller HDD-en med en gang. Data kan allerede finnes i RAM, eller kernel kan ta imot en skriveoperasjon og utføre den fysiske lagringen senere. Dette er viktig fordi storage I/O vanligvis tar mye lengre tid enn vanlige memory accesses.
+
+For å håndtere dette bruker operativsystemet flere **software layers** mellom programmet og lagringsenheten. Hvert lag har sin egen oppgave: C-biblioteket kan samle små operasjoner, filesystemet finner filens data, kernel kan cache data i RAM, og de nederste I/O-lagene kommuniserer med hardware.
+
+```text
+                    USER SPACE
+    ┌───────────────────────────────────┐
+    │ Application                       │
+    │ fread(), fwrite() / read(), write()│
+    ├───────────────────────────────────┤
+    │ C Library (stdio)                 │
+    │ Optional user-space buffering     │
+    └─────────────────┬─────────────────┘
+                      │ System Calls
+    ──────────────────┼────────────────────
+                    KERNEL SPACE
+    ┌─────────────────▼─────────────────┐
+    │ File System                       │
+    │ Files, metadata, block locations  │
+    ├───────────────────────────────────┤
+    │ Block Cache / File Page Cache     │
+    │ Cached reads and buffered writes  │
+    ├───────────────────────────────────┤
+    │ Block I/O Layer / Device Driver   │
+    └─────────────────┬─────────────────┘
+                      │
+                      ▼
+                  SSD / HDD
+```
+
+Diagrammet er en forenklet modell av hvordan lagene samarbeider, ikke en fast rekkefølge som alle filoperasjoner må følge. Hvis en lesing kan fullføres fra RAM, trenger requesten ikke gå ned til storage device. På samme måte kan en `write()` fullføres for programmet selv om dataene fortsatt venter på å bli skrevet til disk.
+
+De øverste lagene har særlig tre mekanismer for å forbedre performance:
+
+- **Buffering:** Samler flere små operasjoner før data sendes videre.
+- **Caching:** Beholder data som allerede er hentet, slik at de kan brukes igjen uten ny fysisk I/O.
+- **Prefetching:** Henter data før programmet ber om dem, dersom kernel forventer at de snart blir brukt.
+
+**Hovedideen er å redusere antallet trege operasjoner.** Buffering kan redusere antallet system calls, mens caching og prefetching kan redusere tiden programmet må vente på storage. Disse mekanismene arbeider på forskjellige nivåer og må derfor skilles fra hverandre.
+
+---
+
+## System Calls and User-Space Buffering {.semantic-numbered}
+
+### Direct File I/O vs. `stdio`
+
+I C kan programmer arbeide med filer gjennom vanlige Unix system calls eller gjennom `stdio`-biblioteket. Begge gir tilgang til filer, men de håndterer små lese- og skriveoperasjoner forskjellig.
+
+| File Descriptor I/O | `stdio` I/O |
+|---|---|
+| `open()`, `read()`, `write()`, `close()` | `fopen()`, `fread()`, `fwrite()`, `fclose()` |
+| Bruker en integer `file descriptor` | Bruker en `FILE *` |
+| En `read()` eller `write()` innebærer normalt et system call | Flere bibliotekskall kan samles i ett system call |
+| Ingen ekstra `stdio`-buffer | Har normalt en buffer i processens memory |
+
+`read()` og `write()` er funksjoner som normalt går gjennom `libc` til tilsvarende system calls. `fread()` og `fwrite()` er derimot vanlige C-biblioteksfunksjoner som kan gjøre ekstra arbeid før de kontakter kernel.
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+`User-Space Buffering` — C-biblioteket beholder data midlertidig i en buffer i processens eget `address space`. Dette gjør det mulig å håndtere flere små operasjoner uten å utføre et nytt system call hver gang.
+:::
+
+### Buffered Reads
+
+Tenk deg at et program leser en tekstfil ett tegn om gangen. Hvis programmet kaller `read(fd, &c, 1)` for hvert tegn, må det normalt utføre et nytt system call for hvert eneste byte. Det kan gi mye overhead selv om filens innhold allerede ligger i kernel sin cache.
+
+Med `stdio` kan programmet i stedet bruke `fgetc()` eller `fread()`. Når bibliotekets buffer er tom, kan det hente en større mengde data gjennom én `read()` og lagre dem i user space. De neste små lesingene kan deretter hente bytes direkte fra bufferen.
+
+```text
+First read:
+
+Application          stdio Buffer             Kernel
+     │                     │                     │
+     ├── fgetc() ─────────►│ Empty               │
+     │                     ├── read(4096) ──────►│
+     │                     │◄── 4096 bytes ──────┤
+     │◄── 1 character ─────┤                     │
+
+
+Next read:
+
+Application          stdio Buffer
+     │                     │
+     ├── fgetc() ─────────►│ Already has data
+     │◄── 1 character ─────┤
+
+     No new system call is needed.
+```
+
+Her er 4096 bytes bare et illustrerende eksempel på bufferstørrelse. Den faktiske størrelsen avhenger av biblioteket og hvordan streamen er konfigurert.
+
+**Poenget er at biblioteket gjør færre system calls.** Programmet kan fortsatt lese ett tegn om gangen, mens `stdio` håndterer overføringen mer effektivt i større mengder.
+
+### Buffered Writes
+
+Ved skriving skjer det motsatte. Hvis et program skriver ett tegn om gangen med `fputc()`, kan `stdio` samle tegnene i en buffer og sende dem videre med færre `write()`-kall.
+
+```text
+Application              stdio Buffer               Kernel
+     │                         │                       │
+     ├── fputc('A') ──────────►│ A                     │
+     ├── fputc('B') ──────────►│ AB                    │
+     ├── fputc('C') ──────────►│ ABC                   │
+     │                         │                       │
+     │                    Buffer is flushed            │
+     │                         ├── write("ABC") ───────►│
+```
+
+De tre tegnene trenger altså ikke føre til tre separate system calls. C-biblioteket kan sende dem samlet når bufferen fylles, streamen flushes eller streamen lukkes.
+
+Sammenlign dette med å kalle `write(fd, &c, 1)` tusen ganger. Da vil programmet normalt gjøre tusen system calls, selv om kernel senere samler eller cacher dataene.
+
+**User-space buffering reduserer overhead mellom application og kernel.** Det betyr derimot ikke at dataene allerede er lagret på persistent storage når de forlater bibliotekets buffer. Kernel kan ha sin egen caching og buffering i tillegg.
+
+---
+
+## Kernel Block Cache {.semantic-numbered}
+
+### Why Kernel Caches File Data
+
+Selv etter at et program har gjort et system call, er det ikke sikkert kernel trenger å hente data fra SSD eller HDD. Kernel kan bruke deler av RAM til å beholde kopier av storage blocks som nylig er lest.
+
+`Block Cache` — En cache som operativsystemet bruker til å beholde data fra storage i RAM, slik at senere requests kan håndteres uten en ny fysisk diskaccess.
+
+På moderne Linux lagres vanlige fildata i stor grad gjennom `page cache`. Den grunnleggende mekanismen er den samme: **Kernel beholder kopier av fildata i RAM for å redusere antallet storage accesses.**
+
+### Cache Hit and Cache Miss
+
+Når et program kaller `read()`, finner kernel hvilke data programmet trenger. Deretter undersøker den om dataene allerede er cached.
+
+- `Cache Hit` — Dataene finnes i RAM. Kernel kan levere dem uten å kontakte storage device.
+- `Cache Miss` — Dataene finnes ikke i RAM. Kernel må hente dem fra storage før lesingen kan fullføres.
+
+```text
+Application
+    │
+    │ read(fd, buffer, size)
+    ▼
+Kernel File Cache
+    │
+    └── Data cached?
+         │
+         ├── YES ────────────────┐
+         │                       │
+         └── NO                  │
+              │                  │
+              ▼                  │
+           SSD / HDD             │
+              │                  │
+              ▼                  │
+         Update Cache            │
+              │                  │
+              └────────┬─────────┘
+                       ▼
+              Copy requested bytes
+              to application buffer
+```
+
+Anta at process A åpner `notes.txt` og leser de første 4096 bytene. Hvis dataene ikke finnes i RAM, må kernel hente dem fra storage. Når process B senere leser samme område, kan kernel bruke de cached dataene hvis de fortsatt finnes.
+
+Dette er viktig fordi **kernel sin file cache kan deles mellom processes**. Dataene trenger ikke hentes på nytt fra disk bare fordi en annen process bruker dem.
+
+Kernel må også kunne frigjøre RAM når andre deler av systemet trenger memory. Cached data som ikke er endret, kan normalt fjernes fordi den samme informasjonen fortsatt finnes på persistent storage. Hvis dataene senere trengs igjen, kan kernel hente dem på nytt.
+
+### The Cache as a Synchronization Point
+
+Kernel sin cache brukes ikke bare for performance. Den hjelper også med å koordinere flere requests som gjelder samme data.
+
+Tenk at to processes prøver å lese samme storage block samtidig. Hvis blocken ikke finnes i RAM, bør kernel normalt unngå å starte to unødvendige disk reads for nøyaktig samme data. Kernel kan i stedet holde oversikt over at en request allerede er startet, og la begge lesingene bruke resultatet.
+
+Tilsvarende må kernel koordinere tilgangen når en process oppdaterer cached data samtidig som en annen prøver å lese dem. Cache entries trenger derfor informasjon om blant annet status og pågående operasjoner.
+
+```text
+Process A: read(block 42) ──┐
+                            ▼
+                      Kernel Cache
+                            │
+                     Block 42 missing
+                            │
+                            ▼
+                  One storage read
+                            │
+                            ▼
+Process B: read(block 42) ──► Both can use cached data
+```
+
+Dette er en forenklet illustrasjon. **Kernel synkroniserer interne cache-operasjoner for å bevare konsistensen i cache-strukturene**, men det betyr ikke at alle samtidige lesinger og skrivinger fra forskjellige processes automatisk blir atomiske. Programmer må fortsatt bruke riktig synchronization når de deler og endrer data.
+
+### Different Types of Caching and Buffering
+
+Det er lett å blande sammen buffering i C-biblioteket, kernel caching og CPU-cache. De ligger på forskjellige nivåer og reduserer forskjellige typer overhead.
+
+| Mekanisme | Hvor? | Hva reduseres? |
+|---|---|---|
+| **`stdio` buffer** | User space | Antallet system calls ved små I/O-operasjoner |
+| **Kernel block/page cache** | RAM, administrert av kernel | Antallet fysiske storage accesses |
+| **CPU cache** | Nær CPU cores | Tiden brukt på vanlige memory accesses |
+
+Et program kan bruke alle tre samtidig. En `fread()` kan hente bytes fra en `stdio`-buffer. Når den er tom, kan biblioteket bruke `read()` for å hente mer data. Kernel kan deretter levere disse dataene fra sin egen cache uten fysisk disk-I/O.
+
+Det betyr at **færre system calls og færre disk accesses er to forskjellige forbedringer**. `stdio` løser først og fremst det første problemet, mens kernel-cachen løser det andre.
+
+---
+
+## Write Buffering and Durability {.semantic-numbered}
+
+### Why Kernel Delays Writes
+
+Caching brukes ikke bare ved lesing. Når et program skriver til en vanlig fil, kan kernel oppdatere dataene i RAM først og sende dem til storage senere. Dette kalles `Write Buffering`.
+
+Hvis hver `write()` måtte vente til den fysiske lagringsenheten var ferdig, ville programmer ofte bruke mye tid på å vente. Ved å utsette I/O kan kernel samle flere oppdateringer og utføre dem mer effektivt.
+
+`Write-Back` — En mekanisme der endringer først lagres i kernel sin cache og senere skrives til persistent storage.
+
+```text
+Application
+    │
+    │ write(fd, buffer, size)
+    ▼
+Kernel updates file data in RAM
+    │
+    ├────────► write() can return
+    │
+    ▼
+Dirty Data in Kernel Cache
+    │
+    │ Later write-back
+    ▼
+SSD / HDD
+    │
+    ▼
+Data becomes persistent
+```
+
+Når cached data har blitt endret uten at den nye versjonen er skrevet til storage, kalles den `dirty`.
+
+- `Clean Data` — Cache-innholdet samsvarer med den lagrede versjonen.
+- `Dirty Data` — Cache-innholdet inneholder endringer som fortsatt må skrives til storage.
+
+**Clean data kan normalt fjernes fra cachen uten at informasjon går tapt**, fordi den finnes på storage. Dirty data kan ikke bare kastes, siden det kan være den eneste kopien av de nyeste endringene.
+
+Kernel kan skrive tilbake dirty data i bakgrunnen, for eksempel når det har gått en viss tid, når memory må frigjøres eller når et program ber eksplisitt om synkronisering.
+
+### `fflush()`, `fsync()` and `close()`
+
+Siden buffering kan forekomme på flere nivåer, må vi skille mellom **å sende data til kernel** og **å lagre data varig på storage**.
+
+```text
+Application / stdio Buffer       USER SPACE
+             │
+             │ fflush(file)
+             ▼
+Kernel Cache / Dirty Data        KERNEL SPACE
+             │
+             │ fsync(fd)
+             ▼
+Persistent Storage              SSD / HDD
+```
+
+| Operasjon | Hva gjør den? | Garanterer durable file data? |
+|---|---|---|
+| `fwrite()` | Kan legge data i en `stdio`-buffer | Nei |
+| `fflush()` | Sender pending output fra `stdio` videre til kernel | Nei |
+| `write()` | Kernel aksepterer bytes, som kan bli liggende i RAM | Nei |
+| `fsync()` | Synkroniserer filens data og nødvendig metadata til storage | Ja, ved vellykket kall og fungerende storage |
+| `close()` | Frigjør en file descriptor | Ikke alene |
+| `fclose()` | Flusher `stdio`-output og lukker streamen | Ikke alene |
+
+`fflush()` tilhører C-biblioteket og brukes på en `FILE *`. Den sørger for at buffered output sendes videre til det underliggende systemet. Dataene kan likevel fortsatt befinne seg i kernel sin RAM-cache.
+
+`fsync()` brukes på en file descriptor og ber kernel fullføre nødvendige writes til persistent storage før kallet returnerer. Dermed gir en vellykket `fsync()` en sterkere durability-garanti enn `write()` eller `fflush()` alene.
+
+Hvis vi bruker `stdio` og ønsker durable file data, må vi derfor først flushe bibliotekets buffer og deretter synkronisere filen:
+
+```c
+fflush(file);             // User-space buffer → kernel
+fsync(fileno(file));      // Kernel → persistent storage
+```
+
+Dette er den nødvendige rekkefølgen, men et faktisk program må også kontrollere return values fra begge kallene. `fileno()` er en POSIX-funksjon som henter file descriptoren til en `FILE *`-stream.
+
+Et eksempel viser hvorfor skillet er viktig:
+
+```text
+1. Application writes "Hello"
+           │
+           ▼
+2. Kernel stores new data in RAM
+           │
+           ▼
+3. write() returns successfully
+           │
+           ▼
+4. Machine loses power
+```
+
+Hvis kernel ennå ikke har skrevet endringene til persistent storage når strømmen forsvinner, kan de siste oppdateringene gå tapt. Fra programmets perspektiv var `write()` vellykket, men dataene var ennå ikke nødvendigvis durable.
+
+Et vellykket `fsync()` gjør at programmet kan vente på at den nødvendige synkroniseringen er fullført. Dette forutsetter at storage device fungerer korrekt og respekterer kravene om å fullføre writes.
+
+### Performance vs. Durability
+
+Write buffering gir en avveining mellom **performance og durability**.
+
+Når kernel utsetter writes, kan programmet fortsette raskt og kernel får mulighet til å samle flere små operasjoner. Ulempen er at de siste endringene kan gå tapt ved strømbrudd hvis de fortsatt bare ligger i RAM.
+
+Hvis programmet bruker `fsync()` etter hver lille oppdatering, må det oftere vente på fysisk storage I/O. Det gir sterkere garantier for hver oppdatering, men kan redusere performance.
+
+`fsync()` kan også brukes mellom to oppdateringer for å sørge for at den første er gjort durable før programmet starter den neste. Dette er nyttig når riktig rekkefølge på lagrede endringer er viktig.
+
+Vanlige programmer trenger ikke nødvendigvis å kalle `fsync()` etter hver `write()`. Kernel skriver også dirty data tilbake i bakgrunnen. Forskjellen er at **uten en eksplisitt synkronisering vet ikke programmet nøyaktig når endringen er blitt durable**.
+
+---
+
+## Prefetching and Read-Ahead {.semantic-numbered}
+
+Caching hjelper når data allerede er hentet fra storage. Men operativsystemet kan også forsøke å hente data **før** programmet ber om dem. Dette kalles `Prefetching` eller `Read-Ahead`.
+
+[Prefetching]{.term} — Kernel henter data som den forventer at programmet snart vil bruke, og legger dem i RAM-cache på forhånd.
+
+Anta at et program leser en fil sequentially. Hvis kernel ser at programmet har lest block 0 og block 1, kan den forutsi at programmet snart trenger block 2, 3 og 4.
+
+```text
+File Blocks:
+
+[ 0 ][ 1 ][ 2 ][ 3 ][ 4 ][ 5 ][ 6 ]
+  ▲    ▲
+  │    │
+  └────┴── Application has read these
+            │
+            ▼
+     Kernel predicts next reads
+            │
+            ▼
+     Prefetch blocks 2, 3, 4...
+            │
+            ▼
+     Store them in RAM cache
+```
+
+Hvis programmet senere ber om block 2, kan den allerede ligge i RAM. Da slipper programmet å vente på en ny fysisk diskaccess. Hvor mye kernel henter på forhånd, avhenger av implementasjonen og hvilket access pattern den observerer.
+
+### Why Prefetching Improves Performance
+
+Prefetching kan gi tre viktige fordeler:
+
+- **Reduced Latency:** Hvis prediksjonen stemmer, kan fremtidige reads fullføres fra RAM i stedet for å vente på storage.
+- **Reduced Device Overhead:** Kernel kan erstatte mange små requests med færre, større overføringer.
+- **Improved Parallelism:** Noen devices kan håndtere flere requests samtidig. Ved å sende requests på forhånd kan kernel utnytte denne muligheten bedre.
+
+For eksempel kan en SSD håndtere flere uavhengige I/O-requests parallelt. Read-ahead kan bidra til at enheten får flere requests tilgjengelig, i stedet for at programmet må vente på hver enkelt lesing før den neste starter.
+
+### Why Too Much Prefetching Can Hurt Performance
+
+Prefetching bygger på en prediksjon. Hvis kernel henter data som programmet aldri bruker, har den brukt ressurser uten å forbedre programmets performance.
+
+| Problem | Hva skjer? |
+|---|---|
+| **Cache Pressure** | Prefetched data bruker RAM og kan presse ut andre cached data som snart trengs |
+| **I/O Contention** | Prefetch-requests bruker storage-enheten og kan forsinke andre requests |
+| **Wasted Work** | Systemet bruker memory, I/O-bandwidth og CPU-tid på data som aldri blir brukt |
+
+Tenk at kernel fyller cachen med blocks som den forventer at programmet trenger, men programmet plutselig begynner å lese helt andre steder i filen. De prefetched blocks kan da ha fortrengt nyttige cached data, samtidig som storage-enheten har brukt tid på unødvendige overføringer.
+
+Derfor fungerer prefetching ofte godt ved `sequential access`, der neste block er relativt lett å forutsi. Ved `random access` er rekkefølgen mindre forutsigbar, og aggressiv prefetching kan gi liten gevinst eller til og med dårligere performance.
+
+**Prefetching er nyttig når forventet fremtidig bruk stemmer med det programmet faktisk gjør.**
+
+---
+
+## What Happens During a File Read and Write? {.semantic-numbered}
+
+De ulike lagene blir lettere å forstå når vi følger en filoperasjon gjennom systemet. Det er viktig å skille mellom **en operasjon som kan fullføres fra en buffer eller cache**, og en operasjon som må gå helt ned til storage hardware.
+
+### Reading a File
+
+Anta at programmet bruker `fread()` for å lese data fra en fil.
+
+1. **`stdio` undersøker sin buffer.** Hvis dataene allerede finnes der, kan biblioteket returnere dem uten et nytt system call.
+2. **Biblioteket kaller `read()` ved behov.** Hvis bufferen mangler dataene, ber det kernel om å lese mer.
+3. **Kernel undersøker sin file cache.** Hvis dataene finnes i RAM, kan kernel bruke dem direkte.
+4. **Ved cache miss må kernel hente data fra storage.** File systemet finner nødvendige blocks, og de nederste I/O-lagene utfører requesten.
+5. **Dataene returneres til programmet.** Kernel gjør dataene tilgjengelige for `stdio`, som kan fylle bufferen og levere de ønskede bytene.
+
+```text
+Application calls fread()
+           │
+           ▼
+     stdio Buffer
+           │
+       Data cached?
+        /       \
+      YES        NO
+       │          │
+       │          ▼
+       │       read() System Call
+       │          │
+       │          ▼
+       │      Kernel Cache
+       │          │
+       │      Data cached?
+       │       /       \
+       │     YES        NO
+       │      │          │
+       │      │          ▼
+       │      │       SSD / HDD
+       │      │          │
+       │      └────┬─────┘
+       │           │
+       │      Copy to stdio Buffer
+       │           │
+       └─────┬─────┘
+             ▼
+      Return requested data
+```
+
+Dette viser at én logisk leseoperasjon kan fullføres på flere forskjellige nivåer. Hvis `stdio` allerede har dataene, trenger vi ikke et system call. Hvis kernel allerede har dataene, trenger vi ikke fysisk I/O. **Bare når data mangler i de relevante bufferne og cachene, må storage-enheten kontaktes.**
+
+### Writing a File
+
+Ved skriving går dataene normalt i motsatt retning, men operasjonen trenger ikke fullføres på persistent storage med en gang.
+
+1. **Application skriver data.** Med `fwrite()` kan dataene først legges i en `stdio`-buffer i user space.
+2. **Biblioteket sender data til kernel.** Dette skjer for eksempel når bufferen fylles eller programmet kaller `fflush()`.
+3. **Kernel oppdaterer cached file data.** Endrede data markeres som `dirty` dersom de fortsatt må skrives til persistent storage.
+4. **Kernel utfører write-back senere.** De dirty dataene sendes til storage, enten i bakgrunnen eller som følge av eksplisitt synkronisering.
+5. **`fsync()` kan brukes når durability kreves.** Da venter programmet på at filens nødvendige lagringsoperasjoner er fullført.
+
+```text
+Application calls fwrite()
+           │
+           ▼
+      stdio Buffer
+           │
+       fflush()
+           │
+           ▼
+      Kernel Cache
+      (Dirty Data)
+           │
+           ├── write() may have returned
+           │
+           ▼
+       Write-Back
+           │
+           ▼
+        SSD / HDD
+```
+
+Vi må derfor skille mellom tre forskjellige tidspunkt:
+
+| Tidspunkt | Hva betyr det? |
+|---|---|
+| **Library buffering completed** | `stdio` har håndtert dataene, men de kan fortsatt være i user space |
+| **`write()` completed** | Kernel har akseptert de returnerte bytene, men fysisk lagring kan gjenstå |
+| **Durable write completed** | Nødvendige endringer er synkronisert til persistent storage |
+
+**Den sentrale sammenhengen er at `stdio` buffering sparer system calls, kernel caching sparer storage accesses, write-back lar kernel utsette kostbare skriveroperasjoner, og prefetching prøver å gjøre fremtidige reads raskere.**
+
+Samtidig betyr buffering at vi må være presise om når en skriveoperasjon faktisk er fullført. Data kan være synlige for programmet lenge før de er durable på persistent storage.

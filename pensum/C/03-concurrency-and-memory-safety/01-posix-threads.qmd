@@ -1,0 +1,673 @@
+---
+title: "POSIX Threads"
+toc-depth: 3
+---
+
+## From Processes to Threads {.semantic-numbered}
+
+Hittil har vi brukt `fork()` for å opprette en ny process og `exec()` for å starte et annet program. Med en thread kan vi i stedet starte en ny execution sequence **inne i samme process**. Det betyr at vi kan la flere functions utføre arbeid concurrently uten å opprette separate address spaces.
+
+POSIX Threads, ofte kalt `pthreads`, er et standardisert API for å opprette og administrere threads i C. Vi inkluderer `<pthread.h>` og bruker GCC med `-pthread`:
+
+```bash
+gcc -std=c11 -Wall -Wextra -Werror -pedantic -pthread main.c -o main
+./main
+```
+
+`-pthread` brukes både ved compilation og linking. Flere av øvingene bruker `-lpthread`, som linker biblioteket; `-pthread` er den vanlige anbefalingen med GCC fordi den også kan sette nødvendige compiler flags.
+
+I pensumboka brukes et forenklet thread API. Vi skal bruke de tilsvarende POSIX-funksjonene:
+
+| Textbook API | POSIX API | Formål |
+|---|---|---|
+| `thread_create()` | `pthread_create()` | Opprette en thread som starter i en function |
+| `thread_join()` | `pthread_join()` | Vente på termination og eventuelt hente returverdien |
+| `thread_exit()` | `pthread_exit()` | Avslutte current thread |
+| `thread_yield()` | `sched_yield()` | Frivillig gi scheduler mulighet til å velge en annen thread |
+
+`sched_yield()` deklareres i `<sched.h>`. Yield er ikke det samme som termination, og det er ingen garanti for at en bestemt annen thread blir valgt. Det er heller ikke en synchronization mechanism.
+
+### Shared and Private State
+
+Threads i samme process deler address space. De har derfor tilgang til de samme globale variablene, allokeringene på heap og file descriptors. Hver thread har samtidig sin egen stack og sitt eget execution context, blant annet registers og program counter.
+
+```text
+One process / one virtual address space
++-------------------------------------------+
+| Code, global/static data, heap            |
+|                                           |
+|   Thread A stack       Thread B stack     |
+|   local variables      local variables    |
++-------------------------------------------+
+    A: registers/PC      B: registers/PC
+```
+
+En stack er separat i den forstand at hver thread bruker sin egen stack til function calls og lokale variabler. Den ligger likevel i samme address space. Hvis thread A sender en pointer til en lokal variabel til thread B, kan B få tilgang til den så lenge objektet fortsatt eksisterer og access er koordinert. Stack memory er altså ikke automatisk beskyttet mot andre threads.
+
+| | `fork()` | `pthread_create()` |
+|---|---|---|
+| Ny execution sequence | Ja | Ja |
+| Address space | Separat (med copy-on-write for private memory) | Delt |
+| Startpunkt | Videre fra `fork()` | Oppgitt start routine |
+| ID | `pid_t` | `pthread_t` |
+| Vente på termination | `waitpid()` | `pthread_join()` |
+| Avslutte execution sequence | `_exit()` / `exit()` | Return fra start routine / `pthread_exit()` |
+
+I Linux oppretter pthread-biblioteket normalt en kernel-schedulable thread gjennom clone-family mechanisms. Vi trenger ikke bruke `clone()` direkte. Det viktige er hva POSIX API-et garanterer, ikke de interne detaljene i libc.
+
+---
+
+## Creating a Thread with pthread_create() {.semantic-numbered}
+
+En vanlig function call kjører i den samme threaden og returnerer før caller fortsetter. `pthread_create()` starter derimot en function i en ny thread. Caller kan fortsette før den nye threaden har blitt ferdig, eller til og med før den har begynt å kjøre.
+
+Den forenklede function signature-en er:
+
+```c
+int pthread_create(pthread_t *thread,
+                   const pthread_attr_t *attr,
+                   void *(*start_routine)(void *),
+                   void *arg);
+```
+
+| Parameter | Betydning |
+|---|---|
+| `thread` | Adresse til et `pthread_t`-objekt der biblioteket lagrer thread identifier ved success |
+| `attr` | Pointer til thread attributes; `NULL` bruker default attributes |
+| `start_routine` | Function pointer til en function med signaturen `void *function(void *)` |
+| `arg` | En pointer-verdi som sendes til start routine |
+
+Returverdien er `0` ved success og et error number ved failure. Den er **ikke** thread ID-en. Vi sender derfor `&worker` for at funksjonen skal kunne lagre ID-en i variabelen `worker`.
+
+### First Thread
+
+Lagre dette som `first_thread.c`:
+
+```c
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static void *hello(void *arg)
+{
+    (void)arg;
+    puts("Hello from worker");
+    return NULL;
+}
+
+int main(void)
+{
+    pthread_t worker;
+    int rc = pthread_create(&worker, NULL, hello, NULL);
+    if (rc != 0) {
+        fprintf(stderr, "pthread_create: %s\n", strerror(rc));
+        return EXIT_FAILURE;
+    }
+
+    puts("Hello from main");
+
+    rc = pthread_join(worker, NULL);
+    if (rc != 0) {
+        fprintf(stderr, "pthread_join: %s\n", strerror(rc));
+        return EXIT_FAILURE;
+    }
+
+    puts("All done");
+    return EXIT_SUCCESS;
+}
+```
+
+```bash
+gcc -std=c11 -Wall -Wextra -Werror -pedantic -pthread first_thread.c -o first_thread
+./first_thread
+```
+
+Mulig output:
+
+```text
+Hello from main
+Hello from worker
+All done
+```
+
+De to første linjene kan komme i motsatt rekkefølge. `All done` kommer etter begge fordi main venter på worker før den siste utskriften.
+
+`hello` er navnet på funksjonen, ikke et function call. Vi sender function pointeren slik at pthread-biblioteket kan kalle `hello(arg)` i den nye threaden. `(void)arg;` markerer at argumentet bevisst ikke brukes. `NULL` som siste parameter er naturlig når worker ikke trenger input.
+
+### Error Handling
+
+Her gjelder en annen error convention enn for eksempel `open()` og `fork()`. Pthread-funksjonene i dette kapittelet returnerer error number direkte. Vi bruker derfor `strerror(rc)` fra `<string.h>` fremfor `perror()`, som leser `errno`.
+
+En vanlig feil er å skrive `if (pthread_create(...) == -1)`. Det kan føre til at programmet overser en reell feil og bruker en thread identifier som aldri ble initialisert. Sjekk alltid `rc != 0`, og join bare threads som faktisk ble opprettet.
+
+### Thread Identifiers
+
+`pthread_t` er en type som biblioteket bruker til å identifisere threads. Ikke anta at den alltid er en `int` eller at den kan printes med `%d`. På Linux med glibc kan den ofte vises som `unsigned long`, slik classroom-øvingen gjør, men det er ikke portabelt til alle POSIX-systemer.
+
+`pthread_self()` returnerer identifieren til current thread. `pthread_equal(a, b)` brukes for å sammenligne to gyldige identifiers. Til utskrift er det ofte enklere å gi hver worker en egen application-level ID, for eksempel et heltall fra `0` til `N - 1`.
+
+---
+
+## Waiting with pthread_join() {.semantic-numbered}
+
+```c
+int pthread_join(pthread_t thread, void **retval);
+```
+
+`pthread_join()` venter på at den oppgitte joinable threaden skal avsluttes. Hvis den allerede er ferdig, kan join returnere umiddelbart. `retval` er adressen til en `void *`-variabel der returverdien fra threaden skal lagres, eller `NULL` hvis vi ikke trenger den.
+
+```text
+Main                            Worker
+  | pthread_create()               |
+  |------------------------------->|
+  | continues                      | work
+  | pthread_join(worker, ...)      |
+  | waits                          | return result
+  |<-------------------------------|
+  | continues with result
+```
+
+Det er caller som eventuelt blir blocked, ikke den threaden vi venter på. `pthread_join()` sørger også for nødvendig synchronization: etter en vellykket join kan main lese resultatene som worker skrev før termination, så lenge ingen andre threads endrer dem samtidig.
+
+Default attributes oppretter en joinable thread. Den skal normalt joines én gang for å frigjøre gjenværende thread resources. Det er ikke gyldig å joine samme thread flere ganger, eller joine en detached thread. En joinable thread som er ferdig, men ikke joinet, bruker fortsatt enkelte ressurser.
+
+### Creation Order vs. Completion Order
+
+I et program med flere workers er det nyttig å skille creation order, execution order, completion order og join order. Scheduler kan la worker 2 bli ferdig før worker 0, selv om worker 0 ble opprettet først.
+
+```c
+// Conceptual fragment: each id is a separate live object.
+for (int i = 0; i < N; i++) {
+    // Check return value in a real program.
+    pthread_create(&threads[i], NULL, work, &ids[i]);
+}
+for (int i = 0; i < N; i++) {
+    pthread_join(threads[i], NULL);
+}
+```
+
+Hvis vi flytter join inn i den første løkka rett etter hver create, vil main vente på én worker før den oppretter neste. Da overlapper ikke workerne hverandre. For å utnytte concurrency oppretter vi vanligvis alle workers først og joiner dem etterpå.
+
+---
+
+## Passing Arguments to Threads {.semantic-numbered}
+
+Alle POSIX start routines har én parameter av typen `void *`. Som vi så i kapittelet om pointers, kan vi overføre adressen til et objekt av en vilkårlig object type og konvertere tilbake til riktig pointer type i mottakeren. `pthread_create()` kopierer pointer-verdien, ikke objektet den peker på.
+
+### Passing an Integer by Address
+
+```c
+static void *work(void *arg)
+{
+    const int *id = arg;
+    printf("Worker %d\n", *id);
+    return NULL;
+}
+```
+
+Kallet `pthread_create(&t, NULL, work, &id)` sender adressen til `id`. Inne i worker konverteres `void *` til `const int *`. Dereferencing med `*id` leser selve heltallsverdien. `const` betyr at funksjonen ikke skal modifisere objektet gjennom denne pointeren.
+
+En eksplisitt cast, `int id = *(int *)arg;`, er også vanlig i pensum. Den består av to operasjoner: konverter pointeren til `int *`, og hent deretter integer-verdien fra adressen.
+
+### Passing Unique Arguments to Multiple Threads
+
+Lagre dette som `thread_ids.c`:
+
+```c
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define NTHREADS 5
+
+static void *work(void *arg)
+{
+    const int *id = arg;
+    printf("Worker %d\n", *id);
+    return NULL;
+}
+
+int main(void)
+{
+    pthread_t threads[NTHREADS];
+    int ids[NTHREADS];
+    int created = 0;
+    int failed = 0;
+
+    for (int i = 0; i < NTHREADS; i++) {
+        ids[i] = i;
+        int rc = pthread_create(&threads[i], NULL, work, &ids[i]);
+        if (rc != 0) {
+            fprintf(stderr, "pthread_create: %s\n", strerror(rc));
+            failed = 1;
+            break;
+        }
+        created++;
+    }
+
+    for (int i = 0; i < created; i++) {
+        int rc = pthread_join(threads[i], NULL);
+        if (rc != 0) {
+            fprintf(stderr, "pthread_join: %s\n", strerror(rc));
+            return EXIT_FAILURE;
+        }
+    }
+
+    if (failed)
+        return EXIT_FAILURE;
+
+    puts("All workers done");
+    return EXIT_SUCCESS;
+}
+```
+
+Mulig output:
+
+```text
+Worker 0
+Worker 2
+Worker 1
+Worker 4
+Worker 3
+All workers done
+```
+
+Hver worker får adressen til sitt eget element. Main endrer ikke det elementet etter at den tilhørende threaden er startet. Arrayen ligger i `main()` og er gyldig helt til alle vellykket opprettede workers har blitt joinet.
+
+`created` brukes fordi en create kan feile etter at noen av threadene allerede har startet. Vi kan da ikke bare joine alle `NTHREADS` identifiers. Vi må vente på de threadene som faktisk ble opprettet.
+
+### Common Mistake: Passing the Loop Variable
+
+Følgende fragment er **feil** og skal ikke kjøres som et korrekt program:
+
+```c
+for (int i = 0; i < NTHREADS; i++) {
+    pthread_create(&threads[i], NULL, work, &i); // WRONG
+}
+```
+
+Alle workers får adressen til samme `i`. Main skriver til `i` mens workers potensielt leser den, noe som kan gi en data race. I tillegg slutter levetiden til `i` når løkka avsluttes. En worker som leser pointeren etter dette, kan få undefined behaviour. Problemet er altså mer alvorlig enn at alle kanskje printer samme verdi.
+
+```text
+Wrong: worker 0 --+
+       worker 1 --+--> same i (changing)
+       worker 2 --+
+
+Right: worker 0 -----> ids[0]
+       worker 1 -----> ids[1]
+       worker 2 -----> ids[2]
+```
+
+Bruk separate elementer i en array eller en separat dynamisk allokering per worker. Å legge inn `sleep()` for å forsøke å få riktig rekkefølge løser ikke problemet.
+
+---
+
+## Passing Multiple Arguments with Structs {.semantic-numbered}
+
+En worker trenger ofte mer enn ett argument. Vi kan samle dem i en struct og sende adressen til den. Labben om en threaded server gjør dette med `struct connection_params`, som inneholder både socket file descriptor og address information.
+
+I dette eksempelet skal hver worker summere sitt eget intervall. I stedet for å skrive til en felles global sum får hver worker sitt eget resultatfelt.
+
+Lagre som `parallel_sum.c`:
+
+```c
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define NTHREADS 4
+#define CHUNK 250
+
+typedef struct {
+    int first;
+    int last;
+    long result;
+} SumTask;
+
+static void *sum_range(void *arg)
+{
+    SumTask *task = arg;
+    long sum = 0;
+    for (int i = task->first; i <= task->last; i++) {
+        sum += i;
+    }
+    task->result = sum;
+    return NULL;
+}
+
+int main(void)
+{
+    pthread_t threads[NTHREADS];
+    SumTask tasks[NTHREADS];
+    int created = 0;
+
+    for (int i = 0; i < NTHREADS; i++) {
+        tasks[i] = (SumTask){
+            .first = i * CHUNK + 1,
+            .last = (i + 1) * CHUNK,
+            .result = 0
+        };
+        int rc = pthread_create(&threads[i], NULL, sum_range, &tasks[i]);
+        if (rc != 0) {
+            fprintf(stderr, "pthread_create: %s\n", strerror(rc));
+            break;
+        }
+        created++;
+    }
+
+    long total = 0;
+    for (int i = 0; i < created; i++) {
+        int rc = pthread_join(threads[i], NULL);
+        if (rc != 0) {
+            fprintf(stderr, "pthread_join: %s\n", strerror(rc));
+            return EXIT_FAILURE;
+        }
+        printf("%d-%d: %ld\n", tasks[i].first, tasks[i].last,
+               tasks[i].result);
+        total += tasks[i].result;
+    }
+
+    if (created != NTHREADS)
+        return EXIT_FAILURE;
+
+    printf("Total: %ld\n", total);
+    return EXIT_SUCCESS;
+}
+```
+
+Forventet output:
+
+```text
+1-250: 31375
+251-500: 93875
+501-750: 156375
+751-1000: 218875
+Total: 500500
+```
+
+`SumTask` er en type alias for structen. `tasks[i] = (SumTask){...};` bruker en compound literal til å initialisere et helt struct-objekt. Hver worker får sin egen `SumTask` og skriver til `task->result`, som tilsvarer `(*task).result`.
+
+Her er `result` ikke en global variabel som alle oppdaterer. Hver worker skriver til et forskjellig objekt, og main leser først når den aktuelle worker er ferdig. Derfor trenger vi ingen mutex for dette designet. Dette er ofte en enklere måte å dele opp beregninger på enn å la alle endre samme variabel. I neste kapittel ser vi hva vi må gjøre når flere workers faktisk trenger å skrive til felles state.
+
+### Lifetime and Ownership
+
+Hvis main har en array som eksisterer frem til alle joins er ferdige, fungerer det godt å sende pointers til array-elementene. Hvis en function starter en thread og returnerer før threaden er ferdig, kan pointere til functionens lokale variabler bli ugyldige.
+
+Et alternativ er å bruke heap memory. Da må vi avtale hvem som skal frigjøre objektet. I server-labben allokerer main en struct for hver connection, og worker tar ansvar for å frigjøre den. Hvis `pthread_create()` feiler, må main fortsatt frigjøre structen selv, fordi ingen worker ble startet. Labkommentaren som sier at argumentet må ligge på stack er en skrivefeil; allokeringen gjøres på heap nettopp for å unngå at lokal storage forsvinner for tidlig.
+
+---
+
+## Returning Values from Threads {.semantic-numbered}
+
+En POSIX start routine returnerer en `void *`. Returverdien kan for eksempel være `NULL`, adressen til et eksisterende resultatobjekt eller en pointer til et objekt allokert på heap. Dette er en pointer-verdi, ikke en integer exit status slik en process har.
+
+### Returning a Heap-Allocated Result
+
+En variant av H2023, oppgave 11, er å la én worker beregne summen av heltallene fra 1 til 1000 og returnere resultatet gjennom `pthread_join()`.
+
+Lagre som `thread_result.c`:
+
+```c
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static void *calculate_sum(void *arg)
+{
+    (void)arg;
+    long *result = malloc(sizeof *result);
+    if (result == NULL)
+        return NULL;
+
+    *result = 0;
+    for (int i = 1; i <= 1000; i++) {
+        *result += i;
+    }
+    return result;
+}
+
+int main(void)
+{
+    pthread_t worker;
+    int rc = pthread_create(&worker, NULL, calculate_sum, NULL);
+    if (rc != 0) {
+        fprintf(stderr, "pthread_create: %s\n", strerror(rc));
+        return EXIT_FAILURE;
+    }
+
+    void *retval = NULL;
+    rc = pthread_join(worker, &retval);
+    if (rc != 0) {
+        fprintf(stderr, "pthread_join: %s\n", strerror(rc));
+        return EXIT_FAILURE;
+    }
+    if (retval == NULL) {
+        fputs("Worker failed to allocate result\n", stderr);
+        return EXIT_FAILURE;
+    }
+
+    long *result = retval;
+    printf("Sum: %ld\n", *result);
+    free(result);
+    return EXIT_SUCCESS;
+}
+```
+
+Forventet output:
+
+```text
+Sum: 500500
+```
+
+Worker allokerer et `long`-objekt på heap, skriver summen og returnerer pointeren til objektet. Når worker avsluttes, forsvinner dens lokale variabler, men heap-allokeringen eksisterer fortsatt. Main bruker `pthread_join(worker, &retval)` til å hente pointer-verdien, konverterer den tilbake til `long *`, leser resultatet og frigjør allokeringen.
+
+```text
+Worker                              Main
+long *result                        void *retval
+     |                                   ^
+     v                                   | pthread_join(..., &retval)
+Heap [500500] <-- returned pointer ------+
+                                         |
+                                    read, then free
+```
+
+### Returning an Existing Object
+
+Vi kan også unngå `malloc()` ved å sende adressen til et resultatobjekt som caller eier. Worker kan skrive til objektet og returnere samme pointer. Da skal main ikke bruke `free()` på resultatet dersom det er en lokal variabel eller et element i en lokal array.
+
+```c
+// Fragment: worker receives a pointer to a live long object.
+static void *calculate(void *arg)
+{
+    long *result = arg;
+    *result = 42;
+    return result;
+}
+```
+
+Dette passer spesielt godt når main alltid joiner worker før det lokale objektet går ut av scope.
+
+### pthread_exit() vs. return
+
+I start routine har `return result;` samme grunnleggende effekt som `pthread_exit(result);`: current thread avsluttes, og pointer-verdien kan hentes av en joiner. `pthread_exit()` kan også kalles fra en annen function i worker og avslutter da hele current thread, ikke bare funksjonen.
+
+| Operation | Effekt |
+|---|---|
+| `return` fra en vanlig function | Returnerer til caller i samme thread |
+| `return` fra workerens start routine | Avslutter worker |
+| `pthread_exit(retval)` | Avslutter current thread |
+| `exit(status)` eller return fra `main()` | Avslutter hele process-en, inkludert andre threads |
+
+`pthread_exit(NULL)` i main thread kan la andre threads fortsette, men da må argumenter og resultatobjekter fortsatt ha gyldig lifetime. I vanlig eksamenskode er det bedre å joine workers før `main()` returnerer.
+
+### Common Mistakes with Return Values
+
+Følgende fragmenter er feil og er kun med for kodeanalyse:
+
+```c
+// WRONG: local object ceases to exist when the worker terminates.
+long result = 42;
+return &result;
+```
+
+```c
+// WRONG: pthread_join needs a pointer to a void * object.
+int result;
+pthread_join(worker, (void **)&result);
+```
+
+I det siste eksempelet forventer `pthread_join()` å kunne lagre en pointer-verdi i et `void *`-objekt. En cast endrer ikke typen eller størrelsen på den opprinnelige `int`-variabelen. På en typisk 64-bit Linux-maskin kan en pointer være 8 bytes, mens `int` er 4 bytes; join kan dermed skrive utenfor variabelen. Bruk `void *retval` og `&retval`.
+
+Noen eldre pensumeksempler bruker integer-to-pointer casts for å overføre små heltall uten en allokering. Dette er en annen mekanisme enn å sende adressen til et faktisk integer-objekt. Integer-to-pointer conversions er implementation-defined, og en slik verdi skal ikke derefereres. `intptr_t` fra `<stdint.h>` brukes noen ganger som mellomtype på plattformer som støtter det, men er ikke en generell garanti for at alle integers kan overføres portabelt på denne måten. For vanlig C-kode i dette faget anbefales ekte objektpointers eller separate resultatfelt.
+
+---
+
+## Sharing Memory Between Threads {.semantic-numbered}
+
+Det er ikke nødvendig med en explicit memory mapping for å dele data mellom threads i samme process. En global variabel, en heap-allokering eller et eksisterende objekt som vi sender adressen til, kan nås fra flere threads.
+
+Lagre som `shared_state.c`. Her starter main én worker som endrer en global variabel. Main leser først variabelen etter join.
+
+```c
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int shared = 10;
+
+static void *update(void *arg)
+{
+    (void)arg;
+    shared += 5;
+    return NULL;
+}
+
+int main(void)
+{
+    pthread_t worker;
+    printf("Before: %d\n", shared);
+
+    int rc = pthread_create(&worker, NULL, update, NULL);
+    if (rc != 0) {
+        fprintf(stderr, "pthread_create: %s\n", strerror(rc));
+        return EXIT_FAILURE;
+    }
+
+    rc = pthread_join(worker, NULL);
+    if (rc != 0) {
+        fprintf(stderr, "pthread_join: %s\n", strerror(rc));
+        return EXIT_FAILURE;
+    }
+
+    printf("After: %d\n", shared);
+    return EXIT_SUCCESS;
+}
+```
+
+Forventet output:
+
+```text
+Before: 10
+After: 15
+```
+
+Main og worker refererer til samme `shared`. Tilgangen er koordinert: main leser før create og etter join, mens worker skriver mellom disse. Hvis vi oppretter to workers som begge gjør `shared += 5` samtidig, oppstår en data race uten annen synchronization. Join på slutten hindrer ikke dette, fordi join ikke beskytter de to workerne mot hverandre mens de kjører.
+
+En data race i C gir undefined behaviour. Et lost update er én intuitiv forklaring på hva som kan gå galt, men vi kan ikke garantere et bestemt sett med mulige sluttverdier. `volatile` gjør heller ikke `shared++` atomic eller thread-safe. Mutexes, semaphores og condition variables behandles i neste kapittel.
+
+---
+
+## Concurrency, Parallelism and Performance {.semantic-numbered}
+
+Concurrency betyr at flere execution sequences kan gjøre fremgang i overlappende tidsperioder. Parallelism betyr at flere faktisk kjører samtidig, for eksempel på forskjellige CPU cores. Et pthread-program kan være concurrent også når bare én core er tilgjengelig.
+
+Classroom-øvingen `parallel.c` bruker to workers til å utføre hver sin beregning. Dette viser et viktig skille mellom å kalle en function direkte og å starte den som en thread:
+
+```text
+Serial:    [Work A][Work B]
+Parallel:  [Work A]
+           [Work B]
+```
+
+Når to workers har uavhengige resultater, kan vi ofte redusere wall-clock time ved å fordele arbeidet. Thread creation, scheduling, synchronization og cache effects gir overhead. Små beregninger kan derfor bli tregere når de deles opp i threads.
+
+På Linux kan vi bruke `time` til å observere `real`, `user` og `sys`:
+
+| Metric | Meaning |
+|---|---|
+| `real` | Wall-clock time fra start til slutt |
+| `user` | Samlet CPU time i user mode |
+| `sys` | Samlet CPU time i kernel mode |
+
+Ved ekte parallelism kan `user` være større enn `real`. Hvis to cores bruker omtrent ett sekund hver samtidig, kan `user` bli omtrent to sekunder mens `real` blir omtrent ett sekund. Ved en rent sequential, CPU-bound beregning på én core er `user` normalt ikke dobbelt så stor som `real`.
+
+I classroom-øvingen kjøres serial- og parallel-fasen etter hverandre i samme program, så `time ./parallel` måler summen av begge fasene. For en reell sammenligning må vi time fasene separat. En compiler med optimization kan også forenkle en løkke som bare øker en variabel til én enkelt addisjon. Derfor er en enkel counting loop ikke nødvendigvis en god benchmark for thread speedup.
+
+### Observing Threads on Linux
+
+Med `strace` kan vi se hvordan pthread-biblioteket benytter kernelens interfaces:
+
+```bash
+strace -f -e trace=clone,clone3,futex,write ./first_thread
+```
+
+`-f` følger også nye execution contexts. På moderne Linux kan `pthread_create()` benytte `clone3()` eller `clone()`, og en blocking join kan involvere en futex. Den konkrete trace varierer mellom libc-versjoner og kernel. En join som ikke trenger å vente, trenger ikke nødvendigvis utføre en blocking system call.
+
+For dokumentasjon:
+
+```bash
+man 3 pthread_create
+man 3 pthread_join
+man 3 pthread_exit
+man 3 pthread_self
+man 3 pthread_detach
+man 2 sched_yield
+```
+
+---
+
+## Detached Threads {.semantic-numbered}
+
+Ikke alle threads trenger en joiner. En detached thread får sine gjenværende thread resources frigjort automatisk når den terminerer. Vi kan opprette en slik thread med attributes, eller detach en gyldig joinable thread med `pthread_detach(thread)`.
+
+Dette kan være nyttig i en server der hver connection håndteres separat og main ikke trenger workerens returverdi. Det betyr likevel ikke at heap memory som worker bruker, automatisk blir frigjort. Worker må fortsatt håndtere egne allokeringer og andre ressurser. En detached thread kan heller ikke joines senere, og det er ikke nok å detach en thread for å sikre at process-en lever lenge nok til at den blir ferdig.
+
+Dette er supplerende POSIX-kunnskap. I en vanlig eksamensoppgave der main skal vente på et resultat, brukes joinable threads og `pthread_join()`.
+
+---
+
+## Exam Relevance {.semantic-numbered}
+
+::: {.callout-important .semantic-exam title="Viktig til eksamen"}
+Studieguiden krever at vi kan lese, forstå og skrive enkle C-programmer med pthread-funksjonene fra faget. H2023, oppgave 11 (10 poeng), tester en worker som beregner en sum og returnerer resultatet. H2024, oppgave 23 (16 poeng), tester utfylling av kode som oppretter fem threads og henter returverdiene. H2023, oppgave 14, og Quiz 04, spørsmål 6, tester forståelsen av function pointeren til start routine.
+:::
+
+**Du bør kunne selvstendig:** deklarere en `pthread_t`, skrive en start routine med `void *` som parameter og returtype, bruke `pthread_create()` og `pthread_join()`, gi worker argumenter gjennom gyldige pointers, bruke separate create- og join-løkker, og forklare hvilke deler av programoutput som er garantert og hvilke som avhenger av scheduling. Du bør også kunne forklare forskjellen mellom thread termination og process termination, samt hvordan main henter en worker sitt resultat.
+
+**Du bør kunne lese og forstå:** structs med flere argumenter, heap-allokerte resultater med tydelig ownership, thread attributes, detached threads og Linux-implementasjonens forbindelse til `clone()` og `futex`. Detaljer om attributes og detached threads er supplerende stoff, ikke dokumenterte krav om selvstendig implementering i eksamenssettene som er brukt her.
+
+### Notes on the Provided Solutions
+
+Løsningsforslaget til H2023, oppgave 11, bruker `pthread_exit((void *)sum)` og `pthread_join(thread, (void **)&result)` der `result` er `int`. Sistnevnte er ikke korrekt bruk av POSIX API-et. Kapittelets `thread_result.c` demonstrerer en korrekt variant av samme faglige mønster. Oppgaveteksten godtar pseudokode, men i et faktisk C-program må pointer-typene være riktige.
+
+H2024, oppgave 23, bruker pointer-verdier som argumenter til `%d`. `%d` forventer en `int`, ikke en pointer. Det er en format mismatch og gir undefined behaviour. Den faglige kjernen i oppgaven er likevel riktig: opprett threads, gi dem en start routine, avslutt hver worker og join dem med en `void *`-returverdi. OBL2, §2, har også ikke-portabel arithmetic på `void *` og en uklar cast i join. Bruk typede objekter i egen kode.
+
+Classroom-øvingen `forkVsThread.c` oppdaterer en global variabel fra to workers uten synchronization. Den viser hvorfor threads trenger synchronization, men er ikke et eksempel på et korrekt data-race-fritt program. Vårt `shared_state.c` bruker én worker for å demonstrere delt memory uten en data race. I neste kapittel utvider vi dette til flere workers med locks.
+
+### Sources
+
+- `C Programming Exam Study Guide.rtf`: correct use of `pthread_*` functions og nødvendig C-syntaks.
+- `pensum-idatt2202-clean.txt`: `04-concurency-threads/03-simple-thread-api.qmd`, `04-thread-data-structures.qmd`, `05-thread-life-cycle.qmd` og `07-concurrency-and-threads-practical.qmd`.
+- `threading-exercises-1.pdf`: §1.1 (basic threads), §1.2 (parallelisation) og §2 (clone and fork).
+- `02-kernel_threads_processes-solution.pdf`: §2, C program with POSIX threads.
+- `lab-øvinger-idatt2202.pdf`: threaded server, `struct connection_params` og `handle_connection()`.
+- `Operativsystemer_alle_quizer_oppdatert.pdf`: Quiz 04, særlig spørsmål 5–6.
+- `exam-h2023-solutions.pdf.pdf`: oppgave 11, 12 og 14.
+- `idatt2202-exam-h2024-solutions.pdf.pdf`: oppgave 23.
+
+Kodeeksemplene er egenproduserte demonstrasjoner og tilpassede varianter av mønstrene i kildene. POSIX-detaljer om error handling, lifetime, memory synchronization og detached threads er supplerende forklaringer. Mutexes, condition variables og semaphores kommer i neste kapittel.

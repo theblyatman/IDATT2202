@@ -1,0 +1,745 @@
+
+---
+title: "Directory Implementation"
+toc-depth: 3
+---
+
+## How Directories Are Implemented {.semantic-numbered}
+
+Et program bruker filenames og paths for å finne filer, men filesystemet må ha en måte å koble disse navnene til filene som faktisk finnes på storage. Dette gjøres gjennom **directories**, som lagrer informasjon om hvilke navn som tilhører hvilke filer.
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+`Directory` — En spesialisert fil som inneholder **mappings fra filenames til file numbers**. Et file number identifiserer en fil internt i filesystemet, mens filename er navnet programmet bruker for å finne den.
+:::
+
+I et inode-basert filesystem som FFS kalles file number vanligvis et `inumber` eller `inode number`. Dette nummeret brukes til å finne filens inode, som inneholder metadata og informasjon om hvor filens data blocks ligger.
+
+```text
+          Directory
+              │
+       Filename → File Number
+              │
+              ▼
+         File Metadata
+              │
+              ▼
+           File Data
+```
+
+### Directories Are Files
+
+En directory lagres vanligvis som en **spesiell fil med directory entries**. Hver entry kobler et navn til et file number.
+
+Anta at directory-en `/home/tom` inneholder følgende entries:
+
+```text
+Directory: /home/tom
+
+Filename       File Number
+--------------------------
+music              320
+work               219
+foo.txt            871
+```
+
+Hvis kernel skal finne `foo.txt`, undersøker den directory-ens innhold og finner entryen med dette navnet. Entryen forteller at filen har `file number 871`.
+
+Filesystemet kan deretter bruke nummeret til å finne filens metadata. Det trenger ikke søke gjennom alle diskens data blocks etter navnet `foo.txt`.
+
+**Det viktige er at directory-en lagrer koblingen mellom navn og fil, ikke nødvendigvis metadata eller dataene til selve filen.**
+
+Directories er filer i den forstand at innholdet deres lagres i filesystemets data blocks. Men de kan ikke behandles helt som vanlige tekstfiler. Innholdet har et bestemt format som kernel må kunne tolke for å finne, opprette og fjerne directory entries.
+
+### The Special Entries `.` and `..`
+
+Tradisjonelle Unix-directories har også to spesielle entries:
+
+- `.` — Refererer til directory-en selv.
+- `..` — Refererer til directory-ens parent directory.
+
+For eksempel kan directory-en `/home/tom` være representert slik:
+
+```text
+Directory: /home/tom
+
+Filename       File Number
+--------------------------
+.                  830
+..                 158
+music              320
+work               219
+foo.txt            871
+```
+
+Her har `/home/tom` file number `830`, mens dens parent directory `/home` har file number `158`.
+
+Dette gjør at en path som `../work` kan tolkes ved først å gå til parent directory og deretter slå opp `work` der.
+
+Root directory er et spesialtilfelle. Den har ingen parent over seg i samme namespace, så `..` fra root fører normalt tilbake til root.
+
+---
+
+## Hierarchical Path Lookup {.semantic-numbered}
+
+En directory kan inneholde både vanlige filer og andre directories. Dette gjør det mulig å organisere filer i et hierarki. Men det skaper også et spørsmål: **Hvordan finner kernel en directory hvis også den er lagret som en fil?**
+
+Løsningen er å bruke directory entries på hvert nivå i hierarkiet. Kernel starter fra en kjent directory og følger navnene i pathen ett om gangen.
+
+### Recursive Filename Lookup
+
+Anta at et program vil åpne:
+
+```text
+/home/tom/foo.txt
+```
+
+I et tradisjonelt FFS-filesystem har root directory et på forhånd kjent inode number, typisk `2`. Dette gir kernel et fast utgangspunkt for path lookup. Andre filesystems kan bruke andre root identifiers.
+
+Vi bruker følgende directory-struktur:
+
+```text
+File 2: Root Directory (/)
+--------------------------
+home       → 158
+
+File 158: /home
+--------------------------
+tom        → 830
+
+File 830: /home/tom
+--------------------------
+foo.txt    → 871
+```
+
+Når kernel skal finne `/home/tom/foo.txt`, skjer følgende:
+
+1. **Start at root:** Siden pathen begynner med `/`, starter kernel i root directory. Den kjenner root directory sitt file number.
+2. **Find `home`:** Kernel undersøker root directory og finner entryen `home → 158`.
+3. **Find `tom`:** Kernel finner directory-en med file number `158` og slår opp navnet `tom`. Resultatet er `830`.
+4. **Find `foo.txt`:** Kernel undersøker directory-en med file number `830` og finner `foo.txt → 871`.
+5. **Resolve the file:** Kernel har nå filens file number og kan bruke det til å finne filens metadata.
+
+```text
+Path: /home/tom/foo.txt
+
+       Root Directory
+           File 2
+              │
+          "home"
+              ▼
+        Directory /home
+           File 158
+              │
+           "tom"
+              ▼
+       Directory /home/tom
+           File 830
+              │
+         "foo.txt"
+              ▼
+         File 871
+```
+
+**Kernel finner altså ikke hele pathen i ett enkelt oppslag.** Den bruker resultatet fra én directory til å finne neste directory, helt til den når filen.
+
+Dette kalles `Recursive Filename Lookup`, fordi samme grunnleggende oppslagsmekanisme brukes på hvert nivå i pathen.
+
+En `relative path` fungerer på samme måte, men starter fra processens `current working directory` i stedet for root directory.
+
+### Directory Permissions During Lookup
+
+Kernel må også kontrollere at processen har tillatelse til å traversere directory-ene i pathen.
+
+I Unix har directory permissions følgende betydning:
+
+| Permission | Betydning for en directory |
+|---|---|
+| `r` (read) | Tillater å liste directory-ens entries |
+| `w` (write) | Tillater endring av entries, normalt sammen med `x` |
+| `x` (execute/search) | Tillater å søke gjennom directory-en ved path lookup |
+
+For å åpne `/home/tom/foo.txt` må processen normalt ha **search permission (`x`) på directory-ene den går gjennom**.
+
+Det betyr at en process kan ha read permission på `foo.txt`, men likevel ikke kunne åpne filen hvis den mangler search permission på `/home` eller `/home/tom`.
+
+### Why Path Lookup Does Not Always Require Disk I/O
+
+Hver directory lookup trenger informasjon om en directory og dens entries. Hvis kernel måtte lese disse fra storage for hver filoperasjon, kunne selv det å åpne en liten fil kreve mange disk accesses.
+
+Derfor kan kernel beholde nylig brukte directory entries og metadata i RAM. Hvis et program åpner flere filer i `/home/tom`, kan senere oppslag gjenbruke informasjon som allerede er cached.
+
+```text
+First Lookup:
+
+Root → home → tom → foo.txt
+        │      │
+        └──────┴── Directory information cached
+
+
+Later Lookup:
+
+Root → home → tom → bar.txt
+        │      │
+        └──────┴── Reuse cached information
+```
+
+Dette bygger på `locality`: Når et program bruker én fil i en directory, er det ofte sannsynlig at det snart bruker andre filer i samme directory.
+
+**Caching kan derfor redusere antallet fysiske storage accesses**, selv om kernel fortsatt må finne riktig fil og kontrollere relevant tilgang.
+
+Den fullstendige prosessen fra pathname til filens data blocks gjennomgås i `14-file-and-directory-access.qmd`.
+
+---
+
+## Directory Operations and Consistency {.semantic-numbered}
+
+Selv om directories er filer, kan programmer normalt ikke endre directory entries gjennom vilkårlige `write()`-operasjoner. Kernel må kontrollere endringene fordi directory-innholdet brukes til å finne og administrere andre filer.
+
+Hvis et program kunne skrive tilfeldige bytes direkte til en directory, kunne det for eksempel overskrive et file number eller ødelegge strukturen som beskriver directory entries. Da kunne kernel miste muligheten til å finne filene.
+
+### Why Directories Need Special Operations
+
+Filesystemet må beskytte flere viktige sammenhenger:
+
+- En gyldig directory entry skal referere til en eksisterende fil.
+- Et nytt filename må knyttes til riktig file identity.
+- Når et navn fjernes, må filesystemet oppdatere informasjonen om referanser til filen.
+- En directory må fortsatt ha et format som kernel kan lese og oppdatere.
+
+Derfor tilbyr Unix egne operasjoner for å endre directories:
+
+| Operation | Effekt på directory-strukturen |
+|---|---|
+| `open(..., O_CREAT, ...)` | Kan opprette en ny fil og directory entry |
+| `mkdir()` | Oppretter en ny directory og entry i parent directory |
+| `link()` | Oppretter en ekstra directory entry til en eksisterende fil |
+| `unlink()` | Fjerner en directory entry |
+| `rmdir()` | Fjerner en tom directory |
+| `rename()` | Flytter eller endrer navnet på en entry |
+
+Anta at et program oppretter `notes.txt`:
+
+```c
+int fd = open("notes.txt", O_CREAT | O_WRONLY, 0644);
+```
+
+Hvis filen ikke finnes og opprettelsen lykkes, må filesystemet opprette nødvendig file metadata og registrere navnet i den aktuelle directory-en.
+
+```text
+Create notes.txt
+        │
+        ▼
+Create file metadata
+        │
+        ▼
+Assign file number
+        │
+        ▼
+Add directory entry
+"notes.txt" → file number
+```
+
+Kernel må sørge for at disse strukturene blir oppdatert korrekt. Dette er også grunnen til at opprettelse og sletting ikke bare er vanlige operasjoner på bytes i en fil.
+
+### Reading Directory Contents
+
+Programmer må derimot kunne lese directory-innholdet for å finne ut hvilke filer som finnes, for eksempel når `ls` skal vise en directory.
+
+Den konseptuelle modellen er at directory-innholdet kan leses som data. På Linux bruker programmer normalt bibliotekfunksjonene `opendir()` og `readdir()` for å hente directory entries. Disse kan bruke et eget system call, som `getdents64()`, under panseret.
+
+Et vanlig `read()`-kall direkte på en directory descriptor fungerer derimot ikke som lesing av en regular file på Linux; det kan feile med `EISDIR`.
+
+Et enkelt eksempel i C:
+
+```c
+#include <dirent.h>
+#include <stdio.h>
+
+int main(void) {
+    DIR *dir = opendir(".");
+
+    if (dir == NULL) {
+        perror("opendir");
+        return 1;
+    }
+
+    struct dirent *entry;
+
+    while ((entry = readdir(dir)) != NULL) {
+        printf("%s\n", entry->d_name);
+    }
+
+    closedir(dir);
+    return 0;
+}
+```
+
+`opendir(".")` åpner current directory, og `readdir()` returnerer entries én etter én. `d_name` er navnet til den aktuelle entryen. Til slutt frigjør `closedir()` ressursene som biblioteket bruker. For fullstendig feilhåndtering bør programmet også kontrollere om `readdir()` stoppet på grunn av en feil.
+
+**Forskjellen er at programmer kan få tilgang til navnene i en directory, men ikke fritt endre directory-ens interne format.**
+
+---
+
+## Directory Layout: Linear Lists {.semantic-numbered}
+
+Når kernel skal slå opp et filename, må den finne riktig directory entry. Hvordan dette gjøres, avhenger av hvordan directory-innholdet er organisert.
+
+En enkel løsning er å lagre entries som en **linear list**. Hver entry inneholder et filename og tilhørende file number.
+
+### Linear Search
+
+Anta at en directory inneholder:
+
+```text
+Directory File
+
+┌───────────┬──────────────┐
+│ Filename  │ File Number  │
+├───────────┼──────────────┤
+│ .         │ 830          │
+│ ..        │ 158          │
+│ music     │ 320          │
+│ work      │ 219          │
+│ foo.txt   │ 871          │
+└───────────┴──────────────┘
+```
+
+Hvis kernel skal finne `foo.txt`, kan den undersøke entries i rekkefølge:
+
+```text
+Search for "foo.txt"
+
+"."      → Not found
+".."     → Not found
+"music"  → Not found
+"work"   → Not found
+"foo.txt"→ Found: File 871
+```
+
+Dette kalles `Linear Search`, fordi kernel undersøker entries etter tur frem til riktig navn blir funnet.
+
+Fordelen er at strukturen er enkel å implementere og oppdatere. For en directory med bare noen få filer er søkekostnaden ofte liten.
+
+Ulempen er at **antallet entries som må undersøkes, øker med directory-ens størrelse**. I verste fall må alle entries undersøkes før kernel finner riktig navn eller kan fastslå at det ikke finnes.
+
+Med `n` directory entries har linear search derfor en søkekostnad på `O(n)`.
+
+### Directory Entries and Free Space
+
+En directory file trenger ikke alltid inneholde en kompakt tabell uten ledig plass. Filer kan bli opprettet og slettet, og filenames kan ha forskjellig lengde.
+
+En directory kan derfor inneholde både aktive entries og plass som kan brukes til fremtidige entries.
+
+```text
+Directory File
+
+┌─────┬─────┬───────┬──────┬───────┬──────────┐
+│  .  │ ..  │ music │ work │ FREE  │ foo.txt  │
+└─────┴─────┴───────┴──────┴───────┴──────────┘
+```
+
+En vanlig implementasjon bruker records med forskjellig lengde. Hver record inneholder blant annet filename, file number og informasjon om hvor neste record begynner.
+
+Når en fil slettes, kan filesystemet markere plassen som ledig eller slå den sammen med en annen record. En ny directory entry kan senere bruke ledig plass som allerede finnes i directory-filen.
+
+En tidlig implementasjon av Linux ext2 lagret directory entries i en slik lineær struktur.
+
+**Linear lists fungerer godt for små directories, men kan bli trege når en directory inneholder tusenvis av filer.** For å forbedre lookup performance kan filesystemet bruke hashing eller tree-based indexing.
+
+---
+
+## Large Directories: Hash Lookups and B+Trees {.semantic-numbered}
+
+Når en directory inneholder mange entries, blir det ineffektivt å undersøke alle navnene hver gang et program åpner en fil. Derfor kan filesystemet organisere directory-innholdet med en index structure som gjør det mulig å finne riktig entry raskere.
+
+To sentrale mekanismer er **hashing** og **B-trees/B+trees**.
+
+### Hash-Based Directory Lookups
+
+`Hash Function` — En funksjon som beregner en numerisk verdi fra et filename. Denne verdien kalles en `hash` og kan brukes som oppslagsnøkkel.
+
+Anta at filesystemet skal finne `foo.txt`. Det kan først beregne hashverdien til navnet og deretter bruke den til å finne hvor entryen bør ligge.
+
+```text
+Filename: "foo.txt"
+         │
+         ▼
+    Hash Function
+         │
+         ▼
+     Hash Value
+         │
+         ▼
+   Directory Index
+         │
+         ▼
+ Entry: foo.txt → 871
+```
+
+En hash gjør det mulig å bruke en effektiv index i stedet for å sammenligne filename med alle directory entries.
+
+Men forskjellige filenames kan få samme hashverdi. Dette kalles en `hash collision`. Derfor må filesystemet fremdeles kontrollere det faktiske navnet når det finner en mulig match.
+
+**Hashing hjelper filesystemet å finne hvor det bør lete, men hashverdien alene er ikke nødvendigvis nok til å identifisere filen.**
+
+### B-Trees and B+Trees
+
+`B-Tree` — En balansert tree structure der hver node kan inneholde flere keys og pointers til child nodes. Strukturen er egnet for storage fordi én node kan organisere mange entries og dermed redusere hvor mange oppslag som trengs.
+
+`B+Tree` — En variant der internal nodes hovedsakelig brukes til å styre søket, mens leaf nodes inneholder oppslagsinformasjonen som leder til de faktiske records.
+
+En directory kan bruke et B+tree der **hashverdier fra filenames brukes som keys**.
+
+```text
+                 B+Tree Root
+                ┌────────────┐
+                │  20  |  50 │
+                └──┬────┬──┬──┘
+                   │    │  │
+              ┌────┘    │  └─────┐
+              ▼         ▼        ▼
+          Child A    Child B   Child C
+              │         │        │
+              ▼         ▼        ▼
+            Leaf      Leaf     Leaf
+              │
+              ▼
+       Directory Entry
+       "foo.txt" → 871
+```
+
+Når filesystemet skal finne et filename, kan det følge denne rekkefølgen:
+
+1. Beregn hashverdien til filename.
+2. Start i B+tree sin root node.
+3. Sammenlign hashverdien med keys i noden og følg riktig child pointer.
+4. Fortsett gjennom eventuelle internal nodes til en leaf node.
+5. Bruk informasjonen i leaf node til å finne den aktuelle directory entryen.
+6. Kontroller at filename stemmer, og hent file number.
+
+B+tree gjør at kernel kan **velge riktig del av directory-en ved hvert nivå**, i stedet for å lese alle entries fra starten.
+
+Et balansert tre gir en søkekostnad som vokser omtrent logaritmisk med antallet entries. Fordi en B+tree-node kan ha mange children, kan treet også være relativt grunt selv for store directories.
+
+### How a B+Tree Is Stored in a Directory File
+
+B+tree er ikke nødvendigvis lagret som separate vanlige filer. Filesystemet kan lagre både directory entries og index nodes **inne i samme directory file**, på forskjellige offsets.
+
+```text
+Directory File
+┌──────────────────────────────────────────────┐
+│ Directory Entries                            │
+├──────────────────────────────────────────────┤
+│ B+Tree Root                                  │
+├──────────────────────────────────────────────┤
+│ Internal Nodes                               │
+├──────────────────────────────────────────────┤
+│ Leaf Nodes                                   │
+└──────────────────────────────────────────────┘
+```
+
+Filesystemet kjenner hvor root node ligger i directory-filen. Derfra kan det følge pointers til internal nodes og leaf nodes. Disse pointers kan være offsets innenfor directory-filen.
+
+Leaf node kan deretter peke til en directory entry som inneholder det faktiske filename og file number.
+
+Denne typen organisering brukes blant annet i XFS. Andre filesystems kan bruke lignende tree-based structures eller hash-indekser. NTFS og ZFS er også eksempler på filesystems som bruker mer avanserte directory structures enn en enkel linear list.
+
+### Linear Search vs. Indexed Lookup
+
+| Egenskap | Linear List | Hash / Tree-Based Index |
+|---|---|---|
+| **Organization** | Entries lagres etter hverandre | Entries organiseres med en index |
+| **Lookup** | Undersøk entries én etter én | Finn relevant del gjennom hash eller tree |
+| **Small Directories** | Enkel og effektiv | Mer struktur enn det alltid er behov for |
+| **Large Directories** | Kan kreve mange sammenligninger | Mer effektiv lookup |
+| **Metadata Overhead** | Lite ekstra index-data | Krever ekstra index structures |
+
+Det finnes altså en avveining mellom enkelhet og lookup performance. En linear list kan være tilstrekkelig for små directories, mens store directories får større fordel av en index.
+
+**Poenget er at directory implementation påvirker hvor raskt filesystemet finner filen, før det i det hele tatt begynner å finne filens data blocks.**
+
+---
+
+## Hard Links and Symbolic Links {.semantic-numbered}
+
+En directory entry kobler et filename til en underliggende fil. Dette gjør det mulig at **flere forskjellige navn refererer til samme fil**, uten at dataene må kopieres.
+
+Unix bruker hovedsakelig to typer links: `hard links` og `symbolic links`.
+
+### Hard Links: Multiple Names for the Same File
+
+[Hard Link]{.term} — En ekstra directory entry som **refererer direkte til samme file number som en annen entry**.
+
+Anta at vi har en fil med file number `871`. Vi kan opprette to navn som begge refererer til denne filen.
+
+```text
+Directory Entries
+
+"foo.txt" ──┐
+            ├────► File 871 ────► File Data
+"bar.txt" ──┘
+```
+
+Begge navnene er likeverdige. De refererer til samme underliggende file identity og deler derfor filens data og metadata.
+
+Hvis programmet endrer innholdet gjennom `foo.txt`, vil endringen også være synlig gjennom `bar.txt`.
+
+I Unix kan vi opprette en hard link med `ln`:
+
+```bash
+ln foo.txt bar.txt
+ls -li foo.txt bar.txt
+```
+
+`ls -li` viser blant annet inode number. I et inode-basert filesystem vil begge navnene ha samme inode number.
+
+Dette betyr at **hard links ikke oppretter nye kopier av filens data**. De oppretter flere navn til samme fil.
+
+### Reference Counts
+
+Når flere directory entries kan referere til samme fil, må filesystemet vite når filens data faktisk kan frigjøres.
+
+Dette håndteres gjennom en `Reference Count`, ofte kalt `Link Count` for hard links.
+
+`Link Count` — Antallet hard links som refererer til en fil. I et tradisjonelt inode-basert filesystem lagres dette som metadata i filens inode.
+
+Når en vanlig fil opprettes med ett navn, er link count normalt `1`. Hver ny hard link øker count med én, og hver `unlink()` som fjerner et hard-link-navn, reduserer count med én.
+
+```text
+Create foo.txt
+
+"foo.txt" ──► File 871
+              Link Count = 1
+
+
+Create hard link bar.txt
+
+"foo.txt" ──┐
+            ├──► File 871
+"bar.txt" ──┘    Link Count = 2
+
+
+unlink("foo.txt")
+
+"bar.txt" ──────► File 871
+                  Link Count = 1
+```
+
+Når den siste hard linken fjernes, faller link count til `0`. Da finnes det ikke lenger noe vanlig filename som refererer til filen.
+
+Hvis ingen process fortsatt holder filen åpen, kan filesystemet frigjøre filens data blocks og metadata.
+
+**Link count forteller hvor mange directory entries som refererer til filen, ikke hvor mange processes som har filen åpen.**
+
+### An Open File Can Survive `unlink()`
+
+Anta at et program har åpnet `foo.txt` og fått `fd = 3`. Deretter blir det siste filnavnet fjernet med `unlink()`.
+
+```text
+Before unlink():
+
+"foo.txt" ──► File 871 ◄── fd = 3
+              Link Count = 1
+
+
+After unlink():
+
+              File 871 ◄── fd = 3
+              Link Count = 0
+```
+
+Selv om link count nå er `0`, kan processen fortsatt bruke sin eksisterende file descriptor.
+
+Grunnen er at kernel fremdeles holder en referanse til den åpne filen. Den trenger ikke finne filen på nytt gjennom directory-en for hver `read()` eller `write()`.
+
+Når den siste åpne referansen også lukkes, kan filesystemet frigjøre filens ressurser.
+
+**`unlink()` fjerner altså et navn, mens frigjøring av filens data avhenger av både link count og eventuelle åpne referanser.**
+
+### Symbolic Links: Names That Refer to Other Paths
+
+`Symbolic Link` (`Soft Link`) — En egen filesystem-entry som **inneholder en path til en annen fil eller directory**.
+
+En symbolic link refererer ikke direkte til målfilens file number. Den inneholder i stedet et filename eller en path som kernel må slå opp.
+
+Anta at vi oppretter:
+
+```bash
+ln -s foo.txt baz.txt
+```
+
+Da kan strukturen se slik ut:
+
+```text
+"baz.txt" (Symbolic Link)
+          │
+          ▼
+    Path: "foo.txt"
+          │
+          ▼
+"foo.txt" ──► File 871
+```
+
+Symbolic linken har normalt sin egen inode eller tilsvarende file identity i Unix, og innholdet beskriver hvor målfilen skal finnes.
+
+Hvis `foo.txt` slettes, vil `baz.txt` fortsatt eksistere, men pathen den inneholder, leder ikke lenger til en gyldig fil.
+
+Dette kalles en `Dangling` eller `Broken Symbolic Link`.
+
+```text
+Before unlink():
+
+"baz.txt" ──► "foo.txt" ──► File 871
+
+
+After unlink("foo.txt"):
+
+"baz.txt" ──► "foo.txt" ──► NOT FOUND
+```
+
+En symbolic link kan peke til directories og kan referere til paths på andre mounted filesystems. En relative target path tolkes normalt relativt til directory-en som inneholder linken, ikke relativt til processens current working directory.
+
+Dette skiller symbolic links fra hard links, som normalt ikke kan krysse filesystem-grenser.
+
+### Hard Links vs. Symbolic Links
+
+| Egenskap | Hard Link | Symbolic Link |
+|---|---|---|
+| **Refererer til** | Samme file identity | En path |
+| **File number** | Deler målfilens file number | Har normalt egen file identity |
+| **File data** | Samme data som andre hard links | Lagrer en path til målet |
+| **Link count** | Øker målfilens hard-link count | Øker ikke målfilens hard-link count |
+| **Hvis målfilens navn fjernes** | Andre hard links fungerer fortsatt | Linken kan bli broken |
+| **Kan peke til directories** | Normalt ikke for vanlige programmer | Ja |
+| **Kan krysse filesystem-grenser** | Nei | Ja |
+
+Den grunnleggende forskjellen er **file identity vs. pathname**.
+
+En hard link gir et nytt navn til samme underliggende fil. En symbolic link lagrer en path som kan brukes for å finne en annen fil.
+
+---
+
+## Why File Metadata Is Stored Separately {.semantic-numbered}
+
+I mange filesystems lagres ikke filens metadata direkte i directory entries. I stedet inneholder directory-en en mapping fra filename til file number, mens filens metadata lagres i en egen struktur.
+
+For et inode-basert filesystem kan dette vises slik:
+
+```text
+Directory A                  Directory B
+
+"foo.txt" → 871              "bar.txt" → 871
+       │                            │
+       └─────────────┬──────────────┘
+                     ▼
+                  Inode 871
+              Size, owner, mode
+              Timestamps, pointers
+                     │
+                     ▼
+                  File Data
+```
+
+Dette er spesielt nyttig når filesystemet støtter hard links.
+
+Anta at `foo.txt` og `bar.txt` refererer til samme fil. Hvis filens metadata ble lagret separat i begge directory entries, måtte filesystemet oppdatere flere entries hver gang filens størrelse eller permissions ble endret.
+
+Ved å lagre metadata i én felles inode trenger filesystemet bare å oppdatere den ene underliggende metadata-strukturen.
+
+Det gjør det også enklere å administrere `link count`, siden alle hard links refererer til samme fil og samme counter.
+
+**File metadata lagres derfor ofte separat fra filenames for å gjøre deling, oppdatering og reference counting enklere.**
+
+Dette er ikke en universell regel for alle filesystems. FAT lagrer for eksempel mye metadata direkte i directory entries og støtter ikke vanlige hard links. NTFS organiserer metadata på en annen måte gjennom Master File Table.
+
+### Hard Links to Directories
+
+Vanlige Unix-programmer får normalt ikke opprette hard links til directories. Hvis det var tillatt, kunne de skape sirkler i directory-hierarkiet.
+
+```text
+Directory A ──► Directory B
+     ▲              │
+     └──────────────┘
+```
+
+En slik sirkel kunne gjort recursive directory traversal vanskelig, fordi et program kunne fortsette å følge directory entries uten å komme til et naturlig sluttpunkt.
+
+Tradisjonelle Unix-filesystems bruker likevel spesielle directory-referanser som `.` og `..`. Disse opprettes og administreres kontrollert av filesystemet.
+
+I klassisk FFS kan en directory sin link count forklares som:
+
+- Én referanse fra navnet i parent directory.
+- Én referanse fra directory-ens egen `.` entry.
+- Én ekstra referanse fra `..` i hver direkte subdirectory.
+
+Dermed vil en vanlig directory med fem direkte subdirectories typisk ha:
+
+$$
+\text{Link Count} = 2 + 5 = 7
+$$
+
+Dette er en relevant modell for tradisjonell Unix/FFS. Enkelte moderne filesystems håndterer directory link counts annerledes, så tallet er ikke nødvendigvis likt i alle implementasjoner.
+
+---
+
+## Directory Lookup and File Access {.semantic-numbered}
+
+Vi kan til slutt samle sammenhengen mellom **directory entries, file numbers og index structures**.
+
+Anta at programmet utfører:
+
+```c
+int fd = open("/home/tom/foo.txt", O_RDONLY);
+```
+
+Kernel må først finne filen gjennom directory-hierarkiet:
+
+```text
+/home/tom/foo.txt
+       │
+       ▼
+Root Directory
+       │
+       ▼
+Directory /home
+       │
+       ▼
+Directory /home/tom
+       │
+       ▼
+"foo.txt" → File 871
+       │
+       ▼
+File Metadata
+```
+
+Dette er directory-implementasjonens oppgave: **Å finne hvilken fil et filename eller en path refererer til.**
+
+Når filens identity er kjent, kan filesystemet bruke metadata og index structure til å finne data blocks som tilhører filen. Denne delen av oppgaven løses forskjellig i FAT, FFS og NTFS.
+
+```text
+Filename / Path
+       │
+       ▼
+Directory Structure
+       │
+       ▼
+File Number
+       │
+       ▼
+File Index Structure
+       │
+       ▼
+Storage Block
+```
+
+Her er det viktig å skille mellom to forskjellige typer oppslag:
+
+| Oppslag | Spørsmål som besvares |
+|---|---|
+| **Directory Lookup** | Hvilken fil refererer dette navnet til? |
+| **File Block Lookup** | Hvor ligger dataene ved denne offseten i filen? |
+
+Directory lookup kan utføres gjennom linear search eller mer avanserte hash- og tree-based indexes. File block lookup bruker derimot filens index structure, for eksempel FAT chains, FFS inode pointers eller NTFS extents.
+
+**Directories gjør det mulig å finne en fil gjennom navnet, mens filens index structure gjør det mulig å finne innholdet.** Disse to mekanismene samarbeider når kernel utfører file access, men de løser forskjellige problemer.

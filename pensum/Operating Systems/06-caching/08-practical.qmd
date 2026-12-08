@@ -1,0 +1,607 @@
+---
+title: "Caching and Virtual Memory — Practical"
+toc-depth: 3
+---
+
+## From Theory to Practical Exercises
+
+I `01–07` lærte vi hvordan `caches`, `memory hierarchy`, `replacement policies` og `demand-paged virtual memory` fungerer. Her skal vi **bruke mekanismene**, undersøke dem på Linux og løse tilsvarende oppgaver som på tidligere IDATT2202-eksamener.
+
+Vi følger tre øvinger fra *In-class exercises: caching and virtual memory* (Chapter 9), før vi går videre til utvalgte eksamensoppgaver fra 2023–2025:
+
+```text
+Observe System Configuration
+             ↓
+First Touch / Resident Memory
+             ↓
+mmap() vs. Traditional File I/O
+             ↓
+FIFO / LRU / MIN Calculations
+             ↓
+Exam Practice and Self-Assessment
+```
+
+**Arbeidsmetode:** Les oppgaven, skriv ned hva du *forventer* skal skje, gjennomfør forsøket eller beregningen, og sammenlign deretter med løsningsforslaget. Det viktigste er å kunne **begrunne resultatet**, ikke bare gjengi et tall.
+
+De praktiske Linux-kommandoene er ment for **Linux-VM-en** din. Noen målinger, særlig timing, vil variere mellom maskiner og kjøringer.
+
+### Inspecting Cache and Page Configuration
+
+Før vi starter, undersøker vi hvilke memory-egenskaper maskinen faktisk har.
+
+```bash
+getconf PAGESIZE
+lscpu
+```
+
+- `getconf PAGESIZE` gir størrelsen på en vanlig memory page i bytes.
+- `lscpu` viser blant annet CPU-arkitektur, antall cores og opplysninger om L1/L2/L3-caches når de er tilgjengelige.
+
+På Linux kan vi undersøke mer detaljert cache-informasjon:
+
+```bash
+for d in /sys/devices/system/cpu/cpu0/cache/index*; do
+    echo "Cache: $d"
+    for item in level type size coherency_line_size ways_of_associativity; do
+        printf '%s: ' "$item"
+        cat "$d/$item"
+    done
+done
+```
+
+`coherency_line_size` viser cache-line-størrelsen i bytes, mens `ways_of_associativity` viser hvor mange `ways` cachen har. Verdiene er nyttige når vi senere diskuterer `cache blocks`, `cache sets` og `false sharing`.
+
+**Oppgave:** Finn maskinens page size og størrelsen på L1-, L2- og L3-caches. Er en vanlig memory page større eller mindre enn en cache line? Hvorfor tror du disse enhetene har forskjellige størrelser?
+
+::: {.callout-note .semantic-solution collapse="true"}
+## Løsningsforslag — Cache vs. Page
+
+En `cache line` lagrer vanligvis en forholdsvis liten gruppe bytes (ofte 64 B), mens en `virtual memory page` ofte er 4 KiB. En cache line er enheten for dataoverføring/lagring i CPU-cache; en page er enheten for address translation og mange OS memory-management-operasjoner. Kontroller faktiske verdier på din maskin: dette er **typiske**, ikke universelle, størrelser.
+:::
+
+---
+
+## Exercise 1 — First Touch and Resident Memory {.semantic-exercise}
+
+*Øvingsark: Oppgave 1 · Kobling: `07-virtual-memory.qmd` — First Touch / Zero-on-Reference.*
+
+Vi vil undersøke hvorfor en prosess kan ha **et stort virtual address space uten at alle sidene allerede ligger i RAM**, og hvorfor første tilgang til en side ofte koster mer enn senere tilganger.
+
+### Compiling and Running First Touch
+
+Bruk `firsttouch.c` fra øvingsarket, eller programmet under `Measuring Resident Set Size (VmRSS)` i `07-virtual-memory.qmd`. Det har et globalt buffer på **256 MiB** og gjør to gjennomganger av bufferet. For hver gjennomgang skrives én byte per antatt 4 KiB page.
+
+Den sentrale delen av C-programmet er:
+
+```c
+#define PAGESIZE 4096UL
+#define NPAGES   65536UL
+
+static volatile unsigned char buffer[NPAGES * PAGESIZE];
+
+for (size_t i = 0; i < sizeof(buffer); i += PAGESIZE) {
+    buffer[i] = 1;  // One write per assumed page
+}
+```
+
+Koden viser tilgangsmønsteret; det fullstendige kjørbare programmet står i `07-virtual-memory.qmd` eller i øvingsarket. Kontroller at systemet faktisk bruker den antatte page-størrelsen.
+
+**Kompiler og kjør:**
+
+```bash
+gcc -O2 -o firsttouch firsttouch.c
+./firsttouch
+```
+
+Programmet skriver ut `VmRSS` før første gjennomgang, etter første gjennomgang og etter andre gjennomgang, sammen med tiden hver gjennomgang tar.
+
+Før du ser på forklaringen, noter forventningen din og resultatene:
+
+| Målepunkt | Forventet VmRSS | Målt VmRSS | Målt tid |
+|---|---|---|---|
+| After load | | | – |
+| First pass | | | |
+| Second pass | | | |
+
+### Understanding Page Faults and VmRSS
+
+Svar med egne ord:
+
+1. Hvorfor kan et deklarert array på **256 MiB** gi langt mindre enn 256 MiB `VmRSS` før programmet bruker dataene?
+2. Hva kan skje ved **første write** til hver ennå ikke allokerte anonymous page?
+3. Hvorfor øker `VmRSS` etter første gjennomgang?
+4. Hvorfor går andre gjennomgang vanligvis raskere?
+5. Er alle `page faults` tegn på feil i programmet eller på disk-I/O?
+
+::: {.callout-note .semantic-solution collapse="true"}
+## Løsningsforslag — First Touch
+
+`buffer` er en del av prosessens virtuelle adresserom, men Linux trenger ikke gi alle sidene separate fysiske frames med en gang. En tilgang til en gyldig, ikke-resident eller ennå ikke fysisk allokert anonymous page kan utløse en `page fault`.
+
+Ved første **write** må kernel vanligvis skaffe en skrivbar physical page, sørge for at den har nullinitialisert innhold, og oppdatere mappingen. Én byte per page er nok til å gjøre en hel fysisk page nødvendig. Derfor kan `VmRSS` øke med omtrent 256 MiB. Den andre gjennomgangen skriver normalt til sider som allerede er resident og writable, slik at førstegangs fault-/allokeringskostnaden uteblir.
+
+En lovlig `page fault` trenger **ikke** innebære disk-I/O. Nye anonymous pages kan opprettes i RAM uten å leses fra en fil. En read-only zero page kan også brukes i enkelte tilfeller; det betyr ikke at alle 256 MiB fysisk må allokeres ved programstart.
+
+**Teknisk presisering:** Øvingsarket beskriver en forenklet zero-page-modell ved programstart. På et konkret Linux-system kan virtuelle sider i stedet være umappet fysisk helt fram til første tilgang, og en delt zero page kan brukes ved enkelte lesninger. Observerbarheten ved første write og økning i RSS er hovedpoenget.
+:::
+
+### Challenge — Page Allocation vs. Memory Bandwidth
+
+Endre loopen slik at den skriver **hver byte**, ikke bare én byte per page:
+
+```c
+for (size_t i = 0; i < sizeof(buffer); i++) {
+    buffer[i] = 1;
+}
+```
+
+Kjør programmet på nytt og sammenlign tiden for første og andre gjennomgang.
+
+**Undersøk:** Hvorfor blir begge gjennomgangene tregere? Hvilken kostnad finnes særlig ved første gjennomgang, og hvilken kostnad finnes i begge?
+
+::: {.callout-note .semantic-solution collapse="true"}
+## Løsningsforslag — Challenge
+
+Første pass kan inneholde både **page faults / allokering / zeroing** og faktisk skriving av data. Andre pass slipper normalt førstegangsallokeringen, men må fremdeles utføre langt flere stores, som gir mer cache- og minnetrafikk. `volatile` bidrar til at skrivningene ikke bare optimaliseres bort. Forskjellen i tid varierer med CPU, cache, memory bandwidth og compiler.
+:::
+
+---
+
+## Exercise 2 — mmap() vs. Traditional File I/O {.semantic-exercise}
+
+*Øvingsark: Oppgave 2 · Kobling: `06-memory-mapped-files.qmd` — Page Cache og `mmap()`.*
+
+Her sammenligner vi to måter å lese fra en fil på: **eksplisitte filoperasjoner** og **memory-mapped access**. I øvingsprogrammet brukes `fread()` og `fseek()` i den tradisjonelle varianten; disse bibliotekfunksjonene bruker fil-I/O under overflaten.
+
+### Preparing the Test Environment
+
+Øvingsarket forutsetter filen **`fileread_multi.c` fra Canvas**. Denne kildefilen ligger ikke i det vedlagte øvingsarket, så den må hentes separat. Undersøk kildekoden før du kjører den, og finn:
+
+- `mmap()` som oppretter mappingen.
+- `fread()` som leser bytes til et user-space buffer.
+- `fseek()` som flytter filposisjonen ved random access.
+- Hvor mange bytes eller pages som leses, og hva programmet skriver til `stdout`.
+
+Opprett en fil på 256 MiB:
+
+```bash
+dd if=/dev/zero of=big.bin bs=1M count=256
+```
+
+Kommandoen skriver nullbytes til `big.bin`. Vi bruker en stor fil slik at datamengden er større enn vanlige CPU-caches; den trenger likevel **ikke** være større enn maskinens RAM.
+
+### Sequential vs. Random File Access
+
+`Sequential Access` går gjennom filens data i rekkefølge. `Random Access` besøker områder i en annen rekkefølge. De to mønstrene kan påvirke hvor nyttig `readahead`, `page cache` og antall filoperasjoner blir.
+
+**Kompiler og kjør alle fire kombinasjonene fra øvingsarket:**
+
+```bash
+gcc -O2 -o fileread_multi fileread_multi.c
+
+time ./fileread_multi big.bin syscalls sequential > /dev/null
+time ./fileread_multi big.bin syscalls random     > /dev/null
+time ./fileread_multi big.bin mmap sequential     > /dev/null
+time ./fileread_multi big.bin mmap random         > /dev/null
+```
+
+`/dev/null` fjerner kostnaden ved å skrive resultatene til terminalen. Øvingsprogrammet bruker en fast random seed, slik at samme random access pattern kan gjentas.
+
+Før kjøring: Hvilken kombinasjon forventer du vil være raskest, og hvorfor? Etter kjøring: Fyll inn tabellen.
+
+| Metode | Access pattern | `real` | `user` | `sys` |
+|---|---|---:|---:|---:|
+| `syscalls` | Sequential | | | |
+| `syscalls` | Random | | | |
+| `mmap` | Sequential | | | |
+| `mmap` | Random | | | |
+
+### Measuring Performance with time and strace
+
+`time` viser tre nyttige mål:
+
+- `real` — elapsed wall-clock time.
+- `user` — CPU-tid brukt i user mode.
+- `sys` — CPU-tid brukt i kernel mode.
+
+Bruk `strace -c` for å se hvor mange `system calls` de to metodene utfører. Dette kjøres på **Linux**, og `strace` må være installert.
+
+```bash
+strace -c ./fileread_multi big.bin syscalls sequential > /dev/null
+strace -c ./fileread_multi big.bin mmap sequential     > /dev/null
+```
+
+**Oppgave:** Sammenlign antall `read`-/`write`-relaterte system calls og samlet tid i kernel. Husk at `fread()` kan bruke intern buffering, slik at **én `fread()` ikke nødvendigvis betyr én `read()` system call**.
+
+Forklar hvorfor `mmap()` ikke krever et eksplisitt `read()`-kall for hver access, men fortsatt kan gi `page faults` og disk-I/O.
+
+### Warm vs. Cold Page Cache
+
+De fire kjøringene deler kernelens `page cache`. Når én kjøring har lest filen, kan senere kjøringer bruke cached pages i RAM i stedet for å lese fra storage på nytt.
+
+- **Warm Cache:** Filens data finnes allerede i RAM, helt eller delvis.
+- **Cold Cache:** Filens data må i større grad hentes fra storage.
+
+**Oppgave:** Kjør den samme testen to ganger rett etter hverandre. Blir den andre raskere? Kan du da konkludere med at algoritmen er blitt mer effektiv, eller har systemets tilstand endret seg?
+
+Øvingsarket foreslår også å droppe caches mellom kjøringer. Dette er en **valgfri test bare på en disponibel Linux-VM**: Den påvirker systemets samlede cachetilstand og kan forstyrre andre programmer. På Linux heter kontrollfilen `drop_caches` (med understrek), og en vanlig framgangsmåte er først å synkronisere dirty buffers og deretter frigjøre reclaimable caches. Du trenger ikke utføre dette for å besvare hovedoppgaven.
+
+::: {.callout-note .semantic-solution collapse="true"}
+## Løsningsforslag — mmap vs. File I/O
+
+Ved `read()`/`fread()` kopieres bytes typisk fra kernelens page cache til programmets eget buffer. Med `mmap()` kan programmet bruke vanlige `load`-instructions på en mapping av filens pages. Dermed kan det slippe kopieringen til et separat user-buffer og mange eksplisitte I/O-kall, men betaler blant annet for mapping og eventuelle `page faults`.
+
+Ved sekvensiell lesing kan begge metodene utnytte `readahead`. Ved mange små, tilfeldige aksesser kan tradisjonell fil-I/O få høyere overhead fra filposisjonering og fil-I/O-kall. **Hvilken metode som faktisk er raskest, må måles**: Filstørrelse, caching, buffering, storage og access pattern påvirker resultatet.
+
+`Page Cache` kan gjøre en senere måling raskere uten at kildekoden er endret. Derfor er det ikke tilstrekkelig å sammenligne én `cold` kjøring av den ene varianten med én `warm` kjøring av den andre.
+:::
+
+---
+
+## Exercise 3 — Replacement Policies {.semantic-exercise}
+
+*Øvingsark: Oppgave 3 · Kobling: `05-replacement-policies.qmd`.*
+
+Vi simulerer et system med **3 physical page frames**, som starter tomme. Hver bokstav eller hvert tall representerer én page, og en `reference string` forteller i hvilken rekkefølge programmet aksesserer dem.
+
+### Simulating Page References
+
+Ved hver reference gjør vi følgende:
+
+1. Finnes pagen allerede i en frame? Registrer `Hit`.
+2. Finnes pagen ikke, men en frame er ledig? Registrer `Fault` og fyll framen.
+3. Er alle frames opptatt? Registrer `Fault` og velg `victim` ut fra riktig policy.
+
+**Mini-eksempel — FIFO, 3 frames:**
+
+| Reference | Frames after access | Result | Victim |
+|:---:|---|---|:---:|
+| `1` | `[1 | – | –]` | Fault | – |
+| `2` | `[1 | 2 | –]` | Fault | – |
+| `3` | `[1 | 2 | 3]` | Fault | – |
+| `4` | `[4 | 2 | 3]` | Fault | `1` |
+
+En ny page kan utløse fault **også når det finnes en ledig frame**. Replacement policyen brukes først når en eksisterende page faktisk må fjernes.
+
+### Comparing FIFO, LRU and MIN
+
+**Oppgave 3.3:** Beregn antall page faults for hver replacement policy med følgende reference string:
+
+```text
+Reference String:
+7 0 1 2 0 3 0 4 2 3 0 3 2 1 2 0 1 7 0 1
+
+Available Frames: 3
+Initial State:    [ – | – | – ]
+```
+
+Bruk disse reglene:
+
+- `FIFO`: Fjern pagen som har vært resident lengst. Hits endrer ikke innlastingsrekkefølgen.
+- `LRU`: Fjern pagen som ikke har vært referert på lengst tid. Hits oppdaterer recency.
+- `MIN`: Fjern pagen som skal brukes lengst fram i framtiden. Se framover i sekvensen.
+
+**Før du åpner fasiten:** Skriv opp de tre frame-slottene etter hver referanse og marker `F` eller `H`. Sammenlign særlig den første utskiftningen hvor FIFO og LRU velger forskjellige victims.
+
+::: {.callout-note .semantic-solution collapse="true"}
+## Fasit og fullstendig gjennomgang — Oppgave 3.3
+
+`F` = page fault, `H` = page hit. Tabellen viser innholdet i framene **etter** hver access. Rekkefølgen er frame 1, frame 2, frame 3; for MIN kan flere like gode victims finnes ved slutten av sekvensen.
+
+| Steg | Ref. | FIFO — frames / status | LRU — frames / status | MIN — frames / status |
+|---:|:---:|---|---|---|
+| 1 | `7` | [7 | – | –] **F** | [7 | – | –] **F** | [7 | – | –] **F** |
+| 2 | `0` | [7 | 0 | –] **F** | [7 | 0 | –] **F** | [7 | 0 | –] **F** |
+| 3 | `1` | [7 | 0 | 1] **F** | [7 | 0 | 1] **F** | [7 | 0 | 1] **F** |
+| 4 | `2` | [2 | 0 | 1] **F** | [2 | 0 | 1] **F** | [2 | 0 | 1] **F** |
+| 5 | `0` | [2 | 0 | 1] H | [2 | 0 | 1] H | [2 | 0 | 1] H |
+| 6 | `3` | [2 | 3 | 1] **F** | [2 | 0 | 3] **F** | [2 | 0 | 3] **F** |
+| 7 | `0` | [2 | 3 | 0] **F** | [2 | 0 | 3] H | [2 | 0 | 3] H |
+| 8 | `4` | [4 | 3 | 0] **F** | [4 | 0 | 3] **F** | [2 | 4 | 3] **F** |
+| 9 | `2` | [4 | 2 | 0] **F** | [4 | 0 | 2] **F** | [2 | 4 | 3] H |
+| 10 | `3` | [4 | 2 | 3] **F** | [4 | 3 | 2] **F** | [2 | 4 | 3] H |
+| 11 | `0` | [0 | 2 | 3] **F** | [0 | 3 | 2] **F** | [2 | 0 | 3] **F** |
+| 12 | `3` | [0 | 2 | 3] H | [0 | 3 | 2] H | [2 | 0 | 3] H |
+| 13 | `2` | [0 | 2 | 3] H | [0 | 3 | 2] H | [2 | 0 | 3] H |
+| 14 | `1` | [0 | 1 | 3] **F** | [1 | 3 | 2] **F** | [2 | 0 | 1] **F** |
+| 15 | `2` | [0 | 1 | 2] **F** | [1 | 3 | 2] H | [2 | 0 | 1] H |
+| 16 | `0` | [0 | 1 | 2] H | [1 | 0 | 2] **F** | [2 | 0 | 1] H |
+| 17 | `1` | [0 | 1 | 2] H | [1 | 0 | 2] H | [2 | 0 | 1] H |
+| 18 | `7` | [7 | 1 | 2] **F** | [1 | 0 | 7] **F** | [7 | 0 | 1] **F** |
+| 19 | `0` | [7 | 0 | 2] **F** | [1 | 0 | 7] H | [7 | 0 | 1] H |
+| 20 | `1` | [7 | 0 | 1] **F** | [1 | 0 | 7] H | [7 | 0 | 1] H |
+| **Totalt** | | **15 faults** | **12 faults** | **9 faults** |
+
+**Hvorfor MIN gjør det best:** MIN kjenner neste framtidige referanse til alle resident pages og kan velge den som er minst nyttig framover. LRU bruker bare informasjon om fortiden, mens FIFO bare bruker innlastingstidspunktet. MIN er derfor et **teoretisk sammenligningsgrunnlag**, ikke en praktisk runtime-policy med faktisk framtidskunnskap.
+:::
+
+### Belady's Anomaly
+
+**Oppgave 3.4:** Bruk FIFO og samme reference string med først **3 frames** og så **4 frames**:
+
+```text
+3 2 1 0 3 2 4 3 2 1 0 4
+```
+
+Begge simuleringene starter tomme. Hvor mange page faults oppstår i hvert tilfelle? Hvorfor er resultatet overraskende?
+
+::: {.callout-note .semantic-solution collapse="true"}
+## Fasit — Belady's Anomaly
+
+`F` = fault, `H` = hit; frame-rekkefølgen i tabellen er fysisk slot-rekkefølge.
+
+| Ref. | FIFO — 3 frames | FIFO — 4 frames |
+|:---:|---|---|
+| `3` | [3 | – | –] **F** | [3 | – | – | –] **F** |
+| `2` | [3 | 2 | –] **F** | [3 | 2 | – | –] **F** |
+| `1` | [3 | 2 | 1] **F** | [3 | 2 | 1 | –] **F** |
+| `0` | [0 | 2 | 1] **F** | [3 | 2 | 1 | 0] **F** |
+| `3` | [0 | 3 | 1] **F** | [3 | 2 | 1 | 0] H |
+| `2` | [0 | 3 | 2] **F** | [3 | 2 | 1 | 0] H |
+| `4` | [4 | 3 | 2] **F** | [4 | 2 | 1 | 0] **F** |
+| `3` | [4 | 3 | 2] H | [4 | 3 | 1 | 0] **F** |
+| `2` | [4 | 3 | 2] H | [4 | 3 | 2 | 0] **F** |
+| `1` | [4 | 1 | 2] **F** | [4 | 3 | 2 | 1] **F** |
+| `0` | [4 | 1 | 0] **F** | [0 | 3 | 2 | 1] **F** |
+| `4` | [4 | 1 | 0] H | [0 | 4 | 2 | 1] **F** |
+| **Totalt** | **9 faults** | **10 faults** |
+
+**Belady's Anomaly:** FIFO kan få flere faults med flere frames, fordi innlastingsrekkefølgen endrer hvilke pages som blir beholdt. Med 3 frames blir det **9 faults**, mens 4 frames gir **10 faults** i denne sekvensen.
+
+`LRU` og `MIN` oppfyller `stack property`: Resident pages ved `k` frames er et delsett av pages ved `k+1` frames for samme historie. Derfor får disse policyene ikke Belady's Anomaly.
+:::
+
+---
+
+## Exam Practice — Caching and Virtual Memory
+
+De følgende oppgavene bygger på tidligere IDATT2202-eksamener. Målet er å løse dem **uten å se løsningsforslaget først**. Oppgavene er organisert etter mekanisme, ikke etter årstall.
+
+### Page Replacement — Exam 2023 and 2025
+
+**Eksamen høsten 2023, oppgave 16:** En prosess har 3 frames, som starter tomme. Beregn faults for `MIN`, `FIFO` og `LRU`:
+
+```text
+A B A B C B D D D A E A E F A B C
+```
+
+**Eksamen høsten 2025, oppgave 25:** Gjør det samme for:
+
+```text
+A B C A D B E F A C D
+```
+
+**Arbeidsmåte:** Ta én bokstav av gangen; før inn frames etter accessen og noter eventuell victim. Tell både faults ved førstegangsinnlasting og faults som krever replacement. Den fullstendige 2025-tabellen finnes også i `05-replacement-policies.qmd`.
+
+::: {.callout-note .semantic-solution collapse="true"}
+## Fasit — Eksamen 2023, oppgave 16
+
+Resultat: **MIN = 7, FIFO = 9, LRU = 9**. Tabellen gir et mulig korrekt valg av victim ved MIN når flere er like gode.
+
+| Steg | Ref. | FIFO — frames / status | LRU — frames / status | MIN — frames / status |
+|---:|:---:|---|---|---|
+| 1 | `A` | [A | – | –] **F** | [A | – | –] **F** | [A | – | –] **F** |
+| 2 | `B` | [A | B | –] **F** | [A | B | –] **F** | [A | B | –] **F** |
+| 3 | `A` | [A | B | –] H | [A | B | –] H | [A | B | –] H |
+| 4 | `B` | [A | B | –] H | [A | B | –] H | [A | B | –] H |
+| 5 | `C` | [A | B | C] **F** | [A | B | C] **F** | [A | B | C] **F** |
+| 6 | `B` | [A | B | C] H | [A | B | C] H | [A | B | C] H |
+| 7 | `D` | [D | B | C] **F** | [D | B | C] **F** | [A | B | D] **F** |
+| 8 | `D` | [D | B | C] H | [D | B | C] H | [A | B | D] H |
+| 9 | `D` | [D | B | C] H | [D | B | C] H | [A | B | D] H |
+| 10 | `A` | [D | A | C] **F** | [D | B | A] **F** | [A | B | D] H |
+| 11 | `E` | [D | A | E] **F** | [D | E | A] **F** | [A | B | E] **F** |
+| 12 | `A` | [D | A | E] H | [D | E | A] H | [A | B | E] H |
+| 13 | `E` | [D | A | E] H | [D | E | A] H | [A | B | E] H |
+| 14 | `F` | [F | A | E] **F** | [F | E | A] **F** | [A | B | F] **F** |
+| 15 | `A` | [F | A | E] H | [F | E | A] H | [A | B | F] H |
+| 16 | `B` | [F | B | E] **F** | [F | B | A] **F** | [A | B | F] H |
+| 17 | `C` | [F | B | C] **F** | [C | B | A] **F** | [C | B | F] **F** |
+| **Totalt** | | **9 faults** | **9 faults** | **7 faults** |
+
+**Legg merke til:** FIFO og LRU får her like mange faults, men de kan likevel beholde forskjellige pages underveis. Det er ikke nok å bare sammenligne sluttallet hvis oppgaven ber deg vise framgangsmåten.
+:::
+
+::: {.callout-note .semantic-solution collapse="true"}
+## Fasit — Eksamen 2025, oppgave 25
+
+- `MIN`: **7 faults**
+- `FIFO`: **9 faults**
+- `LRU`: **10 faults**
+
+Ved den fjerde referansen (`A`) får alle policyene en hit. Denne hit-en endrer **LRU-rekkefølgen**, men **ikke FIFO-køen**. Dermed velger FIFO `A` som victim når `D` kommer, mens LRU velger `B`. Selv om LRU her gir flere faults enn FIFO, gjelder ikke det generelt for alle sekvenser.
+:::
+
+### Cache Fundamentals — Locality and Write Policies
+
+*Eksamen 2025, oppgave 1 og 15 · Kobling: `01-cache-concept.qmd`.*
+
+**Oppgave A — Temporal Locality:** Hva betyr det når et program har `temporal locality`? Forklar med et eksempel fra en C-loop, og sammenlign med `spatial locality`.
+
+**Oppgave B — Write Policies:** Hva er forskjellen mellom `write-through` og `write-back`? Når må data sendes videre til neste memory level?
+
+::: {.callout-note .semantic-solution collapse="true"}
+## Løsningsforslag — Locality og Write Policies
+
+`Temporal Locality` betyr at en address som nylig ble brukt, ofte blir brukt igjen snart. En C-loop som gjentatte ganger leser den samme variabelen, er et typisk eksempel. `Spatial Locality` betyr at programmet ofte bruker nærliggende adresser, slik som påfølgende elementer i et array.
+
+`Write-Through`: Oppdateringer sendes videre til neste nivå som del av skriveoperasjonen. `Write-Back`: Endringer kan beholdes i cache som `dirty` fram til write-back, for eksempel ved eviction. En `write buffer` er en separat mekanisme for å håndtere ventende writes.
+:::
+
+### False Sharing in Multicore Systems
+
+*Eksamen 2023, oppgave 15; 2024, oppgave 15; 2025, oppgave 26.*
+
+`False Sharing` — Når to eller flere threads på forskjellige CPU cores **endrer forskjellige memory locations som ligger i samme cache line**, slik at hardware likevel må koordinere hele linjen mellom cores.
+
+Tenk deg to uavhengige counters som tilfeldigvis ligger innenfor samme 64-byte cache line:
+
+```text
+One Cache Line (illustrative, 64 bytes)
+┌─────────────────────────────┐
+│ Counter A   |   Counter B   │
+└─────────────────────────────┘
+      ↑               ↑
+   Core 0          Core 1
+   writes A        writes B
+```
+
+Selv om `A` og `B` er **to forskjellige variabler**, jobber cache-coherence-mekanismen med hele cache lines. Når Core 0 skriver til `A`, må andre cores' relevante kopier av linjen invalideres eller overføre eierskap. Når Core 1 etterpå skriver til `B`, kan linjen måtte flyttes tilbake. Dette gir unødvendig coherence traffic og dårligere scalability.
+
+**C-eksempel — Delte counters:**
+
+```c
+#include <stdatomic.h>
+
+struct Counters {
+    _Atomic unsigned long a;
+    _Atomic unsigned long b;
+};
+
+// Thread 1 repeatedly updates a.
+// Thread 2 repeatedly updates b.
+// They are separate variables, but may share a cache line.
+```
+
+`_Atomic` sørger for korrekte atomiske operasjoner dersom vi bruker dem, men det **hindrer ikke false sharing**. For eksempel kan hver thread bruke `atomic_fetch_add_explicit(..., memory_order_relaxed)` på sin egen counter. Et mulig tiltak er å plassere de to counterne på forskjellige cache lines:
+
+```c
+struct SeparatedCounters {
+    _Alignas(64) _Atomic unsigned long a;
+    _Alignas(64) _Atomic unsigned long b;
+};
+```
+
+Den justerte strukturen illustrerer `padding/alignment`. Eksemplet forutsetter at 64 bytes er en passende cache-line-størrelse på maskinen; dette må kontrolleres før en faktisk benchmark.
+
+**Eksamenstrening:** Svar på tre spørsmål i ett kort avsnitt: **(1)** Hva er false sharing? **(2)** Hvorfor oppstår det når variablene ikke er de samme? **(3)** Hva blir konsekvensen for ytelsen?
+
+::: {.callout-note .semantic-solution collapse="true"}
+## Løsningsforslag — False Sharing
+
+`False Sharing` oppstår når threads på ulike CPU cores skriver til forskjellige variabler som ligger i **samme cache line**. Cache-coherence behandler hele linjen som en enhet, ikke bare den enkelte variabelen. Dermed kan hver write føre til invalidation/ownership transfers for den andre core, selv om trådene logisk sett ikke deler variablene. Resultatet kan bli ekstra coherence traffic, høyere memory latency og redusert ytelse/skalerbarhet. `Padding` eller `alignment` kan skille variablene i ulike cache lines.
+:::
+
+### Zero-on-Reference and Copy-on-Write
+
+*Eksamen 2025, oppgave 27 · Kobling: `06-memory-mapped-files.qmd` og `07-virtual-memory.qmd`.*
+
+**Del A — Zero-on-Reference:** Forklar hvorfor kernel kan vente med å allokere og nullinitialisere en physical page til programmet faktisk trenger den. Hvordan kan dette spare både minne og arbeid?
+
+**Del B — Copy-on-Write after `fork()`:** Forklar hvorfor kernel ikke trenger å kopiere alle prosessens fysiske pages umiddelbart når `fork()` oppretter en child process.
+
+```text
+                Before fork()
+         Parent → Physical Page X
+                       │
+                     fork()
+                       │
+              ┌────────┴────────┐
+              ▼                 ▼
+            Parent            Child
+              │                 │
+              └──── Shared ─────┘
+                 read-only COW
+                       │
+                Child writes
+                       │
+                       ▼
+              Private Page Copy
+                       │
+             Parent unchanged
+```
+
+Et lite C-eksempel:
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+int main(void) {
+    int *value = malloc(sizeof(*value));
+    if (value == NULL) return EXIT_FAILURE;
+    *value = 10;
+
+    pid_t pid = fork();
+    if (pid == -1) {
+        perror("fork");
+        free(value);
+        return EXIT_FAILURE;
+    }
+    if (pid == 0) {
+        *value = 20;          // Child modifies its private address space
+        printf("Child: %d\n", *value);
+        fflush(stdout);
+        _exit(0);
+    }
+
+    if (waitpid(pid, NULL, 0) == -1) {
+        perror("waitpid");
+        free(value);
+        return EXIT_FAILURE;
+    }
+    printf("Parent: %d\n", *value);
+    free(value);
+    return EXIT_SUCCESS;
+}
+```
+
+**Forventet output:**
+
+```text
+Child: 20
+Parent: 10
+```
+
+Programmet viser at parent og child har **separat logisk memory**, selv om kernel kan dele de samme fysiske sidene fram til én av prosessene skriver. Output beviser ikke i seg selv nøyaktig hvilke COW-page faults som oppsto; det viser den synlige effekten av prosessisolasjonen.
+
+**Kompilering:**
+
+```bash
+gcc -Wall -Wextra -std=c11 cow_fork.c -o cow_fork
+./cow_fork
+```
+
+::: {.callout-note .semantic-solution collapse="true"}
+## Løsningsforslag — Zero-on-Reference og Copy-on-Write
+
+**Zero-on-Reference:** Kernel trenger ikke på forhånd allokere og nullstille alle pages i et stort virtuelt minneområde. Ved første relevante access kan kernel skaffe en physical frame, gi den nullinitialisert innhold og oppdatere mappingen. Ubrukte pages tar dermed ikke unødvendig fysisk minne, og prosessoppstart/allokering kan bli billigere.
+
+**Copy-on-Write ved `fork()`:** Parent og child kan i starten peke til de samme fysiske sidene med beskyttelse som hindrer direkte skriving. Når én prosess skriver til en slik page, utløses en fault som kernel bruker til å opprette en **privat kopi** og oppdatere den skrivende prosessens mapping. Den andre prosessens innhold forblir uendret. Dette sparer kopieringsarbeid og RAM når sider aldri endres, spesielt når child snart kaller `exec()`.
+
+**Viktig skille:** `Zero-on-Reference` utsetter opprettelse av nye memory pages; `Copy-on-Write` utsetter **kopiering av allerede eksisterende** pages.
+:::
+
+---
+
+## Practical Exercises — The Big Picture
+
+Denne arbeidsboka binder sammen tre typer ferdigheter:
+
+```text
+System Observation                OS Mechanism                     Exam Skill
+        │                              │                                │
+        ▼                              ▼                                ▼
+  First Touch / VmRSS         Demand Paging / Zero Fill        Explain Page Faults
+  mmap / strace / time        Page Cache / File Access        Interpret Measurements
+  Reference Strings          Replacement Policy             Calculate FIFO/LRU/MIN
+  Multicore Counters         Cache Line Coherence           Explain False Sharing
+  fork()                     Copy-on-Write                  Explain Memory Sharing
+```
+
+### Practical and Exam Checklist
+
+- [ ] Jeg kan finne `page size`, cache-line-størrelse og cache-nivåer på Linux.
+- [ ] Jeg kan forklare hvorfor `VmRSS` øker ved første `write` til mange anonymous pages.
+- [ ] Jeg kan skille `page fault` fra `cache miss` og vet at ikke alle faults krever disk-I/O.
+- [ ] Jeg kan kjøre og analysere `mmap` vs. `fread` med `time` og `strace`.
+- [ ] Jeg kan forklare hvorfor warm/cold `page cache` påvirker måleresultater.
+- [ ] Jeg kan simulere `FIFO`, `LRU` og `MIN` med 3 frames og telle faults korrekt.
+- [ ] Jeg kan vise `Belady's Anomaly` med 3 og 4 frames.
+- [ ] Jeg kan forklare `false sharing` gjennom `cache-line coherence`.
+- [ ] Jeg kan forklare både `zero-on-reference` og `copy-on-write` etter `fork()`.
+
+**Viktig til eksamen:** Øv spesielt på å vise *hvilke frames som inneholder hvilke pages etter hver reference*. Deretter tren på korte årsak–virkning-forklaringer: **Hva gjør kernel/hardware, hvorfor skjer det, og hva betyr det for performance?**

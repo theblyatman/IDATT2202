@@ -1,0 +1,294 @@
+---
+title: "Semaphores"
+toc-depth: 3
+---
+
+## Semaphore Abstraction {.semantic-numbered}
+
+Vi har brukt **locks** for å beskytte shared state og **condition variables** for å vente på at state endrer seg. En **semaphore** kan brukes til begge deler, men fungerer på en annen måte: Den har en teller som bestemmer om en thread får fortsette, eller om den må vente.
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+[Semaphore]{.term} — En synchronization variable med en **ikke-negativ heltallsverdi** og to atomiske operasjoner: `P()` og `V()`. En semaphore kan representere for eksempel antall ledige plasser i en buffer, antall tilgjengelige ressurser eller et signal fra en annen thread.
+:::
+
+### Semaphore Value and Atomic Operations
+
+En semaphore opprettes med en startverdi på `0` eller mer. Verdien kan ikke endres direkte av programmet gjennom semaphore-abstraksjonen. Den endres gjennom disse operasjonene:
+
+| Operation | Hva skjer? |
+|---|---|
+| **`P()`** | Hvis verdien er større enn `0`, reduseres den atomisk med `1`, og threaden fortsetter. Hvis verdien er `0`, må threaden vente. |
+| **`V()`** | Øker verdien atomisk med `1`, eller gjør det mulig for en ventende `P()` å fullføres. |
+
+`P()` må være **atomisk**: to threads kan ikke begge se den siste tilgjengelige verdien `1` og redusere den samtidig. Hvis begge kaller `P()` når verdien er `1`, får bare én fortsette; den andre må vente.
+
+```text
+Initial value: 2
+
+Thread A: P()  ──► value = 1   (continues)
+Thread B: P()  ──► value = 0   (continues)
+Thread C: P()  ──► WAITING     (value is 0)
+Thread A: V()  ──► C can finish P() and continue
+```
+
+Når en thread allerede venter i `P()`, kan en `V()` brukes til å la den fullføre operasjonen. Vi skal ikke tenke på dette som at alle ventende threads får tilgang samtidig. **Hver `V()` frigjør én enhet**, og en thread som fullfører `P()`, bruker én enhet. Den vanlige semaphore-abstraksjonen garanterer ikke en bestemt FIFO-rekkefølge mellom alle ventende threads.
+
+### P() and V(): Waiting for Another Thread
+
+Semaphores kan også brukes når én thread må vente på at en annen gjør noe ferdig. Da initialiserer vi vanligvis semaphoren til `0`.
+
+```text
+Semaphore ready = 0
+
+Thread A                          Thread B
+   │                                 │
+   ├── P(ready) → WAIT               ├── Do work
+   │                                 └── V(ready)
+   └── Continue after P()
+```
+
+Hvis B kaller `V()` **før** A rekker å kalle `P()`, øker telleren til `1`. Når A senere kaller `P()`, reduserer den telleren til `0` og fortsetter med en gang. **Signalet blir altså husket**, i motsetning til `signal()` på en condition variable.
+
+### Binary vs. Counting Semaphores
+
+| Type | Vanlig startverdi | Bruk |
+|---|---|---|
+| **Binary semaphore** | `1` | Slipper én thread gjennom om gangen, for eksempel rundt en critical section |
+| **Counting semaphore** | `N` | Lar opptil `N` ressursenheter være reservert samtidig |
+| **Event semaphore** | `0` | Lar en thread vente til en annen thread signaliserer en hendelse |
+
+En semaphore med startverdi `1` kan brukes som en mutex: `P()` før critical section og `V()` etterpå. Det er likevel en viktig forskjell: **En vanlig POSIX mutex har ownership**, slik at threaden som låser den, skal låse den opp. En semaphore har ikke tilsvarende eierskap; en annen thread kan utføre `V()` / `sem_post()`. Dessuten er ikke en counting semaphore begrenset til bare verdiene `0` og `1` dersom programmet kaller `V()` flere ganger enn det kaller `P()`.
+
+---
+
+## Using POSIX Semaphores in C {.semantic-numbered}
+
+I Linux bruker vi POSIX-semaphores fra `<semaphore.h>`. Her tilsvarer `sem_wait()` operasjonen `P()`, mens `sem_post()` tilsvarer `V()`. Funksjonene brukes av threads som deler en `sem_t`-variabel.
+
+### sem_t and Initialization
+
+```c
+#include <semaphore.h>
+
+sem_t ready;
+sem_init(&ready, 0, 0);
+```
+
+`sem_init(&ready, 0, 0)` initialiserer semaphoren `ready`. Den **andre `0`-verdien** er startverdien til telleren. Den første `0`-verdien betyr at semaphoren deles mellom threads i samme process, og ikke settes opp som en process-shared semaphore.
+
+| POSIX function | Hva gjør den? |
+|---|---|
+| `sem_init(&s, 0, value)` | Oppretter en semaphore med valgt startverdi for threads i samme process |
+| `sem_wait(&s)` | Venter på en tilgjengelig enhet og reduserer telleren |
+| `sem_post(&s)` | Legger til én enhet og kan vekke en ventende thread |
+| `sem_destroy(&s)` | Rydder opp når ingen threads lenger bruker semaphoren |
+
+### sem_wait() and sem_post(): A Complete C Example
+
+Her venter `main` på et signal fra en worker-thread. Siden `ready` starter på `0`, kan ikke `sem_wait()` fullføres før worker har kalt `sem_post()`.
+
+```c
+#include <stdio.h>
+#include <pthread.h>
+#include <semaphore.h>
+
+sem_t ready;
+
+void *worker(void *arg) {
+    (void)arg;
+    puts("Worker: work is ready");
+    sem_post(&ready);
+    return NULL;
+}
+
+int main(void) {
+    pthread_t thread;
+
+    sem_init(&ready, 0, 0);
+    pthread_create(&thread, NULL, worker, NULL);
+
+    sem_wait(&ready);
+    puts("Main: received the signal");
+
+    pthread_join(thread, NULL);
+    sem_destroy(&ready);
+    return 0;
+}
+```
+
+```bash
+gcc -Wall -Wextra -pthread sem_event.c -o sem_event
+./sem_event
+```
+
+**Hva skjer under kjøring?** `main` oppretter først semaphoren og worker-threaden. Når `main` når `sem_wait()`, vil den vente hvis telleren fortsatt er `0`. Worker skriver ut meldingen og kaller `sem_post()`, som gjør at `main` kan fortsette. Hvis worker rekker å kalle `sem_post()` først, blir telleren `1`, og `main` slipper å vente.
+
+`pthread_join()` brukes fortsatt, fordi semaphore-signalet betyr at worker har **nådd et bestemt punkt**, ikke nødvendigvis at threaden har avsluttet. Eksempelet viser selve synchronization-mekanismen. I et fullstendig program må vi også kontrollere returverdier; blant annet kan `sem_wait()` avbrytes av et signal (`EINTR`).
+
+### Mutual Exclusion and Event Signaling
+
+De samme POSIX-funksjonene kan løse to forskjellige problemer:
+
+```c
+// Mutual exclusion: initialized to 1
+sem_wait(&mutex);
+sharedCounter++;
+sem_post(&mutex);
+
+// Waiting for an event: initialized to 0
+sem_wait(&ready);  // Wait until another thread posts
+```
+
+I det første tilfellet **reserverer** `sem_wait()` tilgang til shared state. I det andre tilfellet **venter** `sem_wait()` på at noe skal skje. At begge situasjoner ser nesten like ut i koden, er en av grunnene til at semaphores kan være vanskeligere å forstå enn separate locks og condition variables.
+
+---
+
+## Case Study: Semaphore Bounded Buffer {.semantic-numbered}
+
+### Producer-Consumer with Semaphores
+
+En **bounded buffer** har plass til maksimalt `MAX` items. En producer kan ikke sette inn flere items når bufferen er full, og en consumer kan ikke hente et item når bufferen er tom. I tillegg må begge beskytte `buf[]` og tellerne `front` og `last` mot samtidige oppdateringer.
+
+Vi har tidligere løst dette med en mutex og condition variables. Med semaphores kan vi representere **tilgjengelige plasser**, **tilgjengelige items** og **eksklusiv tilgang** ved hjelp av tre tellere.
+
+### Three Semaphores: mutex, emptySlots and fullSlots
+
+| Semaphore | Initial value | Hva representerer den? |
+|---|---:|---|
+| `mutex` | `1` | Bare én thread kan endre bufferens interne state om gangen |
+| `emptySlots` | `MAX` | Antall ledige plasser som kan reserveres av producers |
+| `fullSlots` | `0` | Antall ferdige items som kan reserveres av consumers |
+
+```text
+Buffer capacity: MAX = 3
+
+             ┌────┬────┬────┐
+             │    │    │    │
+             └────┴────┴────┘
+
+mutex = 1     emptySlots = 3     fullSlots = 0
+```
+
+Ved innsetting må en producer først reservere en **ledig plass**, deretter få eksklusiv tilgang til bufferen. Når itemet er satt inn og mutexen er frigjort, kan den signalisere at et nytt item er tilgjengelig. Consumer gjør det samme i motsatt retning.
+
+### Put() and Get() Operations
+
+Dette er mekanismen uttrykt som pseudokode. `front` og `last` starter på `0`, og `% MAX` gjør at plassene i arrayen brukes om igjen.
+
+```text
+put(item) {                         get() {
+    emptySlots.P();                     fullSlots.P();
+    mutex.P();                          mutex.P();
+
+    buf[last % MAX] = item;             item = buf[front % MAX];
+    last++;                             front++;
+
+    mutex.V();                          mutex.V();
+    fullSlots.V();                      emptySlots.V();
+}                                       return item;
+                                    }
+```
+
+**Producer:** `emptySlots.P()` sørger for at det finnes en ledig plass. `mutex.P()` beskytter selve innsettingen, slik at ingen andre endrer `last` eller arrayen samtidig. Etter at mutexen er frigjort, bruker producer `fullSlots.V()` for å gjøre ett nytt item tilgjengelig.
+
+**Consumer:** `fullSlots.P()` sørger for at et item finnes. Deretter tar consumer mutexen, henter itemet og øker `front`. Til slutt frigjør den mutexen og bruker `emptySlots.V()` for å fortelle at det finnes én ny ledig plass.
+
+**Rekkefølgen er avgjørende.** Hvis en producer tar `mutex` *før* den venter på `emptySlots`, kan den ende opp med å holde mutexen mens bufferen er full. Da får ikke consumer tatt mutexen for å fjerne et item. Begge blir stående fast. Derfor må vi **vente på ressursen før vi tar mutexen**.
+
+---
+
+## Semaphores vs. Locks and Condition Variables {.semantic-numbered}
+
+### Stateful vs. Memoryless Synchronization
+
+Den viktigste forskjellen er at **semaphores har en teller**, mens **condition variables ikke lagrer signaler**.
+
+```text
+SEMAPHORE (initial value = 0)      CONDITION VARIABLE
+
+post() happens first               signal() happens first
+value becomes 1                    no thread waits → signal lost
+
+wait() happens later               wait() happens later
+value becomes 0 → continues        thread must wait
+```
+
+Med en semaphore er det derfor ikke avgjørende om `P()` eller `V()` kommer først når vi skal telle hendelser. Med en condition variable kan en thread ikke stole på gamle signaler. Den må i stedet **sjekke shared state under en mutex**, og bare vente dersom betingelsen ennå ikke er oppfylt.
+
+### P() vs. wait()
+
+`pthread_cond_wait(&cv, &mutex)` utfører to sammenknyttede handlinger: Den frigjør mutexen atomisk i forbindelse med at threaden begynner å vente, og tar mutexen igjen før den returnerer.
+
+`sem_wait(&s)` gjør **ikke** dette. Den venter på semaphore-telleren, men vet ikke hvilken annen mutex programmet eventuelt holder. Hvis en thread kaller `sem_wait()` mens den fortsatt holder en mutex som en annen thread trenger for å gjøre fremskritt, kan programmet stoppe opp.
+
+| Mechanism | Mutual exclusion | Waiting | Husker signaler? |
+|---|---|---|---|
+| **Mutex** | Ja | Venter på å få locken | Ikke en signalmekanisme |
+| **Condition variable** | Nei, brukes sammen med mutex | Venter på mulig endring i shared state | Nei |
+| **Semaphore** | Kan brukes til det | Venter på en positiv teller | Ja, gjennom telleren |
+
+### Implementing Condition Variables with Semaphores
+
+Det er fristende å implementere en condition variable ved å frigjøre en lock, kalle `P()` og ta locken igjen. Det fungerer ikke uten videre. Her er problemet med tre enkle forsøk:
+
+| Forsøk | Hvorfor feiler det? |
+|---|---|
+| **1. Én felles semaphore** | `signal()` blir husket selv om ingen venter. En senere `wait()` kan derfor returnere med en gang, i motsetning til en ekte condition variable. |
+| **2. Bare signalisere når noen venter** | Det oppstår en race mellom å frigjøre locken og å kalle `P()`. En annen thread kan signalere før den første faktisk begynner å vente. |
+| **3. Felles semaphore og waiting list** | En ny waiter kan bruke semaphore-signalet som var ment for en eldre waiter. Feil thread får fortsette. |
+
+En fungerende løsning er å opprette **én privat semaphore, initialisert til `0`, for hver ventende thread**. Mens shared lock fortsatt holdes, legger `wait()` sin private semaphore i en waiting queue. Deretter frigjør den locken og kaller `P()` på sin egen semaphore. `signal()` tar den neste semaphoren fra køen og kaller `V()` på akkurat den.
+
+```text
+Thread A: wait(lock)                  Thread B: signal()
+
+Create private semaphore A = 0
+Add A to waiting queue
+Release lock                         Take A from waiting queue
+P(A) → wait                          V(A) → wake A
+Reacquire lock
+Continue
+```
+
+Hvis `signal()` kommer etter at A har registrert seg, men **før A rekker å kalle `P()`**, blir `V()` lagret i A sin private semaphore. A mister derfor ikke signalet. Tilgangen til waiting queue må beskyttes av samme lock. Dette gir både riktig mottaker og riktig samspill mellom registrering, venting og signalering.
+
+### Lost Wakeups and Interrupt Handlers
+
+Semaphores er spesielt nyttige når kernel skal reagere på en **I/O-hendelse**. Tenk deg en kernel thread som sjekker om en device har nye data. Akkurat etter sjekken, men før threaden begynner å vente, kan hardware utløse en interrupt. Hvis interrupt handler bare sender et signal på en condition variable uten riktig locking, kan signalet bli borte fordi ingen venter ennå.
+
+Med en semaphore kan interrupt handler gjøre en `V()`-lignende varsling. Hvis kernel-threaden ennå ikke har kalt `P()`, blir varslingen lagret i telleren. Når den senere kaller `P()`, kan den fortsette. Slik unngår vi en **lost wakeup** i denne situasjonen. Dette beskriver den prinsipielle kernel-mekanismen, ikke et krav om at et C-program skal kalle POSIX `sem_post()` direkte fra en hardware interrupt handler.
+
+### Why Semaphores Are Considered Harmful
+
+Semaphores er nyttige, men gjør det lett å blande sammen **mutual exclusion** og **waiting for an event**. Når begge deler uttrykkes med `P()` og `V()`, er det ikke alltid synlig om semaphoren beskytter data, teller ledige ressurser eller signaliserer at noe er ferdig.
+
+Det er også vanskeligere å vente på en vilkårlig betingelse i shared state. Med en condition variable kan vi sjekke en konkret betingelse under en mutex og bruke `while (...) wait(...)`. Med en semaphore må vi sørge for at tellerens verdi alltid representerer akkurat det vi trenger å vente på.
+
+For vanlige **shared objects** er derfor **locks + condition variables** ofte enklere å lese og kontrollere. Samtidig må vi forstå semaphores, siden de brukes i eksisterende programmer og er praktiske når en hendelse skal kunne telles eller huskes.
+
+---
+
+## Communicating Sequential Processes (CSP) {.semantic-numbered}
+
+### Message Passing and Object Ownership
+
+`Communicating Sequential Processes (CSP)` — En annen måte å organisere concurrency på, der threads samarbeider ved å **sende meldinger** i stedet for at alle endrer det samme shared object direkte.
+
+Et vanlig mønster er at **én thread eier objektets data**. Andre threads sender en melding som beskriver hvilken operasjon de vil utføre, for eksempel `PUT(item)` eller `GET`. Eier-threaden leser meldingene og utfører operasjonene på objektets state. Dermed er det ikke flere threads som samtidig skriver til selve objektets data.
+
+```text
+Producer ─── PUT(item) ───┐
+                          ▼
+                    Owner thread
+                      ┌───────┐
+                      │ Buffer│
+                      └───────┘
+                          ▲
+Consumer ───── GET ───────┘
+```
+
+### Bounded Buffer with CSP
+
+Owner-threaden kan behandle `PUT` hvis det finnes ledig plass, og `GET` hvis bufferen inneholder items. Hvis en operasjon ikke kan gjennomføres ennå, legges forespørselen i en **waiting queue**. Når bufferens state senere endrer seg, kan owner-threaden fullføre en tidligere ventende operasjon og sende svar til den som ba om den.
+
+Dette løser det samme problemet som en blocking bounded buffer med locks og condition variables, men organiserer synchronization annerledes: **I stedet for at alle threads tar en lock på samme data, sender de forespørsler til threaden som eier dataene.** Selve meldingssystemet må fortsatt være riktig synkronisert.

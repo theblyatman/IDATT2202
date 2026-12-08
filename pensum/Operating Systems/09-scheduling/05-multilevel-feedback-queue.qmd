@@ -1,0 +1,222 @@
+
+---
+title: "Multi-Level Feedback Queue"
+toc-depth: 3
+---
+
+## Why Multi-Level Feedback Queue? {.semantic-numbered}
+
+I de forrige kapitlene så vi at `FIFO` har lav overhead, men lar korte jobs vente bak lange. `SJF` kan gi god gjennomsnittlig completion time, men scheduler vet vanligvis ikke hvor lenge en job kommer til å kjøre. `Round Robin` gir flere jobs rask første respons, men korte time quanta kan skape mye context-switch overhead. Vi ønsker derfor en scheduler som **tilpasser seg hvordan threads faktisk bruker CPU-en**.
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+`Multi-Level Feedback Queue (MFQ / MLFQ)` — En scheduling policy som bruker **flere ready queues med ulik priority**. Scheduler observerer om en thread bruker opp CPU-tiden sin eller ofte gir fra seg CPU-en, og justerer hvilken queue den tilhører. Slik kan korte og I/O-bound tasks få rask respons, mens lange compute-bound tasks kan kjøre med mindre overhead.
+:::
+
+MLFQ forsøker å balansere flere mål samtidig: **responsiveness**, **low scheduling overhead**, **starvation freedom**, **fairness** og muligheten til å prioritere brukerarbeid foran mindre viktige background tasks. Ingen enkelt policy oppfyller alle målene perfekt.
+
+---
+
+## Multiple Priority Queues {.semantic-numbered}
+
+### How the Scheduler Chooses a Thread
+
+I stedet for én felles Round Robin-kø bruker MLFQ flere køer. **Scheduler velger alltid en READY thread fra den høyest prioriterte køen som ikke er tom.** Hvis flere threads ligger på samme nivå, deler de CPU-en med Round Robin. En READY thread på et høyere nivå kan preempte en thread som kjører på et lavere nivå.
+
+I en vanlig MLFQ-modell har de høye prioritetsnivåene **korte time quanta**, mens de lave har lengre. Dermed får høyt prioriterte tasks rask respons, mens compute-bound tasks på lavere nivåer slipper å bli avbrutt like ofte.
+
+```text
+                         Highest priority
+P3  | A | B |             quantum = 10 ms
+     ─────────────────────────────────────
+P2  | C |                 quantum = 20 ms
+     ─────────────────────────────────────
+P1  | D | E |             quantum = 40 ms
+     ─────────────────────────────────────
+P0  | F |                 quantum = 80 ms
+                         Lowest priority
+
+Scheduler chooses P3 first.
+Within the same queue: Round Robin.
+```
+
+Dette er et eksempel med fire nivåer. Priority-numrene er bare navn på nivåene; her betyr et høyere nummer høyere priority. Hvis P3 blir tom, velger scheduler fra P2, deretter P1 og til slutt P0.
+
+### How Threads Change Priority
+
+En **ny thread starter normalt i høyeste priority queue**. Scheduler kjenner ennå ikke CPU-behovet dens, så den får mulighet til å kjøre raskt. Etter hvert bruker scheduler threadens oppførsel som feedback:
+
+- **Uses entire time quantum:** Threaden har fortsatt arbeid og flyttes normalt ett nivå ned. Det tyder på at den er compute-bound.
+- **Blocks or yields for I/O:** Threaden bruker ikke hele quantumet og beholder normalt nivået sitt, eller kan flyttes opp. Den trenger kanskje rask CPU-tilgang når I/O er ferdig.
+- **Finishes:** Threaden fjernes fra systemets ready queues.
+
+```text
+New thread
+    │
+    ▼
+HIGH priority
+    │  Uses full quantum
+    ▼
+MEDIUM priority
+    │  Uses full quantum
+    ▼
+LOW priority
+    │
+    └── Continues with longer time slices
+
+Blocks for I/O before quantum expires
+    → Usually keeps priority (or moves up)
+```
+
+Når en thread bruker opp sitt quantum, betyr det ikke at scheduler vet at den *alltid* vil være compute-bound. Men over flere scheduling-beslutninger gir CPU-bruken et nyttig estimat. **MLFQ bruker altså tidligere oppførsel i stedet for å kreve kunnskap om fremtidig runtime**, slik SJF gjør.
+
+---
+
+## CPU-Bound and I/O-Bound Workloads {.semantic-numbered}
+
+### Why Feedback Helps I/O-Bound Threads
+
+En `compute-bound` thread kan normalt bruke hele quantumet sitt. Den blir derfor gradvis flyttet ned til queues med lengre time slices. Det reduserer antall context switches når den skal utføre lange beregninger.
+
+En `I/O-bound` thread kjører kanskje bare noen få milliseconds før den kaller `read()` og går til `WAITING`. Fordi den frivillig gir fra seg CPU-en før quantumet utløper, beholder den ofte høy priority. Når I/O er ferdig og kernel gjør threaden `READY`, kan scheduler velge den raskt, selv om en compute-bound thread kjører på et lavere nivå.
+
+```text
+Thread A (compute-bound)       Thread B (I/O-bound)
+          │                              │
+  Uses full quantum              Runs briefly
+          │                              │
+   Drops priority                  read() → WAITING
+          │                              │
+   Runs longer slices             I/O completes
+          │                              │
+          │                        READY at high priority
+          │                              │
+          └──── Can be preempted ◄──────┘
+```
+
+Dette er måten MLFQ forsøker å kombinere fordelene fra `SJF` og `Round Robin` på. Den vet ikke på forhånd hvilke jobs som er korte, men **threads som trenger lite CPU før de venter på I/O, vil ofte forbli høyt prioritert**. Lange CPU-bursts havner etter hvert lenger ned.
+
+### Starvation and Priority Boosting
+
+En enkel MLFQ har likevel et problem: Hvis det hele tiden finnes READY threads i de høye prioritetskøene, kan en compute-bound thread nederst bli stående uten CPU-tid. Dette er `starvation` — threaden er READY, men scheduler velger stadig andre threads.
+
+En løsning er `priority boosting`: Scheduler flytter med jevne mellomrom threads tilbake til et høyere prioritetsnivå. Da får også threads som har ventet lenge, en ny mulighet til å kjøre.
+
+```text
+HIGH:  [ many new / I/O-bound threads ]
+MID:   [ ]
+LOW:   [ A: compute-bound, waiting ]
+
+Without boosting: A may wait indefinitely.
+
+Periodic priority boost
+          │
+          ▼
+HIGH:  [ ... | A ]
+MID:   [ ]
+LOW:   [ ]
+
+A can compete for CPU time again.
+```
+
+`Priority boosting` er spesielt tydelig i øvingssimulatoren. I en mer generell MLFQ kan scheduler også følge med på **hvor stor CPU-andel hver process faktisk har fått**. Processes som ligger bak sin rettferdige andel, kan få økt priority, mens de som allerede har fått mye CPU-tid, kan få lavere priority. Dette knytter MLFQ til `Max-Min Fairness` fra forrige kapittel.
+
+### Allotment and Gaming the Scheduler
+
+`Time quantum` er hvor lenge en thread får kjøre **i én omgang**. `Allotment` er den **samlede CPU-tiden den får bruke på ett prioritetsnivå før den flyttes ned**. I øvingsarket er standard allotment én time slice per nivå, men en MLFQ kan også tillate flere quanta før demotion.
+
+Hvis scheduler alltid lot en thread beholde høy priority bare ved å gi fra seg CPU-en like før quantumet utløper, kunne en compute-bound thread utnyttet dette. Den kunne utført en kort I/O-operasjon for å unngå å bli flyttet ned, og dermed konkurrert urimelig mye med ekte I/O-bound threads.
+
+Derfor kan en scheduler **telle samlet CPU-bruk på hvert prioritetsnivå**, også når en thread kjører i flere korte omganger. Når den har brukt opp sin allotment, kan den flyttes ned. Nøyaktig hvordan I/O og allotment håndteres, avhenger av MLFQ-varianten.
+
+---
+
+## Worked Example: Three Priority Queues {.semantic-numbered}
+
+Vi bruker oppgaven fra `CPU Scheduling Exercises`. To jobs starter samtidig og trenger **30 ticks CPU-tid hver**. Ingen utfører I/O. Vi bruker tre queues, ett quantum på 10 ticks i hver queue og **én time slice som allotment per nivå**.
+
+| Job | Arrival | Runtime | I/O frequency |
+|---|---:|---:|---:|
+| A | 0 | 30 | 0 |
+| B | 0 | 30 | 0 |
+
+I dette eksemplet er `P2` høyeste priority, `P1` midterste og `P0` laveste. Merk at **alle tre køene har samme quantum på 10 ticks i simulatoren**. Dette er en forenklet øving; den generelle modellen kan ha kortere quanta øverst og lengre nederst.
+
+### Execution Without Priority Boost
+
+```text
+Time:    0    10   20   30   40   50   60
+         |----|----|----|----|----|----|
+CPU:     | A  | B  | A  | B  | A  | B  |
+Priority:| P2 | P2 | P1 | P1 | P0 | P0 |
+         |----|----|----|----|----|----|
+
+A: P2 → P1 → P0 → FINISHED
+B: P2 → P1 → P0 → FINISHED
+```
+
+| Time | Running job | Priority | Hva skjer etterpå? |
+|---|---|---|---|
+| 0–10 | A | P2 | Bruker allotment → P1 |
+| 10–20 | B | P2 | Bruker allotment → P1 |
+| 20–30 | A | P1 | Bruker allotment → P0 |
+| 30–40 | B | P1 | Bruker allotment → P0 |
+| 40–50 | A | P0 | Fullfører |
+| 50–60 | B | P0 | Fullfører |
+
+Begge jobbene bruker hele time slicen hver gang. Derfor blir begge flyttet ned etter hver runde. A blir ferdig ved `t = 50`, mens B blir ferdig ved `t = 60`. De har gjort samme mengde CPU-arbeid, men A var først i den opprinnelige køen og får derfor også fullført først.
+
+```text
+Job A: firstRun = 0,  completion = 50
+Job B: firstRun = 10, completion = 60
+
+Average first response = (0 + 10) / 2 = 5
+Average turnaround     = (50 + 60) / 2 = 55
+Average waiting        = (20 + 30) / 2 = 25
+```
+
+### Periodic Priority Boost
+
+Øvingsarket ber oss også prøve `-B 40` og `-B 20`. Dette betyr at simulatoren **flytter jobbene tilbake til høyeste priority** hver 40. eller 20. tick. Dermed forhindrer vi at en job kan bli permanent stående på et lavt nivå mens nye, høyt prioriterte jobs fortsetter å ankomme.
+
+For akkurat denne workloaden har A og B samme runtime, og ingen nye jobs ankommer. Med `-B 40` blir begge flyttet til P2 ved `t = 40`. Med `-B 20` blir begge flyttet opp allerede ved `t = 20` (og igjen ved `t = 40`). **Rekkefølgen på CPU-kjøringen blir likevel A, B, A, B, A, B**, så completion times endres ikke.
+
+| Policy | First response (A, B) | Completion (A, B) | Avg. turnaround |
+|---|---|---|---:|
+| No boost | 0, 10 | 50, 60 | 55 |
+| Boost every 40 ticks | 0, 10 | 50, 60 | 55 |
+| Boost every 20 ticks | 0, 10 | 50, 60 | 55 |
+
+Vi kan kontrollere kjøringen med simulatoren:
+
+```bash
+cd ostep-homework/cpu-sched-mlfq
+
+python3 mlfq.py -n 3 -q 10 -l "0,30,0:0,30,0" -c
+python3 mlfq.py -n 3 -q 10 -B 40 -l "0,30,0:0,30,0" -c
+python3 mlfq.py -n 3 -q 10 -B 20 -l "0,30,0:0,30,0" -c
+```
+
+Her betyr `-n 3` tre priority queues, `-q 10` et quantum på 10 ticks, `-B` intervallet mellom priority boosts og `-c` at simulatoren viser schedule og beregninger. Hver job i `-l` beskrives som `startTime,runTime,ioFreq`; `0,30,0` betyr ankomst ved tick 0, 30 ticks CPU-tid og ingen I/O.
+
+**Hvorfor ser vi ikke bedre turnaround time med boosting her?** Fordi det ikke er starvation i denne workloaden. Begge jobs får kjøre regelmessig uansett. Boosting blir viktigere når nye korte eller I/O-bound jobs stadig ankommer og ellers kunne holdt en compute-bound job på laveste nivå uten CPU-tid.
+
+---
+
+## MLFQ: Benefits and Limitations {.semantic-numbered}
+
+MLFQ forsøker å kombinere flere gode egenskaper fra tidligere policies. `FIFO` gir lav overhead, `SJF` favoriserer kort arbeid, `Round Robin` lar flere jobs få CPU-tid, og `Max-Min Fairness` forsøker å sikre en rimelig fordeling. MLFQ nærmer seg disse målene ved å **justere priority ut fra observert CPU-bruk**.
+
+| Mekanisme | Hvorfor brukes den? |
+|---|---|
+| Flere priority queues | Skiller tasks med ulike CPU-behov |
+| Korte quanta på høye nivåer | Gir rask respons |
+| Lengre quanta på lave nivåer | Reduserer context-switch overhead |
+| Demotion etter CPU-bruk | Lar compute-bound tasks flytte ned |
+| Beholde/øke priority etter I/O | Lar I/O-bound tasks fortsette raskt |
+| Priority boost / fair-share adjustment | Motvirker starvation og urimelig fordeling |
+
+**MLFQ er ikke optimal på alle målene samtidig.** En høyprioritert task kan forsinke lavprioritert arbeid, korte time quanta kan gi overhead, og en thread kan endre oppførsel under kjøring. Derfor må en praktisk scheduler kombinere feedback med regler som hindrer starvation og urettferdig CPU-fordeling.
+
+I neste del av modulen går vi fra én CPU til flere cores. Da må scheduler ikke bare velge **hvilken thread** som skal kjøre, men også **hvilken CPU core** den bør kjøre på. Dette gjør cache locality, lock contention og processor affinity viktige.
+
+---

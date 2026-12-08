@@ -1,0 +1,177 @@
+---
+title: "Magnetic Disks and Scheduling"
+toc-depth: 3
+---
+
+## How a Magnetic Disk Works {.semantic-numbered}
+
+En `Hard Disk Drive (HDD)` lagrer data magnetisk på roterende `platters`. Et `read/write head` leser eller skriver mens platene roterer. For å nå data på et annet `track`, må diskens arm flytte hodet. Dette er grunnen til at **hvor data ligger fysisk, påvirker hvor lang tid en HDD-request tar**.
+
+| Del | Oppgave |
+|---|---|
+| **Platter / surface** | Magnetisk lagringsflate |
+| **Track** | Sirkelformet lagringsområde på en surface |
+| **Sector** | Mindre lagringsenhet langs et track |
+| **Read/write head** | Leser eller endrer data |
+| **Arm assembly** | Flytter hodene mellom tracks |
+| **Cylinder** | Tracks på forskjellige surfaces med samme omtrentlige radius |
+| **Controller** | Håndterer kommandoer, posisjonering og intern buffering |
+
+```text
+Platter sett ovenfra:
+
+       ┌──────────────────┐
+       │  Outer track     │
+       │ ┌──────────────┐ │
+       │ │ Middle track │ │
+       │ │ ┌──────────┐ │ │
+       │ │ │  Inner   │ │ │
+       │ │ └──────────┘ │ │
+       │ └──────────────┘ │
+       └──────────────────┘
+
+Hodet flyttes mellom tracks, mens platen roterer.
+```
+
+Filesystemet ber ikke vanligvis om «track 4, sector 3». Disken eksponerer `Logical Block Addresses (LBA)`, og controlleren oversetter disse til fysisk plassering. Dette gjør at samme block-device interface kan brukes uten at kernel må kjenne den eksakte diskgeometrien.
+
+---
+
+## Seek, Rotational Delay and Transfer Time {.semantic-numbered}
+
+Når en block skal leses fysisk, kan disken måtte utføre tre deler av arbeidet:
+
+1. **Seek time:** Flytte head til riktig track og stabilisere det.
+2. **Rotational latency:** Vente til riktig sector roterer under head.
+3. **Transfer time:** Overføre dataene når sektoren passerer.
+
+En forenklet modell er:
+
+$$
+T_{\text{access}} = T_{\text{seek}} + T_{\text{rotation}} + T_{\text{transfer}}
+$$
+
+Platen roterer også **mens seek pågår**. Den gjenværende rotational latency beregnes derfor fra posisjonen disken har når hodet har nådd riktig track.
+
+### Seek Time
+
+Seek time avhenger av hvor langt hodet må bevege seg. Korte seeks til et nabotrack er normalt raskere enn å flytte armen mellom ytterste og innerste track. Derfor prøver filesystems å oppnå god **spatial locality**: data som brukes sammen, plasseres nær hverandre.
+
+### Rotational Latency
+
+Hvis disken roterer med `7200 RPM`, er tiden for én omdreining:
+
+$$
+T_{\text{revolution}} = \frac{60}{7200} \approx 8.33\text{ ms}
+$$
+
+Ved en tilfeldig sector-posisjon kan vi som enkel gjennomsnittsmodell anta en halv omdreining:
+
+$$
+T_{\text{average rotation}} \approx 4.17\text{ ms}
+$$
+
+Selv med **null seek time** kan HDD-en altså måtte vente flere millisekunder før riktig sector kommer under hodet.
+
+### Transfer Time
+
+Når sectoren passerer under head, kan data overføres. Ved små random reads er posisjonering ofte dyrere enn selve overføringen. Ved store sequential reads blir transfer bandwidth viktigere, siden flere sectors kan leses etter hverandre.
+
+---
+
+## Why Sequential Access Is Often Faster {.semantic-numbered}
+
+`Sequential Access` betyr å lese data i logisk rekkefølge. Hvis filens blocks også ligger fysisk sammenhengende, kan disken lese dem med få ekstra seeks. Ved `Random Access` til spredte blocks kan head måtte flyttes på nytt for hver request.
+
+```text
+Contiguous file: [A][A][A][A] → få ekstra seeks
+Fragmented file: [A][B][A][C][A] → flere posisjonsbytter
+```
+
+Dette er en sentral grunn til at filsystemets **allocation policy** og defragmentation kan påvirke HDD performance. Merk at sequential *logisk* lesing ikke nødvendigvis betyr fysisk contiguous lesing: filen kan være fragmented.
+
+Disken har ofte også en intern controller buffer. Den kan beholde nylig leste sectors eller lese videre langs et track (`track buffering`). Denne bufferen er forskjellig fra kernel sin page cache. Både controller og kernel kan også bruke write buffering, så en fullført request på ett nivå er ikke automatisk en garanti om durable data på det neste.
+
+---
+
+## Disk Request Scheduling {.semantic-numbered}
+
+Når flere processes utfører I/O, kan mange requests vente i en kø. En `Disk Scheduler` bestemmer hvilken request som skal utføres neste gang. På HDD påvirker valget hvor langt head må flyttes, og hvilken sector som rekker å komme under hodet.
+
+```text
+Processes → Block I/O queue → Scheduling → HDD controller
+             [0, 35, 18]                   │
+                                           ▼
+                                  seek + rotate + transfer
+```
+
+`CPU Scheduling` velger hvilken READY thread som kjører. **Disk Scheduling velger hvilken I/O-request storage device skal håndtere**. En thread kan være WAITING mens requesten dens står i I/O-køen.
+
+### FIFO and SSTF
+
+`FIFO (First In, First Out)` behandler requests i ankomstrekkefølge. Det er enkelt, men kan føre til lange bevegelser mellom ytterste og innerste track.
+
+`SSTF (Shortest Seek Time First)` velger requesten med kortest seek fra hodets nåværende posisjon. Det kan redusere armbevegelsen, men en request langt unna kan bli forbigått mange ganger.
+
+| | FIFO | SSTF |
+|---|---|---|
+| Velger neste request etter | Ankomst | Kortest seek |
+| Fordel | Forutsigbar rekkefølge | Kan redusere seek time |
+| Ulempe | Unødvendige lange seeks | Risiko for starvation |
+
+`Starvation` betyr at en request blir stående og vente svært lenge fordi nye, nærmere requests stadig prioriteres. Dette er ikke deadlock: disken utfører fortsatt annet arbeid.
+
+**SSTF ser bare på seek.** En request med kort seek kan likevel kreve nesten en hel rotasjon. `SPTF (Shortest Positioning Time First)` tar også hensyn til rotational delay. Mer avanserte elevator-baserte strategier som SCAN og CSCAN prøver å kombinere effektivitet med mer forutsigbar betjening. Det er ikke nødvendig å memorere disse algoritmene i detalj for denne modulen; poenget er hvorfor request order påvirker performance og fairness.
+
+---
+
+## Disk Simulator: Access Time {.semantic-numbered}
+
+Øvingsarket bruker `disk.py` med tre tracks og følgende standardverdier:
+
+| Parameter | Verdi |
+|---|---|
+| Blocks per track | 12 |
+| Outer / middle / inner | `0–11` / `12–23` / `24–35` |
+| One revolution | 360 time units |
+| One block transfer | 30 time units |
+| Seek between adjacent tracks | 40 time units |
+| Initial head position | Halvveis gjennom block 6 på outer track |
+
+### Read Block 18
+
+Block 18 ligger på middle track, så head må flyttes ett track innover: **seek = 40**. Hver block dekker `360/12 = 30` grader, og starten av block 18 ligger ved samme vinkel som starten av block 6 i simulatoren. Siden head starter halvveis gjennom block 6, gjenstår 345 grader til denne vinkelen kommer tilbake.
+
+Platen roterer 40 grader mens seek utføres. **Gjenværende rotational delay = 345 − 40 = 305**. Overføringen tar 30:
+
+$$
+T_{\text{access}} = 40 + 305 + 30 = \boxed{375\text{ time units}}
+$$
+
+Det avgjørende er at seek-tiden allerede inngår i rotasjonen som skjer underveis; vi legger ikke til ventetiden dobbelt.
+
+For å forstå block 18-beregningen kan vi følge tiden i riktig rekkefølge: Når requesten starter, er det **345 time units** til sector-starten kommer under hodet. Seek bruker de første 40 enhetene av denne perioden mens platen fortsetter å rotere. Når head har nådd middle track, gjenstår derfor **305 enheter** med ren rotasjonsventing, før de 30 enhetene med overføring kan begynne. Vi legger ikke til 345 *etter* seek, for da ville rotasjonen under seek blitt telt to ganger.
+
+### FIFO vs. SSTF for `0,35,18`
+
+```text
+FIFO: 0 (outer) → 35 (inner) → 18 (middle)
+SSTF: 0 (outer) → 18 (middle) → 35 (inner)
+```
+
+| Komponent | FIFO | SSTF |
+|---|---:|---:|
+| Seek | 120 | 80 |
+| Rotation | 525 | 355 |
+| Transfer | 90 | 90 |
+| **Total** | **735** | **525** |
+
+SSTF reduserer seek fra 120 til 80, men påvirker også rotational delay fordi platen roterer mens disken behandler de foregående requestene. Dermed blir samlet forskjell større enn bare besparelsen i seek time. Tallene gjelder akkurat denne geometrien og startposisjonen.
+
+---
+
+## What Scheduling Can and Cannot Fix {.semantic-numbered}
+
+På HDD kan en gunstig rekkefølge på requests redusere mekanisk ventetid. Men kernel kjenner ikke nødvendigvis diskens eksakte interne plassering, og controlleren kan selv omorganisere requests. Requests kan heller ikke alltid endre rekkefølge fritt når korrekthet og durability krever bestemte avhengigheter.
+
+SSD-er har ingen diskarm eller rotasjon, så deres scheduling handler mer om køer, parallelism og controller-ressurser enn om seek distance. **Hovedpoenget er at scheduling må ta hensyn til egenskapene ved storage hardware, og at lavest kostnad for neste request ikke alltid er best for alle requests.**

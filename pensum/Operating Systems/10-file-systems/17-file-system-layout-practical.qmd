@@ -1,0 +1,772 @@
+
+---
+title: "File System Layout Practical"
+toc-depth: 3
+---
+
+## File System Layout Practical
+
+Denne praktiske delen undersøker hvordan **FAT og FFS plasserer files, directories, inodes og data blocks på storage**. Begge filesystemene skal håndtere de samme filoperasjonene, men bruker forskjellige datastrukturer og allocation policies.
+
+Vi bruker tre oppgaver fra filesystem-øvingen:
+
+- **File System Layout:** Undersøke hvordan FAT og FFS plasserer directories og files.
+- **Fragmentation and Allocation:** Se hvordan sletting etterlater ledige hull, og hvordan allocation policy påvirker plasseringen av nye filer.
+- **Random Access and Large Files:** Undersøke kostnaden ved FAT chain traversal og hvordan FFS håndterer store filer.
+
+Målet er å kunne **forutsi hvordan filesystemets layout endres etter hver operasjon**, og forklare hvorfor FAT og FFS gir forskjellige resultater.
+
+---
+
+## File System Simulators
+
+### FAT and FFS Simulators
+
+Vi bruker to simulatorer fra `ostep-homework`:
+
+| Simulator | File System | Hva viser den? |
+|---|---|---|
+| `file-fat/fat.py` | FAT | Directory entries, FAT chains og block allocation |
+| `file-ffs/ffs.py` | FFS | Inodes, cylinder groups og data block allocation |
+
+Begge simulatorene kan lese en command file som beskriver en serie filoperasjoner.
+
+| Command | Betydning |
+|---|---|
+| `dir /p` | Oppretter en directory |
+| `file /p n` | Oppretter en fil på `n` blocks |
+| `delete /p` | Sletter en fil eller directory |
+| `read /p b` | Leser logical block `b` i filen |
+
+For eksempel:
+
+```text
+dir /a
+file /a/c 2
+file /a/d 3
+delete /a/c
+```
+
+Disse kommandoene oppretter directory `/a`, lager to filer med henholdsvis to og tre data blocks, og sletter deretter `/a/c`.
+
+Simulatorene viser hvordan operasjonene endrer filesystemets interne strukturer. Dette er en forenklet modell av FAT og FFS, ikke en komplett implementasjon av alle mekanismene i et virkelig filesystem.
+
+### Running and Checking Results
+
+Oppgavene bruker eksisterende input files, for eksempel `in.example1` og `in.fragmented`.
+
+Vi kan kjøre FFS-simulatoren med:
+
+```bash
+cd ostep-homework/file-ffs
+python3 ffs.py -f in.example1
+```
+
+Og FAT-simulatoren med:
+
+```bash
+cd ostep-homework/file-fat
+python3 fat.py -f in.example1
+```
+
+`-f` angir hvilken command file simulatoren skal lese.
+
+Som standard skjuler simulatorene deler av allocation map bak spørsmålstegn. Oppgaven er derfor å prøve å beregne resultatet selv før vi bruker `-c` for å vise svaret.
+
+| Argument | Betydning |
+|---|---|
+| `-f` | Leser operasjoner fra en command file |
+| `-c` | Beregner og viser resultatet |
+| `-M` | Viser symbol mapping |
+| `-S` | Viser per-file statistics |
+| `-T` | Viser file spans, altså sammenhengende block-områder |
+
+For eksempel:
+
+```bash
+python3 fat.py -f in.example1 -c -M
+```
+
+**Arbeidsmåten er å forutsi layouten først og deretter bruke simulatoren til å kontrollere resultatet.** Dette er spesielt relevant for eksamensoppgaver der vi får en serie filoperasjoner og skal finne den resulterende filesystem-layouten.
+
+---
+
+## Exercise 1: One Workload, Two File Systems {.semantic-exercise}
+
+### Running the Same Workload
+
+Den første oppgaven bruker samme command file i begge simulatorene. Den inneholder to directories og fire filer på to blocks hver.
+
+```bash
+# FFS
+cd ostep-homework/file-ffs
+python3 ffs.py -f in.example1
+
+# FAT
+cd ../file-fat
+python3 fat.py -f in.example1
+```
+
+Vi skal undersøke hvor directories og files plasseres, og hvordan filesystemet finner en bestemt data block.
+
+### FFS: Inodes and Cylinder Groups
+
+FFS deler storage inn i `cylinder groups`, også kalt `block groups`. Hver gruppe inneholder inodes og data blocks.
+
+I simulatoren starter root directory `/` i cylinder group 0. Når nye directories opprettes, forsøker FFS å plassere dem i andre groups. Vanlige filer plasseres derimot helst i samme group som parent directory.
+
+For workloaden får vi følgende overordnede organisering:
+
+```text
+Cylinder Group 0
+└── Root Directory (/)
+
+
+Cylinder Group 1
+├── Directory /a
+├── File /a/c
+└── Other Files in /a
+
+
+Cylinder Group 2
+├── Directory /b
+└── File /b/f
+```
+
+Når `/a/c` opprettes, velger FFS en ledig inode i group 1 og allokerer data blocks i samme group.
+
+Inode inneholder pointers til filens data blocks:
+
+```text
+Directory /a
+      │
+      │ c → Inumber
+      ▼
+    Inode
+      │
+      ├── Direct[0] ──► Data Block
+      └── Direct[1] ──► Data Block
+```
+
+FFS forsøker altså å plassere **filens inode og data blocks nær parent directory**, slik at HDD-en trenger færre seeks ved tilgang til relaterte filer.
+
+Dette forklarer også hvorfor `/a` og `/b` havner i forskjellige cylinder groups. Hvis alle nye directories ble plassert i samme group, kunne denne gruppen raskt bli full.
+
+### FAT: Directory Blocks and FAT Chains
+
+FAT bruker ikke samme cylinder-group-organisering. I stedet allokerer simulatoren de neste ledige blocks og kobler filens data sammen gjennom FAT-tabellen.
+
+I oppgaven er root directory plassert i block `0`. Deretter får `/a` block `1` og `/b` block `2`.
+
+Filen `/a/c`, som inneholder to data blocks, får blocks `3` og `4`.
+
+```text
+FAT Layout
+
+Block 0: Root Directory
+Block 1: Directory /a
+Block 2: Directory /b
+Block 3: File /a/c
+Block 4: File /a/c
+```
+
+Directory entryen til `/a/c` inneholder start block `3` og filens størrelse. FAT-tabellen kobler blocks sammen:
+
+```text
+Directory Entry: /a/c
+Start Block = 3
+       │
+       ▼
+    FAT[3] = 4
+       │
+       ▼
+    FAT[4] = END
+```
+
+FAT lagrer altså ikke en separat pointer til hver block i directory entryen. Den lagrer bare start block, mens resten av filen finnes ved å følge FAT chain.
+
+### Finding the Second Block of a File
+
+Oppgaven spør også hvordan de to filesystemene finner den andre data blocken i `/a/e`.
+
+I FAT har `/a/e` start block `7`. Tabellen inneholder:
+
+```text
+FAT[7] = 8
+FAT[8] = END
+```
+
+Når filesystemet ønsker logical file block 1, begynner det ved start block 7 og følger én FAT-link til block 8.
+
+I FFS bruker filesystemet derimot filens inode:
+
+```text
+FAT:
+
+Start Block 7
+      │
+      ▼
+FAT[7] = 8
+      │
+      ▼
+Storage Block 8
+
+
+FFS:
+
+Inode
+   │
+   ▼
+Direct[1]
+   │
+   ▼
+Second Data Block
+```
+
+**FFS kan finne en bestemt data block gjennom inode sine pointers, mens FAT må følge chain fra filens start block.**
+
+Denne forskjellen blir særlig viktig ved random access til store filer.
+
+### Checking the Layout
+
+Vi kontrollerer resultatene med:
+
+```bash
+cd ostep-homework/file-ffs
+python3 ffs.py -f in.example1 -c -M
+
+cd ../file-fat
+python3 fat.py -f in.example1 -c -M
+```
+
+For hver fil bør vi kunne identifisere dens metadata, hvilke data blocks den bruker, og hvordan filesystemet finner neste block.
+
+---
+
+## Exercise 2: Deletion and Fragmentation {.semantic-exercise}
+
+### Creating Holes in Storage
+
+Den andre oppgaven undersøker hva som skjer når filer slettes og nye filer blir opprettet i den frigjorte plassen.
+
+Workloaden oppretter først tre filer med to data blocks hver. Deretter slettes `/b`, før en ny fil `/d` på fire blocks opprettes.
+
+```text
+Create /a (2 blocks)
+Create /b (2 blocks)
+Create /c (2 blocks)
+
+Delete /b
+
+Create /d (4 blocks)
+```
+
+Når `/b` slettes, markeres dens data blocks som ledige. Men de eksisterende filene `/a` og `/c` blir ikke automatisk flyttet for å samle all ledig plass.
+
+Resultatet blir et **hole** mellom allokerte blocks.
+
+### Running the Workload
+
+FAT og FFS har forskjellige versjoner av `in.fragmented`. Derfor kopierer vi FAT-versjonen til FFS, slik at begge simulatorene bruker nøyaktig samme workload.
+
+```bash
+cd ostep-homework/file-fat
+
+python3 fat.py -f in.fragmented
+
+cp in.fragmented ../file-ffs/frag.txt
+
+cd ../file-ffs
+
+python3 ffs.py -f frag.txt
+```
+
+### FAT: First-Fit Allocation
+
+FAT-simulatoren bruker en enkel first-fit allocation policy. Når fil `/d` opprettes, bruker den først de ledige blocks som `/b` etterlot seg.
+
+I oppgaven er blocks `3` og `4` blitt ledige. De neste tilgjengelige blocks er `7` og `8`.
+
+```text
+Before Creating /d:
+
+Block:   1  2  3  4  5  6  7  8
+Status:  A  A  .  .  C  C  .  .
+
+. = Free
+```
+
+Når `/d` trenger fire blocks, blir layouten:
+
+```text
+After Creating /d:
+
+Block:   1  2  3  4  5  6  7  8
+Status:  A  A  D  D  C  C  D  D
+```
+
+FAT chain for `/d` blir:
+
+```text
+Directory Entry: /d
+Start Block = 3
+       │
+       ▼
+3 → 4 → 7 → 8 → END
+```
+
+Filen består nå av to separate contiguous regions:
+
+| Extent | Storage Blocks | Length |
+|---|---|---:|
+| 1 | 3–4 | 2 |
+| 2 | 7–8 | 2 |
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+`Extent` — En sammenhengende rekke storage blocks.
+:::
+
+**FAT kan representere fragmented filer uten problemer**, fordi FAT chain beskriver riktig logical block order. Men den fysiske plasseringen kan gi ekstra seek og rotational delay ved sequential access på en HDD.
+
+### FFS: First Fit vs. Contiguous Allocation
+
+FFS-simulatoren har også en first-fit allocation policy. Med standardinnstillingen får `/d` følgende data blocks:
+
+```text
+FFS Default Allocation:
+
+Block:   0  1  2  3  4  5  6  7  8  9
+Status:  /  A  D  D  C  C  D  D  .  .
+```
+
+File `/d` bruker blocks:
+
+```text
+2, 3, 6, 7
+```
+
+Denne filen er også fragmented. Forskjellen fra FAT er at FFS sin inode inneholder pointers til alle fire data blocks:
+
+```text
+Inode of /d
+
+Direct[0] ──► Block 2
+Direct[1] ──► Block 3
+Direct[2] ──► Block 6
+Direct[3] ──► Block 7
+```
+
+Selv om dataene ligger i to separate områder, trenger FFS ikke følge en linked list for å finne logical block 3. Det kan bruke `Direct[3]` direkte.
+
+### Requiring Four Contiguous Blocks
+
+FFS-simulatoren lar oss endre allocation policy med `-C`.
+
+```bash
+python3 ffs.py -f frag.txt -c -C 4
+```
+
+`-C 4` gjør at simulatoren forsøker å finne en sammenhengende rekke med minst fire ledige blocks for den aktuelle allokeringen.
+
+Da hopper den over hullet på to blocks og plasserer `/d` i blocks:
+
+```text
+6, 7, 8, 9
+```
+
+```text
+Block:   0  1  2  3  4  5  6  7  8  9
+
+Default:
+         /  A  D  D  C  C  D  D  .  .
+
+-C 4:
+         /  A  .  .  C  C  D  D  D  D
+```
+
+Dette gir bedre spatial locality for `/d`, fordi alle fire blocks ligger sammenhengende.
+
+Samtidig blir hullet på to blocks bevart, slik at en mindre fil kan bruke det senere.
+
+**Allocation policy bestemmer altså om filesystemet prioriterer å bruke de første ledige blocks eller å finne et større sammenhengende område.**
+
+Resultatene kan kontrolleres med:
+
+```bash
+# FAT
+cd ostep-homework/file-fat
+python3 fat.py -f in.fragmented -c -M -S -T
+
+# FFS
+cd ../file-ffs
+python3 ffs.py -f frag.txt -c
+python3 ffs.py -f frag.txt -c -C 4
+```
+
+---
+
+## The Disk Cost of Fragmentation
+
+### Comparing Fragmented and Contiguous Reads
+
+Vi kan bruke `disk.py` fra Storage Systems-øvingen til å undersøke hvordan den fysiske plasseringen påvirker I/O time.
+
+FAT-filen `/d` bruker følgende blocks:
+
+```text
+3 → 4 → 7 → 8
+```
+
+Vi sammenligner dette med en hypotetisk contiguous plassering:
+
+```text
+3 → 4 → 5 → 6
+```
+
+Begge består av fire blocks, men den første har et hull mellom block 4 og block 7.
+
+```bash
+cd ostep-homework/file-disks
+
+python3 disk.py -a 3,4,7,8 -c
+python3 disk.py -a 3,4,5,6 -c
+```
+
+I simulatorens standardmodell ligger alle disse blocks på outer track.
+
+Resultatene fra øvingen er:
+
+| File Layout | Total I/O Time |
+|---|---:|
+| **Fragmented:** 3, 4, 7, 8 | 435 time units |
+| **Contiguous:** 3, 4, 5, 6 | 375 time units |
+
+Forskjellen blir:
+
+$$
+435 - 375 = \boxed{60 \text{ time units}}
+$$
+
+Siden alle blocks ligger på samme track, skyldes forskjellen **rotational waiting**, ikke ekstra seek mellom tracks.
+
+Når HDD-en har lest block 4, må den vente til block 7 begynner å passere under head. Hvis filen i stedet hadde brukt block 5 og 6, kunne lesingen fortsatt uten samme ekstra ventetid.
+
+Den contiguous plasseringen `3,4,5,6` brukes her bare som sammenligning i `disk.py`. Det er ikke den samme plasseringen som FFS-simulatoren valgte med `-C 4`.
+
+### Does Following a FAT Chain Require More Disk I/O?
+
+FAT-tabellen lagres persistent på storage, men kan også caches i RAM.
+
+Hvis hele FAT-tabellen finnes i RAM, kan filesystemet følge:
+
+```text
+FAT[3] → FAT[4] → FAT[7] → FAT[8]
+```
+
+uten å lese FAT entries fra disk for hvert steg.
+
+Da er det først og fremst **selve data blockene** som må hentes fysisk, dersom de ikke allerede er cached.
+
+Hvis FAT-tabellen ikke er cached, kan chain traversal kreve ekstra disk reads for å hente FAT entries.
+
+Dette gir to forskjellige performance-problemer:
+
+- **Index Lookup Cost:** Hvor mange FAT entries filesystemet må følge for å finne en bestemt logical block.
+- **Physical I/O Cost:** Hvor lang tid det tar å hente data blocks fra deres fysiske storage locations.
+
+**Caching kan redusere FAT lookup-kostnaden på disk, men den endrer ikke den fysiske plasseringen av data blocks.** Derfor kan en fragmented fil fortsatt ha dårlig sequential performance selv om hele FAT-tabellen finnes i RAM.
+
+---
+
+## Exercise 3: Random Access and Large Files {.semantic-exercise}
+
+### Random Access in FAT
+
+Den tredje oppgaven undersøker hvorfor FAT har dårlig random access performance for store filer.
+
+Vi bruker `in.randomaccess`, som inneholder en fil `/b` på 18 blocks og flere read-operasjoner.
+
+```bash
+cd ostep-homework/file-fat
+
+python3 fat.py -f in.randomaccess
+```
+
+Directory entryen til `/b` inneholder bare start block. Hvis programmet ønsker logical file block `n`, må FAT følge `n` links gjennom chain fra starten.
+
+Anta at vi ønsker logical block 17:
+
+```text id="20g7tn"
+Logical Block:
+
+0 → 1 → 2 → ... → 16 → 17
+```
+
+Filesystemet må følge:
+
+$$
+\boxed{17 \text{ FAT steps}}
+$$
+
+For en fil med én million blocks vil et oppslag av logical block 999999 kreve:
+
+$$
+\boxed{999\,999 \text{ FAT steps}}
+$$
+
+Dette er grunnen til at FAT har `O(n)` lookup cost for en vilkårlig logical file block, når oppslaget starter fra filens første block.
+
+Ved sequential access kan filesystemet huske hvilken block det nettopp leste og fortsette direkte til neste FAT entry. Derfor trenger det ikke starte chain traversal på nytt for hver sequential read.
+
+### FAT Table in RAM
+
+I `fat.py` behandles FAT-tabellen som tilgjengelig i RAM. Antallet FAT steps viser derfor **antallet table lookups**, ikke nødvendigvis antallet fysiske disk reads.
+
+I et virkelig filesystem blir dette viktig:
+
+| Situation | Resultat |
+|---|---|
+| **FAT Cached in RAM** | Chain traversal bruker memory accesses |
+| **FAT Not Cached** | Oppslagene kan kreve ekstra disk reads |
+| **Sequential Reading** | Filesystemet kan fortsette fra nåværende block |
+| **Random Reading** | Kan måtte følge en lang chain fra start |
+
+Caching gjør FAT-oppslag raskere, men krever RAM. Siden FAT har én entry per data block, øker tabellens størrelse med antallet blocks på volumet.
+
+**Dette viser en avveining mellom memory usage og filesystem performance.** En cached FAT-tabell reduserer disk I/O, men bruker plass som ellers kunne blitt brukt til annen caching.
+
+### FFS: Direct and Indirect Pointers
+
+FFS bruker inode pointers og trenger ikke følge alle foregående data blocks.
+
+Hvis en fil bruker de første 12 direct pointers, kan filesystemet finne logical file block `n` direkte gjennom `Direct[n]`.
+
+For større filer brukes single, double og triple indirect pointers.
+
+```text id="2awljk"
+FFS Inode
+    │
+    ├── Direct Pointers
+    │
+    ├── Single Indirect
+    │       │
+    │       ▼
+    │   Pointer Block
+    │
+    ├── Double Indirect
+    │
+    └── Triple Indirect
+```
+
+Filesystemet kan beregne hvilke pointer entries som representerer ønsket logical block. Selv om filen inneholder svært mange blocks, trenger det bare å følge et begrenset antall pointer-nivåer.
+
+Dette gir en viktig forskjell:
+
+| File System | Random Access to Logical Block n |
+|---|---|
+| **FAT** | Følger normalt `n` links fra start block |
+| **FFS** | Beregner riktig pointer og følger få pointer-nivåer |
+
+**FFS er derfor bedre egnet til workloads som krever hyppig random access til store filer.**
+
+### Large Files Across Cylinder Groups
+
+Vi skal også undersøke hvordan store filer påvirker placement i FFS.
+
+Øvingen bruker `in.largefile`, der FFS-versjonen inneholder en fil `/a` på 40 blocks.
+
+```bash
+cd ostep-homework/file-ffs
+
+python3 ffs.py -f in.largefile -c
+```
+
+I dette eksemplet får ikke hele filen plass i én cylinder group. FFS fyller først group 0 og fortsetter deretter i group 1.
+
+```text id="sjlcj2"
+File /a: 40 Blocks
+
+Cylinder Group 0
+[A][A][A][A][A] ...
+
+Cylinder Group 1
+[A][A][A][A][A] ...
+```
+
+Dette omtales som `large-file exception`.
+
+FFS forsøker å holde en fils data samlet, men en stor fil må kunne fortsette i andre groups hvis den ikke får plass i den første.
+
+Inode kan fortsatt adressere alle data blocks gjennom direct og indirect pointers. **Kostnaden ligger i fysisk locality**, siden HDD-en kan trenge en lengre seek mellom gruppene ved sequential access.
+
+FAT-versjonen av `in.largefile` inneholder en annen workload, med en fil `/b` på åtte blocks.
+
+```bash
+cd ostep-homework/file-fat
+
+python3 fat.py -f in.largefile -c -S
+```
+
+De to `in.largefile`-filene er forskjellige med vilje. Vi skal derfor ikke anta at simulatorene bruker samme filstørrelser i denne delen av oppgaven.
+
+---
+
+## Exam Practice: Reconstructing an FFS Layout
+
+### Reading an FFS Layout
+
+Eksamen høsten 2024 inneholdt en oppgave der vi fikk en FFS-layout og skulle finne hvilke kommandoer som hadde opprettet den.
+
+I oppgaven er filesystemet delt inn i fire cylinder groups. Hver linje viser én group, der første block-kolonne viser inode allocation og de neste kolonnene viser data blocks.
+
+Et eksempel på layout:
+
+```text id="usksac"
+Group   Inodes       Data Blocks
+
+0       /ab-------   /aaaabb---  ----------  ----------
+1       c---------   c---------  ----------  ----------
+2       ----------   ----------  ----------  ----------
+3       ----------   ----------  ----------  ----------
+```
+
+Symbolene representerer hvilke filer og directories som bruker de aktuelle inode- og data-plassene.
+
+- `/` representerer root directory.
+- `a`, `b` og `c` representerer filer eller directories med disse navnene.
+- `-` betyr at plassen er ledig.
+
+For å løse slike oppgaver må vi se på **hvilke inodes som finnes, hvor data blocks ligger, og hvilken cylinder group de tilhører**.
+
+### Example 1: Creating Files and a Directory
+
+Vi ønsker følgende layout:
+
+```text id="hgvbf8"
+Group 0:
+Inodes: /ab-------
+Data:   /aaaabb---
+
+Group 1:
+Inodes: c---------
+Data:   c---------
+```
+
+Root directory `/` ligger allerede i group 0.
+
+File `/a` bruker fire data blocks, og file `/b` bruker to data blocks. Begge ligger i root directory og plasseres derfor i group 0.
+
+Directory `/c` får derimot sin egen cylinder group.
+
+En gyldig kommandosekvens er:
+
+```text
+file /a 4
+file /b 2
+dir /c
+```
+
+Dette gir:
+
+```text
+Group 0
+├── Root Directory /
+├── File /a: 4 blocks
+└── File /b: 2 blocks
+
+Group 1
+└── Directory /c
+```
+
+**Vanlige filer plasseres i parent directory sin group, mens nye subdirectories helst plasseres i en annen group.**
+
+### Example 2: Reusing Free Space
+
+Vi endrer deretter layouten til:
+
+```text id="fl2i69"
+Group 0:
+Inodes: /abc------
+Data:   /aaaabbccc
+
+Group 1:
+Inodes: ----------
+Data:   ----------
+```
+
+Vi ser at `c` nå ligger i group 0 og bruker tre data blocks. Samtidig er group 1 blitt tom.
+
+Det betyr at den tidligere directory-en `/c` må ha blitt slettet, og at en ny regular file med samme navn er opprettet i root directory.
+
+Kommandoene blir:
+
+```text
+delete /c
+file /c 3
+```
+
+Her er det viktig å forstå at **filename alene ikke avgjør hvilken group filen plasseres i**.
+
+Da `/c` var en directory, fikk den sin egen group. Når `/c` opprettes som en vanlig fil, forsøker FFS i stedet å plassere den i samme group som parent directory `/`.
+
+### Example 3: Large File Allocation
+
+Den siste delen av eksamensoppgaven oppretter en ny directory `/d` og en stor fil `/d/E` på 29 blocks.
+
+```text
+dir /d
+file /d/E 29
+```
+
+Directory `/d` plasseres i group 1, som nå er ledig. Filen `/d/E` får også inode og data blocks i denne gruppen.
+
+I eksamensmodellen har group 1 plass til directory blocken og 29 data blocks, slik at filen akkurat får plass.
+
+```text id="5h7i6n"
+Group 1
+
+Inodes:
+dE--------
+
+Data Blocks:
+dEEEEEEEEE EEEEEEEEEE EEEEEEEEEE
+```
+
+Dette viser hvordan FFS forsøker å holde en vanlig fil nær parent directory, også når filen er stor.
+
+Hvis `/d/E` hadde trengt flere blocks enn det var ledig plass til i group 1, måtte filesystemet fortsette allokeringen i en annen group.
+
+### How to Solve These Questions
+
+For å rekonstruere en FFS-layout må vi se på hvordan kommandoene endrer både inodes og data blocks.
+
+| Operation | Hva må oppdateres? |
+|---|---|
+| `dir /a` | Ny directory inode og directory data block, helst i en annen group |
+| `file /a n` | Ny fil-inode og `n` data blocks i parent directory sin group |
+| `delete /a` | Frigjør inode og tilhørende data blocks |
+| Large file | Kan bruke flere cylinder groups dersom den ikke får plass i én |
+
+Det er viktig å følge **rekkefølgen på operasjonene**. First-fit allocation bruker den ledige plassen som finnes på det tidspunktet filen opprettes, ikke den plassen som ville vært mest praktisk etter alle operasjonene.
+
+---
+
+## Understanding the Practical Results
+
+De tre øvingsoppgavene viser hvordan filesystemets datastrukturer og allocation policies påvirker både storage layout og performance.
+
+| Practical | Hva undersøker vi? | Viktigste sammenheng |
+|---|---|---|
+| **Same Workload** | FAT vs. FFS layout | FAT chains og FFS inodes organiserer file blocks forskjellig |
+| **Deletion** | Ledige hull etter sletting | Frigjorte blocks blir tilgjengelige for nye filer |
+| **First Fit** | Hvordan ledige blocks velges | Allocation policy påvirker fragmentation |
+| **Contiguous Allocation** | Krav om sammenhengende plass | Kan forbedre spatial locality |
+| **Disk Cost** | Fragmented vs. contiguous reads | Fysisk plassering påvirker I/O time |
+| **Random Access** | FAT chain vs. inode pointers | Index structure påvirker lookup cost |
+| **Large Files** | Filer på tvers av cylinder groups | Locality er en heuristic, ikke en garanti |
+
+**Hovedsammenhengen er at index structure og allocation policy løser to forskjellige problemer.** Index structure bestemmer hvordan filesystemet finner en bestemt data block, mens allocation policy bestemmer hvor data blocken skal plasseres.
+
+FAT bruker en linked list som gjør allocation enkel, men random access kan kreve mange FAT lookups. FFS bruker inodes med direct og indirect pointers som gjør block lookup mer effektivt, samtidig som cylinder groups og allocation policies forsøker å bevare spatial locality.
+
+Disse forskjellene blir synlige når vi oppretter filer, sletter dem, fyller ledige hull og måler kostnaden ved å lese fragmented data på en HDD.

@@ -1,0 +1,517 @@
+---
+title: "Memory Cache Lookup"
+toc-depth: 3
+---
+
+## From Cache Behavior to Cache Lookup {.semantic-numbered}
+
+I `When Caches Work and When They Do Not` lærte vi hvordan disse påvirker hit rate:
+
+- maskinens `cache capacity`
+- programmets `access pattern`
+
+Når aktivt brukte data får plass i cache, kan `mange memory accesses fullføres raskt`.
+
+Men det gjenstår et viktig problem:
+
+> Hvordan kan hardware finne riktig `data block i cache raskt`, uten at `selve oppslaget blir for kostbart`?
+
+En cache kan inneholde tusenvis av `cache blocks`. Når CPU etterspør en address, må cachen avgjøre:
+
+1. `om den aktuelle blokken er lagret`.
+2. og i så fall `hvor den finnes`.
+
+```text
+CPU requests Address X
+          │
+          ▼
+    [Cache Lookup]
+          │
+     ┌────┴────┐
+     ▼         ▼
+    HIT       MISS
+     │         │
+     ▼         ▼
+Return Data   Next Memory Level
+```
+
+Løsningen er å begrense `hvor en memory block kan plasseres`. 
+
+> `Dette gjør lookup raskere, men introduserer en tradeoff`: Flere blocks kan bli tvunget til å konkurrere om samme cache entries, selv om cachen har ledig plass andre steder.
+
+---
+
+## Cache Lookup Fundamentals {.semantic-numbered}
+
+### Address-to-Block Mapping
+
+En `Memory Cache` kan modelleres som en tabell som kobler en memory address til en cached data block. En entry inneholder konseptuelt:
+
+```text
+Cache Entry
+├── Address / Tag
+├── Cached Data Block
+└── Valid Bit
+```
+
+- `Address / Tag` identifiserer hvilken memory block som finnes i entry-en.
+- `Cached Data Block` inneholder kopien av selve dataene.
+- `Valid Bit` angir om entry-en inneholder en gyldig cached block.
+
+Cachen lagrer vanligvis `en hel block`, ikke bare `én isolert verdi`. 
+
+For eksempel kan en hardware cache hente `64 bytes` samlet, selv om CPU bare trenger `fire bytes fra blokken`.
+
+![Address Translation](images/CacheBlockLookup.png){#fig-process-abstraction width=95% fig-align="center"}
+
+**Et cache hit oppstår bare når den aktuelle cache entry-en inneholder akkurat den memory blocken CPU etterspør.**
+
+Selv om entry-en inneholder data, kan disse tilhøre en annen memory block (annen gruppe adresser i RAM). Derfor må cache kontrollere at den lagrede blokkens identitet matcher den etterspurte adressen.
+
+---
+
+### Software vs. Hardware Cache Lookup
+
+`Software-managed caches` - bruker datastrukturer som `linked lists`, `multi-level trees` og `hash tables` for å `finne en cached block`. 
+
+`Hardware caches` - har strengere krav til latency. Når en L1 cache hit kan fullføres svært raskt, kan bare noen få ekstra operasjoner under lookup redusere mye av gevinsten.
+
+Derfor benytter hardware caches ofte `faste regler for hvilke entries en bestemt address kan bruke`. Da kan hardware undersøke et begrenset antall entries i stedet for å søke gjennom hele cachen.
+
+Et nyttig skille fra Address Translation:
+
+```text
+Page Table       → maps virtual pages to physical frames
+Memory Cache     → finds cached instruction/data blocks
+TLB              → caches recent address translations
+```
+
+`Physical memory` kan konseptuelt betraktes som en `fully associative cache` for virtual pages: En virtual page kan plasseres i hvilken som helst ledig physical frame, og page tables brukes til å finne den. Det er likevel **ikke samme hardware lookup** som når en CPU-cache sammenligner mange tags parallelt.
+
+### Lookup Speed vs. Placement Flexibility
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+`Placement Flexibility` — Hvor mange forskjellige cache entries en memory block kan legges i.
+:::
+
+Jo flere mulige entries, desto lettere er det å bruke ledig cache capacity. Men hardware må da også undersøke flere mulige plasseringer.
+
+```text
+More Placement Flexibility
+            ├── Fewer Placement Conflicts
+            └── But More Complex Lookup
+
+Restricted Placement
+            ├── Simpler, Faster Lookup
+            └── But More Possible Conflicts
+```
+
+Dette gir tre vanlige måter å organisere cache lookup på: `Fully Associative`, `Direct Mapped` og `Set Associative`.
+
+---
+
+## Cache Lookup Organizations {.semantic-numbered}
+
+En `Cache Organization` bestemmer **hvor en memory block kan plasseres i cache**, og dermed hvilke `cache entries` hardware må undersøke under en `cache lookup`.
+
+Vi skiller mellom tre organiseringer: `Fully Associative`, `Direct Mapped` og `Set Associative`. Forskjellen ligger i **hvor mange mulige plasseringer hver memory block (RAM) har**.
+
+Jo færre mulige plasseringer, desto enklere blir vanligvis lookup, men samtidig øker risikoen for `conflict misses`.
+
+### Fully Associative Cache
+
+`Fully Associative Cache` — En memory block kan plasseres `hvor som helst i cachen`. Ved lookup sammenlignes den `etterspurte block-addressen` mot a`dressene/tags til alle gyldige entries` i Memory Cache.
+
+```text
+Request Block A
+       │
+       ▼
+Compare with ALL entries
+       │
+       ├── Entry 0: Block B
+       ├── Entry 1: Block D
+       ├── Entry 2: Block A  ← HIT
+       └── Entry 3: Block C
+```
+
+Dette gir **maksimal fleksibilitet**, fordi en block kan bruke enhver ledig entry. 
+Men ved hardware lookup må mange `comparators` kunne sjekke tags, gjerne parallelt.
+
+For eksempel inneholder en `2 MB cache` med `64-byte blocks`:
+
+$$
+\frac{2\cdot 1024\cdot 1024}{64}=32\,768\text{ entries}
+$$
+
+Å sammenligne en request mot **alle 32 768 entries samtidig** ville kreve omfattende hardware. Fully associative lookup egner seg derfor særlig når antallet entries er begrenset, slik som i enkelte TLB-design.
+
+### Direct Mapped Cache
+
+`Direct Mapped Cache` — Hver memory block kan bare lagres i `én bestemt cache entry`.
+
+Cache bruker en enkel mapping fra `block number` til `cache index`:
+
+$$
+\text{Cache Index}=\text{Block Number}\bmod\text{Number of Cache Blocks}
+$$
+
+Dette er en forenklet modell av en vanlig index-beregning. Etter at riktig entry er funnet, må `tag` fortsatt kontrolleres for å avgjøre om det er en hit.
+
+**Eksempel: Fire cache lines**
+
+| Memory Block | Cache Index |
+|---|---:|
+| Block 0 | 0 |
+| Block 1 | 1 |
+| Block 2 | 2 |
+| Block 3 | 3 |
+| Block 4 | 0 |
+
+Både `Block 0` og `Block 4` må altså bruke `Cache Block 0`.
+
+```text
+Read Block 0 → MISS → Store in Line 0
+Read Block 4 → MISS → Replace Block 0 in Line 0
+Read Block 0 → MISS → Replace Block 4 in Line 0
+Read Block 4 → MISS → Replace Block 0 in Line 0
+                        │
+                        ▼
+                   Conflict Misses
+```
+
+`Conflict Miss` — En miss som oppstår fordi flere memory blocks konkurrerer om **samme tillatte cache location**, selv om det kunne vært plass andre steder i cachen.
+
+Dette kan gi `thrashing` uten at hele working set nødvendigvis er større enn **total cache capacity**. Den avgjørende begrensningen er hvor disse blockene **får lov til å ligge**.
+
+Fordelen er at direct mapped lookup er svært enkel: Hardware trenger bare å finne **én entry** og kontrollere dens tag.
+
+### Set Associative Cache
+
+`Set Associative Cache` — Cachen deles inn i `sets`. Hver memory block mapper til **ett bestemt set**, men kan plasseres i hvilken som helst av set-ets `ways`.
+
+`Way` — En av plassene en block kan bruke innenfor sitt set. I en `k-way set associative cache` har hvert set `k` mulige entries.
+
+```text
+Requested Block
+       │
+       ▼
+Determine Set Index
+       │
+       ▼
+Chosen Set
+  ├── Way 0 → Tag Check
+  ├── Way 1 → Tag Check
+  └── ...
+       │
+       ▼
+Hit if any Way matches
+```
+
+**Eksempel: Fire cache entries, organisert som 2-way set associative**
+
+Da får vi `2 sets × 2 ways = 4 entries`. En enkel mapping kan være:
+
+$$
+\text{Set Index}=\text{Block Number}\bmod\text{Number of Sets}
+$$
+
+`Block 0` og `Block 4` mapper begge til `Set 0`, men kan ligge i **hver sin way**:
+
+```text
+                 Way 0       Way 1
+Set 0          [ Block 0 ] [ Block 4 ]
+Set 1          [  Empty  ] [  Empty  ]
+```
+
+Dermed slipper vi konflikten fra direct mapped-eksempelet, **så lenge det finnes plass i det aktuelle settet**. Hvis et tredje aktivt block også mapper til Set 0, må en av de to eksisterende blockene etter hvert erstattes.
+
+`8-way set associative` betyr tilsvarende at en block kan ligge på **én av åtte plasser i sitt set**, ikke hvor som helst i hele cachen.
+
+### Comparing Cache Organizations
+
+```{=html}
+<svg viewBox="0 0 820 335" role="img" aria-label="Sammenligning av fully associative, direct mapped og 2-way set associative cache lookup for Block 0 og Block 4" style="display:block;width:100%;max-width:850px;height:auto;margin:1.25rem auto;">
+  <rect x="1" y="1" width="818" height="333" rx="14" fill="#1b2029" stroke="#384455"/>
+  <text x="25" y="34" font-family="Arial,sans-serif" font-size="21" font-weight="bold" fill="#e6edf7">Where can Block 0 and Block 4 be stored?</text>
+  <text x="25" y="56" font-family="Arial,sans-serif" font-size="13" fill="#aebdd1">Same four-entry capacity, different placement rules</text>
+
+  <rect x="20" y="78" width="249" height="229" rx="10" fill="#202c3a" stroke="#528bdf" stroke-width="1.5"/>
+  <text x="144" y="104" text-anchor="middle" font-family="Arial,sans-serif" font-size="17" fill="#82b9ff" font-weight="bold">Fully Associative</text>
+  <text x="144" y="124" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" fill="#bac7d8">Any of the four entries</text>
+  <g font-family="Arial,sans-serif" font-size="13" text-anchor="middle" fill="#f3f6fb">
+    <rect x="43" y="146" width="96" height="43" rx="6" fill="#1c4950" stroke="#39c3b4"/>
+    <text x="91" y="173">Block 0</text>
+    <rect x="150" y="146" width="96" height="43" rx="6" fill="#1c4950" stroke="#39c3b4"/>
+    <text x="198" y="173">Block 4</text>
+    <rect x="43" y="199" width="96" height="43" rx="6" fill="#2b394b" stroke="#5a718d"/>
+    <text x="91" y="226">Empty</text>
+    <rect x="150" y="199" width="96" height="43" rx="6" fill="#2b394b" stroke="#5a718d"/>
+    <text x="198" y="226">Empty</text>
+  </g>
+  <text x="144" y="280" font-family="Arial,sans-serif" font-size="13" fill="#6fe3c5" text-anchor="middle">Both blocks fit</text>
+
+  <rect x="285" y="78" width="249" height="229" rx="10" fill="#302832" stroke="#d18b68" stroke-width="1.5"/>
+  <text x="409" y="104" text-anchor="middle" font-family="Arial,sans-serif" font-size="17" fill="#ffad84" font-weight="bold">Direct Mapped</text>
+  <text x="409" y="124" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" fill="#bac7d8">One fixed line per block</text>
+  <g font-family="Arial,sans-serif" font-size="12" fill="#aebdd1">
+    <text x="309" y="157">Line 0</text><text x="309" y="188">Line 1</text><text x="309" y="219">Line 2</text><text x="309" y="250">Line 3</text>
+  </g>
+  <g font-family="Arial,sans-serif" font-size="12" text-anchor="middle">
+    <rect x="373" y="140" width="141" height="26" rx="5" fill="#5c2832" stroke="#fa6a78"/>
+    <text x="443" y="158" fill="#ffe5e8">Block 0 OR Block 4</text>
+    <rect x="373" y="171" width="141" height="26" rx="5" fill="#2b394b" stroke="#5a718d"/>
+    <rect x="373" y="202" width="141" height="26" rx="5" fill="#2b394b" stroke="#5a718d"/>
+    <rect x="373" y="233" width="141" height="26" rx="5" fill="#2b394b" stroke="#5a718d"/>
+  </g>
+  <text x="409" y="284" font-family="Arial,sans-serif" font-size="13" fill="#ff8d9b" text-anchor="middle">Conflict at Line 0</text>
+
+  <rect x="550" y="78" width="249" height="229" rx="10" fill="#26293a" stroke="#a482eb" stroke-width="1.5"/>
+  <text x="674" y="104" text-anchor="middle" font-family="Arial,sans-serif" font-size="17" fill="#c3a6ff" font-weight="bold">Set Associative</text>
+  <text x="674" y="124" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" fill="#bac7d8">2 ways per selected set</text>
+  <g font-family="Arial,sans-serif" font-size="12" text-anchor="middle" fill="#bac7d8">
+    <text x="644" y="148">Way 0</text><text x="736" y="148">Way 1</text>
+  </g>
+  <g font-family="Arial,sans-serif" font-size="12" text-anchor="middle">
+    <text x="570" y="182" fill="#bac7d8">Set 0</text>
+    <text x="570" y="230" fill="#bac7d8">Set 1</text>
+    <rect x="601" y="157" width="85" height="40" rx="5" fill="#1c4950" stroke="#39c3b4"/>
+    <text x="644" y="182" fill="#f3f6fb">Block 0</text>
+    <rect x="692" y="157" width="85" height="40" rx="5" fill="#1c4950" stroke="#39c3b4"/>
+    <text x="734" y="182" fill="#f3f6fb">Block 4</text>
+    <rect x="601" y="205" width="85" height="40" rx="5" fill="#2b394b" stroke="#5a718d"/>
+    <rect x="692" y="205" width="85" height="40" rx="5" fill="#2b394b" stroke="#5a718d"/>
+  </g>
+  <text x="674" y="284" font-family="Arial,sans-serif" font-size="13" fill="#6fe3c5" text-anchor="middle">Both blocks fit in Set 0</text>
+</svg>
+```
+
+*Konseptuelt eksempel med fire cache entries: Alle tre organiseringene har samme totale kapasitet, men forskjellige regler for hvor Block 0 og Block 4 kan ligge.*
+
+| Organization | Allowed Placement | Lookup | Tradeoff |
+|---|---|---|---|
+| `Fully Associative` | Any entry | Compare all entries | Flexible, expensive hardware |
+| `Direct Mapped` | Exactly one entry | One indexed lookup | Fast, more conflicts |
+| `Set Associative` | Any way in one set | Compare ways in chosen set | Balance between speed and flexibility |
+
+**Viktig:** `Cache Lookup Organization` handler om **hvor en block kan ligge**. `Replacement Policy` handler om **hvilken block som skal fjernes når den valgte plasseringen er full**. Dette er to forskjellige beslutninger.
+
+---
+
+## Page Coloring {.semantic-numbered}
+
+### Physical Page Placement and Cache Conflicts
+
+Ved en `physically addressed cache` bruker hardware deler av en **physical address** til å bestemme hvilket `cache set` en bestemt memory block kan plasseres i.
+
+En cache er nemlig delt inn i flere `sets`, og en memory block kan ikke nødvendigvis plasseres hvor som helst. I en `Set Associative Cache` må blokken plasseres i **ett bestemt set**, men kan bruke en av de tilgjengelige `ways` innenfor dette settet.
+
+**Men hvordan påvirker kernel dette?**
+
+En process arbeider med `virtual pages`, mens kernel bestemmer hvilke `physical page frames` i RAM disse skal mappes til.
+
+Det betyr at kernel indirekte påvirker hvilke cache sets prosessens data kan havne i, fordi `physical frame placement påvirker de fysiske adressene som hardware bruker ved cache lookup`.
+
+Tenk deg følgende situasjon:
+
+- `Virtual Page A` mappes til `Physical Frame A`.
+- `Virtual Page B` mappes til `Physical Frame B`.
+- Disse physical frames har adresser som gjør at tilsvarende cache blocks fra begge pages mapper til **de samme cache sets**.
+
+Nå konkurrerer disse blokkene om den begrensede plassen i de samme settene.
+
+Anta at ett av disse settene er `2-way associative`, altså har plass til bare to cache blocks. Hvis tre forskjellige blocks stadig brukes og alle mapper til dette set-et, må hardware gjentatte ganger erstatte en av dem.
+
+Dette kan føre til `conflict misses`, **selv om andre cache sets fortsatt har ledig plass**.
+
+Problemet er altså ikke nødvendigvis at hele cachen er full, men at flere memory blocks konkurrerer om de samme plasseringene.
+
+Dette er bakgrunnen for `Page Coloring`: Kernel kan forsøke å velge physical page frames som fordeler memory blocks over forskjellige cache sets, slik at færre blocks konkurrerer om samme kapasitet.
+
+```text
+Virtual Page A → Physical Frame X ─┐
+                                   ├── Same Cache Sets
+Virtual Page B → Physical Frame Y ─┘
+                                            │
+                                            ▼
+                                     Possible Conflicts
+```
+
+Dette blir spesielt viktig når cachen er `mye større enn en memory page`. Da vil plasseringen av én page i RAM kunne påvirke hvilke cache sets dataene dens kan lagres i, fordi hardware bruker deler av den fysiske adressen til å bestemme riktig set.
+
+### Page Coloring — OS-Controlled Placement
+
+`Page Coloring` — En teknikk der OS klassifiserer physical page frames etter `hvilke cache sets de mapper til`, og bruker denne informasjonen ved page-frame allocation.
+
+`Color` - er altså `en gruppe physical frames som bruker samme gruppe cache sets`. Ulike colors gir mulighet til å spre data over flere deler av en fysisk adressert cache.
+
+![Address Translation](images/KernelFramesAllocation.png){#fig-kernel-frames-allocation width=95% fig-align="center"}
+
+Kernel kan ikke velge en vilkårlig cache entry for hver block. Den kan derimot påvirke cache mapping `indirekte ved å velge physical frames med passende colors`.
+
+### Example — Cache Colors and Physical Frames
+
+Anta at vi har en `physically addressed cache` med følgende egenskaper:
+
+```text
+Cache Size      = 2 MB
+Associativity   = 8-way
+Page Size       = 4 KB
+```
+
+Cachen er delt inn i flere `cache sets`. Hver memory block kan bare plasseres i ett bestemt set, men siden cachen er `8-way associative`, kan hvert set inneholde opptil **8 forskjellige cache blocks**.
+
+En `Cache Color` representerer en gruppe cache sets som data fra en bestemt physical page kan plasseres i.
+
+**Hvor mange cache colors finnes det?**
+
+Antall colors beregnes slik:
+
+$$
+\text{Colors}
+= \frac{\text{Cache Size}}{\text{Associativity} \cdot \text{Page Size}}
+= \frac{2\text{ MB}}{8 \cdot 4\text{ KB}}
+= 64
+$$
+
+Cachen har altså **64 forskjellige colors**. Hver color representerer en del av cachen med kapasitet til:
+
+$$
+8 \cdot 4\text{ KB} = 32\text{ KB}
+$$
+
+Det betyr at **opptil 8 pages på 4 KB med samme color kan være fullstendig lagret samtidig**, dersom kapasiteten ikke brukes av andre data.
+
+**Hvorfor kan forskjellige physical frames få samme color?**
+
+Det er fordi hardware bruker deler av den `physical address` til å bestemme hvilket cache set en memory block kan lagres i.
+
+I dette eksempelet gjentas mappingen til samme gruppe cache sets for hver:
+
+$$
+\frac{\text{Cache Size}}{\text{Associativity}}
+= \frac{2\text{ MB}}{8}
+= 256\text{ KB}
+$$
+
+Hvis kernel tildeler en process `physical frames` hvor startadressene er separert med **256 KB**, vil alle disse sidene få samme cache color.
+
+```text
+Physical Memory (RAM)
+
+Page A →    0 KB   ┐
+Page B →  256 KB   │
+Page C →  512 KB   │
+Page D →  768 KB   │
+Page E → 1024 KB   ├── Same Cache Color
+Page F → 1280 KB   │
+Page G → 1536 KB   │
+Page H → 1792 KB   │
+Page I → 2048 KB   ┘
+                        │
+                        ▼
+                Same Cache Sets
+```
+
+Selv om sidene ligger på forskjellige steder i RAM, vil tilsvarende memory blocks fra hver side konkurrere om **de samme cache sets**.
+
+**Hva skjer når prosessen bruker disse sidene?**
+
+Anta at programmet stadig leser data fra alle de ni sidene.
+
+1. `Page A–H` kan få plass samtidig i denne cache coloren, fordi den har kapasitet tilsvarende 8 pages.
+2. Når programmet også leser fra `Page I`, trenger dens memory blocks plass i de samme cache settene.
+3. Hvert set har bare `8 ways`. Hvis alle åtte allerede brukes, må hardware erstatte en tidligere cached block.
+4. Når programmet senere trenger den erstattede blocken igjen, kan det oppstå en ny `cache miss`.
+
+Dette kan føre til gjentatte `conflict misses`, selv om andre cache sets i den samme cachen fortsatt har ledig kapasitet.
+
+```text
+Same Cache Color
+
+Cache Capacity = 8 Pages = 32 KB
+
+┌───────┬───────┬───────┬───────┐
+│Page A │Page B │Page C │Page D │
+├───────┼───────┼───────┼───────┤
+│Page E │Page F │Page G │Page H │
+└───────┴───────┴───────┴───────┘
+                ▲
+                │
+       Page I needs space
+                │
+                ▼
+      Existing blocks must
+         be replaced
+```
+
+Dermed kan prosessen i dette eksempelet bare utnytte **32 KB av den totale 2 MB cachen** til data fra disse sidene.
+
+**Dette betyr ikke at cachen er full.** Problemet er at alle de aktuelle sidene konkurrerer om den samme begrensede gruppen cache sets.
+
+**Hvordan hjelper Page Coloring?**
+
+Kernel kan i stedet tildele `physical frames` med forskjellige cache colors:
+
+```text
+Physical Frames Assigned to Process
+
+Page A →    0 KB → Color 0
+Page B →    4 KB → Color 1
+Page C →    8 KB → Color 2
+Page D →   12 KB → Color 3
+...
+```
+
+Da vil memory blocks fra de forskjellige sidene fordeles over **flere grupper av cache sets**, i stedet for å konkurrere om de samme plassene.
+
+Dette gir bedre utnyttelse av den totale `cache capacity` og reduserer risikoen for `conflict misses`.
+
+**Viktig å huske:**
+
+- `Cache Color` bestemmes av den fysiske adressen til en page frame.
+- `Same Color` betyr at sidene konkurrerer om samme gruppe cache sets.
+- `Different Colors` gjør at sidene kan utnytte forskjellige deler av cachen.
+- `Page Coloring` er en teknikk hvor kernel velger physical frames for å påvirke cache utilization.
+
+**Hovedpoenget:** Kernel styrer ikke direkte hvilke cache entries en memory block bruker. Men ved å velge hvilke `physical frames` en process får, kan kernel **indirekte påvirke hvilke cache sets prosessens data mapper til**.
+
+`Page Coloring` endrer ikke prosessens `virtual addresses`, og er ikke det samme som `Page Replacement`.
+
+---
+
+## Memory Cache Lookup — The Big Picture {.semantic-numbered}
+
+`Memory Cache Lookup` balanserer **fast lookup** mot **placement flexibility**. Begrensede plasseringer gjør cache-oppslag raske, men kan føre til konflikter mellom memory blocks.
+
+```text
+                     Memory Cache Lookup
+                              │
+          ┌───────────────────┼──────────────────┐
+          ▼                   ▼                  ▼
+   Fully Associative     Direct Mapped     Set Associative
+          │                   │                  │
+      Any Entry           One Entry         Any Way in Set
+          │                   │                  │
+          └───────────────────┼──────────────────┘
+                              ▼
+                       Conflict Misses
+                              │
+                              ▼
+               Physical Frame Allocation
+                              │
+                              ▼
+                        Page Coloring
+```
+
+**Viktig å huske:**
+
+- `Fully Associative` gir maksimal placement flexibility, men krever dyrere lookup-hardware når antallet entries er stort.
+- `Direct Mapped` gjør oppslag raskt og enkelt, men flere memory blocks kan konkurrere om én entry.
+- `Set Associative` balanserer disse egenskapene ved å la en block ligge i hvilken som helst way i sitt set.
+- `Conflict Misses` kan oppstå **selv om hele cachen ikke er full**.
+- `Page Coloring` lar kernel påvirke hvilke cache sets en process bruker gjennom valg av physical page frames.
+
+Vi vet nå **hvor** en memory block kan plasseres. Det neste spørsmålet er:
+
+> **Når alle tillatte entries er opptatt, hvilken eksisterende block bør cachen kaste ut for å gjøre plass til en ny?**
+

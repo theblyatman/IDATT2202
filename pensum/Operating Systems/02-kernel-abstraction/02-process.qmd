@@ -1,0 +1,702 @@
+---
+title: "Process"
+---
+
+## What Is a Process? {.semantic-numbered}
+
+I forrige del så vi på `Process Abstraction`:
+
+> Operating system gir hver application et **protected execution environment** samtidig som physical resources **deles** mellom mange applications.
+
+Nå går vi ett nivå mer konkret:
+
+> **Hva er en processen som operating system oppretter og holder styr på?**
+
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+[Process]{.term} — En **instance of a program executing with restricted rights**. En process eksisterer når operating system har satt opp execution environmentet og programmet faktisk utføres.
+:::
+
+---
+
+### Program vs. Process
+
+Et `program` er passive instructions og data, vanligvis lagret som en executable file.
+
+En `process` er en aktiv instance av programmet.
+
+```text
+Program on Disk
+      ↓
+Operating System ./program
+      ↓
+Process in Execution
+```
+
+Hvis vi for eksempel starter samme program tre ganger:
+
+```text
+./program
+./program
+./program
+```
+
+kan operating system opprette tre forskjellige processes samtidig:
+
+```text
+              program
+                 │
+        ┌────────┼────────┐
+        ↓        ↓        ↓
+    Process A Process B Process C
+```
+
+Alle tre kjører instructions fra samme executable, men hver process har sin egen `Execution State` og sitt eget `Isolated Environment`.
+
+::: {.callout-important .semantic-information}
+`Program != Process`
+:::
+
+---
+
+### One Program, Multiple Processes
+
+Boka bruker en enkel conceptual model der hver process får sitt eget program environment:
+
+```text
+                 Same Program
+                     │
+           ┌─────────┴─────────┐
+           ↓                   ↓
+      Process A           Process B
+
+      Code                Code
+      Data                Data
+      Heap                Heap
+      Stack               Stack
+```
+
+Det betyr at Process A og Process B kan ha forskjellige variable values selv om de kjører samme executable.
+
+For eksempel:
+
+```c
+#include <stdio.h>
+
+int value = 0;
+
+int main(void)
+{
+    value++;
+
+    printf("%d\n", value);
+
+    return 0;
+}
+```
+
+Hvis executable startes to ganger:
+
+```bash
+./program
+./program
+```
+
+vil begge processes ha sin egen `value`.
+
+De deler altså ikke automatisk én felles global variable bare fordi de kjører samme program.
+
+I faktiske operating systems kan enkelte deler deles for å spare memory.
+
+Boka trekker spesielt frem at **program instructions kan deles**, siden instructions normalt ikke trenger separate mutable copies.
+
+Men processene trenger fortsatt separate private state som:
+
+```text
+Data
+Heap
+Stack
+```
+
+---
+
+## Program to Active Process {.semantic-numbered}
+
+Et program blir ikke en process bare fordi det finnes som source code eller executable på disk.
+
+Det må gjennom flere steg:
+
+![Process Abstraction](images/Executable.png){#fig-process-abstraction width=90% fig-align="center"}
+
+---
+
+### Executable Image
+
+Først må source code oversettes til machine instructions.
+
+```text
+Source Code ---(Compiler)---> Executable Image
+```
+
+`Executable Image` — Filen som inneholder programmets machine instructions og initial static data.
+
+For et C-program:
+
+```c
+#include <stdio.h>
+
+int global_value = 10;
+
+int main(void)
+{
+    printf("%d\n", global_value);
+
+    return 0;
+}
+```
+
+kan vi lage executable med:
+
+```bash
+gcc program.c -o program
+```
+
+Resultatet er:
+
+```text
+program.c → executable image on disk
+```
+
+Programmet kjører fortsatt ikke.
+
+::: {.callout-important .semantic-information}
+Operating system compiler ikke programmet når det startes. Compiler har allerede produsert executable image. Når vi skriver:
+
+```bash
+./program
+```
+
+ber vi operating system om å starte den compilerte executable image.
+:::
+
+
+---
+
+### Loading Into Memory
+
+For at executable skal kunne bli en running process må operating system etablere processens memory environment.
+
+Boka beskriver dette i to hovedsteg:
+
+```text
+1. Load from Executable Image
+   → Code / Instructions
+   → Static Data
+
+2. Create Process Memory
+   → Stack
+   → Heap
+```
+
+![Process Address Space](images/RAMandTheProcess.png){#fig-process-memory-layout width=50% fig-align="center"}
+
+#### Code / Text
+
+`Code`, også kalt `Text`, inneholder programmets **machine instructions** som CPU-en skal utføre.
+
+For eksempel:
+
+```c
+x = x + 1;
+```
+
+blir gjennom compilation oversatt til machine instructions som lagres i executable image og senere lastes inn i processens code segment.
+
+```text
+C Code
+  ↓
+Compilation
+  ↓
+Machine Instructions
+  ↓
+Code / Text Segment
+```
+
+#### Data
+
+`Data` inneholder **global og static** variables som eksisterer gjennom hele program execution.
+
+Eksempel:
+
+```c
+int global_value = 10;Sta
+```
+
+Initialized global/static variables ligger typisk i `.data`.
+
+Uninitialized eller zero-initialized global/static variables ligger typisk i `.bss`.
+
+```text
+Global / Static Variables
+        ↓
+     Data Segment
+
+.data → initialized
+.bss  → uninitialized / zero-initialized
+```
+
+#### Stack
+
+`Stack` brukes blant annet til:
+
+```text
+function calls
+local variables
+function parameters
+return addresses
+```
+
+Eksempel:
+
+```c
+void function(void){
+
+    int local_value = 5;
+}
+```
+
+`local_value` ligger typisk i et `Stack Frame` mens function kjører.
+
+![StackFrame](images/Stack-Frame.png){#fig-stack-frame width=60% fig-align="center"}
+
+Når function returnerer, fjernes hele **stack frame** igjen.
+
+Stack vokser typisk mot **lavere virtual addresses**.
+
+#### Heap
+
+`Heap` brukes til `dynamic memory allocation`.
+
+Eksempel:
+
+```c
+int *p = malloc(sizeof(int));
+```
+
+Her skjer to forskjellige ting:
+
+```text
+p
+→ local pointer variable
+→ typically stored on Stack
+
+malloc(...)
+→ allocates memory
+→ stored on Heap
+```
+
+Pointeren inneholder addressen til memory-blokken på heap:
+
+```text
+Stack                  Heap
+
+p ───────────────────→ [ allocated memory ]
+```
+
+Heap memory har ikke automatisk samme lifetime som en function call.
+
+Programmet må derfor selv frigjøre allocated memory:
+
+```c
+free(p);
+```
+
+Heap vokser typisk mot **høyere virtual addresses**.
+
+---
+
+::: {.callout-important .semantic-information}
+
+## Code, Data, Stack and Heap
+
+```text
+Code
+→ machine instructions
+
+Data
+→ global + static variables
+
+Stack
+→ function calls + local variables
+
+Heap
+→ dynamically allocated memory
+```
+
+Når operating system starter et program, etableres disse som deler av processens address space.
+:::
+
+---
+
+### Starting Execution
+
+Når programmet er satt opp i memory, kan operating system starte execution.
+
+Vi kan samle hele overgangen:
+
+```text
+Executable Image
+       ↓
+Operating System
+       ↓
+Load Code + Data
+       ↓
+Create Stack + Heap
+       ↓
+Initialize CPU state
+       ↓
+Begin first instruction
+       ↓
+Running Process
+```
+
+Hvordan operating system gjør denne overgangen **sikkert** kommer senere.
+
+---
+
+
+## OS`s Process Representation {.semantic-numbered}
+
+Når mange processes eksisterer samtidig, må operating system holde styr på hver enkelt.
+
+Kernel trenger blant annet å vite:
+
+```text
+Which process is this?
+Where is its memory?
+Which program does it belong to?
+Who owns it?
+What is it allowed to do?
+What execution state belongs to it?
+```
+
+Dette krever kernel-maintained metadata.
+
+---
+
+### Process Control Block
+
+`Process Control Block (PCB)` - Operating system holder informasjon om hver process i en PCB som inneholder informasjon kernel trenger for å administrere processen.
+
+Boka nevner blant annet:
+
+```text
+where the process is stored in memory
+
+where its executable image
+is stored on disk
+
+which user requested execution
+
+what privileges the process has
+
+other information needed by the OS
+```
+
+Forenklet:
+
+![Process Abstraction](images/PCB.png){#fig-pcb width=90% fig-align="center"}
+
+PCB-en ligger i **kernel-memory**, som betyr at application får ikke manipulere PCB direkte.
+
+Processens code, data, heap og stack er altså ikke det samme som PCB.
+
+PCB inneholder **metadata kernel trenger for å administrere processen**.
+
+---
+
+### Process and Thread
+
+Boka gjør også et viktig terminologisk skille mellom `process` og `thread`.
+
+I moderne terminology:
+
+```text
+Process
+→ protection boundary
+
+Thread
+→ sequence of executing instructions
+```
+
+En enkel single-threaded process kan tenkes slik:
+
+```text
+Process
+┌──────────────────────────────┐
+│ Protection Boundary          │
+│                              │
+│ Code                         │
+│ Data                         │
+│ Heap                         │
+│                              │
+│ Thread                       │
+│ ├── Program Counter          │
+│ ├── CPU Registers            │
+│ └── Stack                    │
+└──────────────────────────────┘
+```
+
+`Thread` representerer selve execution-en.
+
+Den trenger blant annet:
+
+```text
+Program Counter
+Registers
+Stack
+```
+
+som beskriver hvor thread befinner seg og hvilken execution state den har.
+
+For en enkel process:
+
+```text
+Process
+└── Thread
+```
+
+Men én process kan også inneholde flere threads:
+
+```text
+Process
+│
+├── Thread 1
+├── Thread 2
+└── Thread 3
+```
+
+Threads i samme process deler processens protection boundary og mye av processens memory.
+
+Forenklet:
+
+```text
+Shared by Threads
+
+Code
+Data
+Heap
+Address Space
+Protection Boundary
+```
+
+mens hver thread har sin egen execution state, blant annet:
+
+```text
+Program Counter
+Registers
+Stack
+```
+
+Boka bruker en web browser som eksempel.
+
+En browser kan ha flere concurrent activities:
+
+```text
+receive user input
+draw the screen
+receive network data
+```
+
+Disse kan organiseres som forskjellige threads inne i samme process.
+
+Vi går mye dypere inn i threads senere i pensum.
+
+---
+
+### Complete Process Model
+
+Vi kan nå samle det vi har lært.
+
+![Process Modell](images/Process-Modell.png){#fig-process-modell width=90% fig-align="center"}
+
+
+::: {.callout-important .semantic-information}
+## Process vs. Thread vs. PCB
+
+**Process**
+: Protected execution environment for a running program.
+
+**Thread**
+: Sequence of instructions executing inside a process.
+
+**PCB**
+: Kernel data structure used to keep track of the process.
+:::
+
+---
+
+## Inspecting Processes {.semantic-numbered}
+
+Unix/Linux gjør process-begrepet synlig gjennom en rekke commands.
+
+### Start a Process
+
+Vi kan bruke et enkelt C-program:
+
+```c
+#include <stdio.h>
+#include <unistd.h>
+
+int main(void)
+{
+    printf("PID: %d\n", getpid()); //returns the process ID (PID) of the calling process
+
+    sleep(30);
+
+    return 0;
+}
+```
+
+**1.Compile:**
+
+```bash
+gcc process_demo.c -o process_demo
+```
+
+**2.Start tre processes fra samme executable:**
+
+```bash
+./process_demo &  //`&` betyr at shell starter programmet i background 
+./process_demo &  //slik at terminalen kan brukes videre.
+./process_demo &
+```
+
+Resultatet er konseptuelt at hver process får sin egen `PID`.:
+
+```text
+One Executable
+     │
+     ├── Process (PID = 1)
+     ├── Process (PID = 2)
+     └── Process (PID = 3)
+```
+
+
+---
+
+### Inspect Processes
+
+```bash
+ps                    //viser processes knyttet til current terminal.
+ps -ef.               //for mer informasjon, eller:
+ps aux
+ps -o pid,ppid,comm   //For å vise noen av de viktigste feltene:
+```
+
+Resultat:
+
+```text
+PID    PPID   COMMAND
+4210   3900   bash
+4251   4210   process_demo
+4252   4210   process_demo
+4253   4210   process_demo
+```
+
+`PID`
+: Process ID — identifiserer én process.
+
+`PPID`
+: Parent Process ID — PID-en til processen som startet denne processen.
+
+`COMMAND`
+: Programmet/processen som kjører.
+
+---
+
+### Inspect the Shell Process
+
+Shell-en du bruker er selv en process.
+
+I Bash:
+
+```bash
+echo $$
+```
+
+viser PID-en til current shell.
+
+Deretter kan vi inspecte den:
+
+```bash
+ps -p $$ -o pid,ppid,comm
+```
+
+Dette gjør abstractionen konkret:
+
+```text
+Terminal
+   ↓
+Shell Process
+   ↓
+starts
+   ↓
+Program Process
+```
+
+---
+
+
+::: {.callout-important .semantic-exam}
+## Viktig til eksamen
+
+**Program**
+: Passive instructions og data, vanligvis lagret som en executable file.
+
+**Executable Image**
+: Machine instructions og initial static data som kan lastes av operating system.
+
+**Process**
+: En instance av et program som kjører med restricted rights.
+
+**Program vs. Process**
+: Ett program kan ha zero, one eller many running process instances.
+
+**Stack**
+: Memory brukt blant annet til function calls og local state.
+
+**Heap**
+: Memory brukt til dynamically allocated data.
+
+**Process Control Block (PCB)**
+: Kernel data structure som inneholder information operating system trenger for å administrere én process.
+
+**Process**
+: Protection boundary / execution environment.
+
+**Thread**
+: Sequence of instructions som executes inside a process.
+
+**PID**
+: Identifier operating system bruker for en konkret process.
+
+Den viktigste modellen er:
+
+```text
+Program
+   ↓
+Executable Image
+   ↓
+Operating System
+   ↓
+Process
+   │
+   ├── Memory Environment
+   ├── Thread(s)
+   └── Restricted Rights
+
+Kernel
+   └── PCB tracks the process
+```
+:::

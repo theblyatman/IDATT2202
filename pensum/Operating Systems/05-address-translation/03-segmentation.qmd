@@ -1,0 +1,1014 @@
+---
+title: "Segmentation"
+---
+
+## From Base and Bounds to Segmentation {.semantic-numbered}
+
+I `Base and Bounds` brukte hver process ett enkelt `base/bound`-par:
+
+```text
+Process
+
+         Base
+          │
+          ▼
+┌──────────────────────┐
+│ Code                 │
+│ Data                 │
+│ Heap                 │
+│ Stack                │
+└──────────────────────┘
+          ▲
+          │
+        Bound
+```
+
+Dette ga oss en enkel translation:
+
+```text
+Physical Address = Base + Virtual Address | så lenge: Virtual Address < Bound
+```
+
+Problemet var at **hele processens address space ble behandlet som én stor region**. Men en process består egentlig av flere logisk forskjellige memory regions. Disse regions har forskjellige behov:
+
+```text
+Code
+→ should normally not be writable
+
+Data
+→ must be writable
+
+Heap
+→ must be writable
+→ may grow
+
+Stack
+→ must be writable
+→ may grow
+```
+
+Det naturlige spørsmålet blir derfor:
+
+> **Hva om vi bruker flere base/bound-par i stedet for bare ett?**
+
+Det er grunnideen bak `segmentation`.
+
+```text
+Segmentation
+
+Multiple Base/Bound Pairs
+per Process
+        │
+        ▼
+One Pair per Segment
+```
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+[Segment]{.term} — En separat region av processens virtual address space som har sin egen translation og protection information.
+:::
+
+Operating system og hardware kan dermed b`ehandle forskjellige deler` av processens memory `separat`.
+
+---
+
+## The Segmented Address Space {.semantic-numbered}
+
+Med segmentation deles processens virtual address space inn i separate `segments`.
+
+I motsetning til vanlig base-and-bounds trenger disse ikke være plassert ved siden av hverandre i physical memory.
+
+Det viktige skillet er:
+
+> **Hvert enkelt segment ligger fortsatt contiguous i physical memory, men forskjellige segments kan ligge på helt forskjellige steder.**
+
+For eksempel kan physical memory se slik ut:
+
+![Process Abstraction](images/SegmentedAddressSpace.png){#fig-process-abstraction width=95% fig-align="center"}
+
+Fra Process A sitt perspektiv er dette fortsatt ett virtual address space.
+
+```text
+Process A
+
+Code
+Data
+Heap
+Stack
+```
+
+Men `translation hardware kan mappe` hvert segment separat.
+
+Dette løser en viktig limitation fra base-and-bounds:
+
+![Process Abstraction](images/BaseAndBoundVsSegmentation.png){#fig-base-and-bound-vs-segmentation width=95% fig-align="center"}
+
+---
+
+## The Segment Table {.semantic-numbered}
+
+For å holde styr på alle segmentene får hver process en `segment table`.
+
+[Segment Table]{.term} — En array med translation-information for processens segments.
+
+Konseptuelt:
+
+![Process Abstraction](images/SegmentTable.png){#fig-segment-table width=95% fig-align="center"}
+
+Hver `segment table entry` inneholder minst information som:
+
+```text
+Segment Table Entry
+├── Base        - hvor segmentet starter i physical memory
+├── Bound       - hvor stort segmentet er
+└── Permissions - hvilke operations som er allowed
+```
+
+Dette kan for eksempel gi:
+
+```text
+Code Segment
+
+Base        = 10000
+Bound       = 4000
+Permissions = Read + Execute
+```
+
+mens et data segment kan ha:
+
+```text
+Data Segment
+
+Base        = 30000
+Bound       = 2000
+Permissions = Read + Write
+```
+
+Segmentation løser dermed også coarse-grained protection-problemet fra base-and-bounds.
+
+Tidligere hadde vi:
+
+```text
+Whole Process -> one protection rule
+```
+
+Nå kan vi ha:
+
+```text
+Code → Read / Execute
+Data → Read / Write
+Heap → Read / Write
+Stack → Read / Write
+```
+
+---
+
+## Translating a Segmented Address {.semantic-numbered}
+
+Med segmentation er ikke en virtual address lenger bare en vanlig offset fra én global base (Base 30 000, VA 200, PA 30 200).
+
+Virtual address deles i to components:
+
+```text
+Virtual Address
+
+┌──────────────────┬──S─────────────────┐
+│ Segment Number   │  Segment Offset   │
+└──────────────────┴───────────────────┘
+```
+
+`Segment Number` - Forteller hvilket segment addressen tilhører.
+
+`Segment Offset` - Forteller hvor langt inn i dette segmentet addressen peker.
+
+---
+
+### Segment Number and Offset
+
+De `high-order bits` i virtual address brukes som `segment number`. Resten av bitsene brukes som `segment offset`.
+
+Konseptuelt:
+
+```text
+Virtual Address
+
+┌──────────────┬────────────────────┐
+│ Segment No.  │      Offset        │
+└──────────────┴────────────────────┘
+       │                 │
+       │                 │
+       ▼                 │
+ Segment Table           │
+       │                 │
+       ▼                 │
+ Base / Bound / Rights   │
+       │                 │
+       └────────┬────────┘
+                ▼
+          Translation
+```
+
+`Segment Number` brukes altså som index inn i segment table:
+
+```text
+
+Segment Table[Segment Number]
+      ├── Base
+      ├── Bound
+      └── Permissions
+```
+
+Hvor mange segments et system kan representere avhenger av hvor mange bits i virtual address som brukes til `segment number`.
+
+For eksempel:
+
+```text
+2 segment-number bits
+        ↓
+        2²
+        ↓
+4 possible segments
+```
+
+Boka bruker fire segments som eksempel, men prinsippet gjelder uavhengig av antallet.
+
+---
+
+### Bounds Checking and Permissions
+
+Når riktig segment table entry `er funnet` brukes omtrent samme base/bounds-logikk som før.
+
+Først sjekkes:
+
+```text
+Segment Offset < Bound ?
+```
+
+Hvis offset er `utenfor` segmentet:
+
+```text
+invalid access
+      ↓
+exception
+```
+
+Hvis offset er `gyldig`, må hardware også kontrollere `permissions`.
+
+For eksempel:
+
+```text
+Load from Data Segment
+  → Read permission?
+  → yes
+  → allowed
+```
+
+mens:
+
+```text
+Store to Code Segment
+→ Write permission?
+→ no
+→ exception
+```
+
+Hvis både bounds og permissions er gyldige:
+
+```text
+Physical Address = Segment Base + Segment Offset
+```
+
+Full mekanisme:
+
+![Process Abstraction](images/BoundCheckingAndPermitions.png){#fig-bound-checking-and-permissions width=95% fig-align="center"}
+
+### Example
+
+Anta at virtual address peker til:
+
+```text
+Segment Number = 2
+Offset         = 500
+```
+
+Segment table inneholder:
+
+```text
+Segment 2:
+   Base        = 20000
+   Bound       = 4000
+   Permissions = RW
+```
+
+Først:
+
+```text
+Offset < Bound = 500 < 4000
+```
+
+så addressen ligger `innenfor` segmentet.
+
+`Deretter sjekkes permissions.`
+
+Hvis operationen er en `read`:
+
+```text
+Read permission
+→ yes
+```
+
+Translationen blir dermed:
+
+```text
+Physical Address = Base + Offset = 20000 + 500 = 20500
+```
+
+---
+
+## Gaps and Segmentation Faults {.semantic-numbered}
+
+En viktig konsekvens av segmentation er at processens virtual memory ikke lenger trenger å være én sammenhengende region.
+
+Det kan oppstå `gaps` mellom gyldige segments:
+
+```text
+Virtual Address Space
+
+┌──────────────────────┐
+│ Code Segment         │
+├──────────────────────┤
+
+        GAP
+
+├──────────────────────┤
+│ Data Segment         │
+├──────────────────────┤
+
+        GAP
+
+├──────────────────────┤
+│ Heap Segment         │
+├──────────────────────┤
+
+        GAP
+
+├──────────────────────┤
+│ Stack Segment        │
+└──────────────────────┘
+```
+
+Dette er ikke nødvendigvis et problem. Correct programs skal bare referere til memory som faktisk eksisterer.
+
+Men hva skjer dersom programmet prøver å:
+
+```text
+execute code inside a gap
+```
+
+eller:
+
+```text
+load data from a gap
+```
+
+Hardware oppdager at addressen ikke representerer en lovlig memory region:
+
+```text
+Invalid Virtual Address
+        │
+        ▼
+ No valid segment
+        │
+        ▼
+Hardware Exception
+        │
+        ▼
+  Kernel Handler
+```
+
+På UNIX systems kalles en slik illegal memory reference tradisjonelt en Segmenation Fault.
+
+`Segmentation Fault` — En fault som oppstår når processen forsøker å gjøre en memory reference som ikke er lovlig.
+
+### C Connection
+
+Et klassisk C-eksempel er:
+
+```c
+int *p = NULL; //Pointer ikke til eksisterende memory
+
+*p = 10; //Prøver å sette en verdi inn i en udefinert memeory space
+```
+
+`p` peker ikke til en gyldig writable memory location.
+
+Konseptuelt:
+
+```text
+*p = 10
+   │
+   ▼
+Invalid Virtual Address
+   │
+   ▼
+Hardware detects invalid access
+   │
+   ▼
+Exception
+   │
+   ▼
+Kernel
+   │
+   ▼
+Process faults
+```
+
+Poenget er:
+
+> **Programmet får ikke bare skrive hvor som helst fordi det klarer å konstruere en address. Address translation hardware kontrollerer om memory reference faktisk er legal.**
+
+---
+
+## Protection and Memory Sharing {.semantic-numbered}
+
+Segmentation løser ikke bare placement-problemet.
+
+Fordi hver process har sin egen segment-table kan operating system kontrollere hvilke physical segments hver process får tilgang til.
+
+Dette gjør det mulig å kombinere `Private Memory` + `Shared Memory` innenfor samme process address space.
+
+---
+
+### Shared Code and Libraries
+
+Anta at `Process A` og `Process B` kjører samme program.
+
+De trenger separate mutable state:
+
+```text
+Process A                  Process B
+
+Data A                     Data B
+Heap A                     Heap B
+Stack A                    Stack B
+```
+
+men de kan bruke den samme program code. Segment tables kan derfor inneholde:
+
+```text
+Process A Segment Table
+
+Code ────────┐
+             │
+             ▼
+      Shared Physical
+        Code Segment
+             ▲
+             │
+Code ────────┘
+
+Process B Segment Table
+```
+
+Dermed får vi:
+
+```text
+Process A                  Process B
+
+Code ───────────┐    ┌────────── Code
+                │    │
+                ▼    ▼
+          Physical Code
+             Segment
+
+
+Data A ───────────────→ Physical Data A
+
+Data B ───────────────→ Physical Data B
+```
+
+Begge processes kan altså bruke samme instructions uten å dele private data.
+
+Dette er også nyttig for `shared libraries`.
+
+```text
+Process A ──┐
+            │
+Process B ──┼──→ Shared Library Code
+            │
+Process C ──┘
+```
+
+Library data kan fortsatt ligge i separate private segments.
+
+### Segment-Local Addresses
+
+Et praktisk problem er at samme library ikke nødvendigvis får samme `segment number` i alle processes.
+
+For eksempel:
+
+```text
+Process A
+Library → Segment 3
+
+Process B
+Library → Segment 7
+```
+
+Sharing kan fortsatt fungere dersom library code bruker `segment-local addresses`.
+
+`Segment-local address` - En address uttrykt relativt til det nåværende segmentet, i stedet for å anta ett bestemt segment number eller én bestemt physical location.
+
+Dette gjør shared code mer fleksibel.
+
+---
+
+### Shared Memory and IPC
+
+Segmentation kan også brukes direkte til `Interprocess Communication`.
+
+Hvis to processes får `read/write` permission til samme physical segment:
+
+```text
+Process A Segment Table ──┐
+                          │
+                          ▼
+                    Shared Segment
+                     Read / Write
+                          ▲
+                          │
+Process B Segment Table ──┘
+```
+
+kan begge lese og skrive samme data. Dette gir communication mellom processes.:
+
+```text
+Process A --> Shared Memory <-- Process B
+```
+
+Boka bruker `Multics` som et historisk eksempel på et operating system som brukte segmentation svært omfattende.
+
+I Multics kunne svært små data structures få egne segments, noe som ga:
+
+```text
+Fine-Grained Protection + Fine-Grained Sharing
+```
+
+men dette gjorde samtidig segment tables svært store. Mer moderne systems bruker derfor vanligvis segmentation på grovere regions, i stedet for ett segment per liten data structure., for eksempel:
+
+```text
+Entire Shared Library Code
+Entire Shared Library Data
+```
+
+---
+
+## Copy-on-Write with fork() {.semantic-numbered}
+
+Segmentation gjør det også mulig å implementere UNIX `fork()` mye mer effektivt.
+
+Vi har tidligere sett at `fork()` oppretter en child process som logisk starter som en kopi av parent.:
+
+En naiv implementation kunne gjort:
+
+```text
+Parent
+  │ fork()
+  ▼
+Copy ALL Physical Memory
+  │
+  ▼
+Child
+```
+
+Hvis parent bruker **mye memory kan dette bli svært kostbart**. Også ofte skjer `exec()` som erstatter gammel address-space
+Da hadde vi kopiert store mengder memory som nesten `umiddelbart blir kastet bort`.
+
+Segmentation muliggjør `en bedre løsning`. I stedet for å kopiere physical memory kan kernel først bare kopiere **segment table**.
+
+```text
+Parent Segment Table --fork()--> Child Segment Table
+```
+
+
+
+![Process Abstraction](images/SharedMemorySegmentsInFork.png){#fig-shared-memory-segments-in-fork width=95% fig-align="center"}
+
+Begge peker i starten til de samme physical segments.
+
+Men parent og child skal logisk ha separate memory. Hvis child gjør: x = 10; skal dette ikke endre parent sin `x`. Løsningen er `Copy-on-Write`.
+
+`Copy-on-Write (CoW)` — Memory deles så lenge ingen skriver til det segmentet. Først når en process forsøker å skrive lages en private copy som er unik for processen.
+
+Ved `fork()` de delte segments markeres som `Read-Only` i begge segment tables.
+
+Hvis begge bare leser, ingen copying er nødvendig:
+
+```text
+Parent reads
+→ allowed
+
+Child reads
+→ allowed
+```
+
+Men dersom child prøver å skrive:
+
+```text
+Child writes
+      │
+      ▼
+Segment is Read-Only
+      │
+      ▼
+Hardware Exception
+      │
+      ▼
+   Kernel
+      │
+      ▼
+Copy Physical Segment
+      │
+      ▼
+Update Child Segment Table
+      │
+      ▼
+Child gets Private Writable Copy
+```
+
+Etterpå:
+
+```text
+    Parent
+       │
+       ▼
+Original Segment
+
+    Child
+      │
+      ▼
+Copied Segment
+```
+
+Dette gjør `fork()` mye billigere dersom få segments faktisk endres, men kun leses fra.
+
+Boka peker spesielt på det vanlige tilfellet:
+
+```text
+fork()
+  ↓
+child changes only a small amount of state
+  ↓
+exec()
+```
+
+Da trenger bare de regions som faktisk blir skrevet til, å kopieres.
+
+
+---
+
+## Dynamic Memory and Zero-on-Reference {.semantic-numbered}
+
+Segmentation kan også brukes til å håndtere` dynamically growing memory` mer effektivt.
+
+Operating system må være forsiktig når physical memory gjenbrukes.
+
+Tenk:
+
+```text
+Process A
+   │
+   │ stores password
+   ▼
+Physical Memory
+
+Process A exits
+   │
+   ▼
+same Physical Memory
+assigned to Process B
+```
+
+Hvis operating system bare gir memory videre uten å rense den kan Process B potensielt lese gamle private data.
+
+Derfor må reused memory normalt `zeroes` før en ny process får tilgang til den.
+
+```text
+Old Memory Contents
+        │
+        ▼
+      Zero
+        │
+        ▼
+New Process May Access
+```
+
+Problemet er at en process kan få et veldig stort possible heap segment.
+
+```text
+Heap
+
+could use:
+4 KB
+100 MB
+2 GB
+...
+```
+
+Det ville være unødvendig dyrt å zero hele possible heap-regionen før processen faktisk trenger den.
+
+Boka introduserer derfor `zero-on-reference`.
+
+`Zero-on-Reference` — Operating system gjør memory tilgjengelig gradvis og zeroer additional memory først når processen faktisk trenger å bruke den.
+
+Først:
+
+```text
+Heap Segment
+
+┌──────────────────────┐
+│ zeroed + accessible  │ ← Bound
+├──────────────────────┤
+│                      │
+│ not yet accessible   │
+│                      │
+└──────────────────────┘
+```
+
+`Bound` - settes slik at processen bare kan nå delen som allerede er zeroed i Heap segmentet
+
+Hvis heap vokser:
+
+```text
+ Program accesses
+beyond current Bound
+        │
+        ▼
+    Exception
+        │
+        ▼
+  Kernel Handler
+        ├── zero additional memory
+        ├── increase Bound
+        └── resume process
+```
+
+Full idé:
+
+![Process Abstraction](images/ZeroOnRefrence.png){#fig-zero-on-reference width=95% fig-align="center"}
+
+Dette kombinerer:
+
+```text
+Security + Lazy Work + Dynamic Growth
+```
+
+> Operating system betaler altså bare cost-en for å zero memory som processen faktisk bruker.
+
+---
+
+## Limitations of Segmentation {.semantic-numbered}
+
+Segmentation løser mange problemer fra simple base-and-bounds.
+
+Vi får:
+
+```text
+✓ separate logical memory regions
+✓ flexible physical placement
+✓ different permissions per segment
+✓ memory sharing
+✓ shared libraries
+✓ shared-memory IPC
+✓ copy-on-write
+✓ dynamic memory growth mechanisms
+```
+
+Det virker derfor naturlig å spørre:
+
+> **Hvorfor stopper vi ikke bare her?**
+
+Hovedproblemet er at segments har `Variable Size` + `Dynamic Growth`:
+
+Physical memory må derfor håndtere `mange regions med forskjellige størrelser`.
+
+---
+
+### Variable-Sized Segments
+
+Forskjellige segments kan være svært forskjellige i størrelse og størrelsen kan endre seg mens processen kjører (Heap/Stack vokser).
+
+```text
+Code     →  40 KB
+Data     →  12 KB
+Heap     → 600 MB
+Stack    →   8 MB
+```
+
+Når operating system skal opprette `et nytt segment` må det finne en free physical memory region som er stor nok som er stor nok for segmentet.
+
+Det oppstår dermed spørsmål om Operativ systemet bør bruke:
+
+* smallest free region that fits?
+* largest free region?
+* first available region?
+
+Uansett hvilken strategi vi bruker oppstår et fundamentalt problem over tid.
+
+---
+
+### External Fragmentation
+
+Når processes og segments blir opprettet og fjernet kan physical memory bli delt opp i mange små hull.
+
+```text
+Physical Memory
+
+┌──────────────────────┐
+│ Segment A            │
+├──────────────────────┤
+│ Free                 │
+├──────────────────────┤
+│ Segment B            │
+├──────────────────────┤
+│ Free                 │
+├──────────────────────┤
+│ Segment C            │
+├──────────────────────┤
+│ Free                 │
+└──────────────────────┘
+```
+
+Anta at vi har:
+```text
+Free Region A = 2 MB
+Free Region B = 3 MB
+Free Region C = 4 MB
+```
+
+Totalt: `Free Memory = 9 MB`
+
+Men vi ønsker å opprette: `New Segment = 6 MB`
+
+Problemet er at: `Largest Contiguous Free Region = 4 MB`
+
+Segmentet krever én contiguous physical region. Dermed:
+
+```text
+Enough total free memory ≠ Enough contiguous free memory
+```
+
+`External Fragmentation` — Free physical memory finnes, men den er fordelt mellom separate holes slik at en stor nok contiguous region ikke finnes. Memory er altså tilgjengelig, men har blitt `fragmented`.
+
+---
+
+### Memory Compaction and Segment Growth
+
+Operating system kan i prinsippet løse external fragmentation ved å flytte om segments.
+
+Fordi processene bruker virtual addresses trenger ikke application vite at segmentets physical location endres.
+
+![Process Abstraction](images/Compaction.png){#fig-compaction width=95% fig-align="center"}
+
+Når Segment B flyttes trenger ikke processens virtual addresses å bli endret. Kernel trenger hovedsakelig å oppdatere `Segment B Base`
+
+```text
+Old Base
+   ↓
+move segment
+   ↓
+New Base
+```
+
+Dette viser igjen styrken til address translation:
+
+> **Virtual addresses kan forbli uendret selv om physical placement endres.**
+
+Problemet er at `compaction` er dyrt. Store mengder memory må kopieres:
+
+```text
+Read Segment
+     ↓
+Copy Memory
+     ↓
+Write Segment Elsewhere
+     ↓
+Update Base
+```
+
+> På et system med store mengder RAM kan dette bruke betydelig CPU time og memory bandwidth.
+
+### Growing Segments
+
+Dynamic growth (Heap/Stack) gjør problemet enda vanskeligere.
+
+Anta at OS oppretter et heap segment:
+
+```text
+[ Heap ][ Free Space ]
+```
+
+Hvor mye free space bør OS reservere etter heap?
+
+Hvis vi reserverer mye:
+
+```text
+[ Heap ][       Reserved        ]
+```
+
+men programmet aldri bruker plassen, blir dette → wasted physical memory
+
+Hvis vi reserverer lite:
+
+```text
+[ Heap ][small free]
+[ Other Segment ]
+```
+
+og heap senere vokser:
+
+```text
+Heap wants to grow
+        ↓
+Other Segment blocks it
+```
+
+må OS kanskje:
+
+```text
+Find new larger region
+        ↓
+Copy entire heap
+        ↓
+Update Base
+```
+
+Dermed får segmentation en vanskelig tradeoff:
+
+```text
+Reserve Too Much
+      ↓
+Waste Memory
+
+
+Reserve Too Little
+      ↓
+Relocation / Copying Later
+```
+
+Det er hovedproblemet:
+
+> **Variable-sized and dynamically growing segments er vanskelige å plassere effektivt i physical memory.**
+
+---
+
+## From Segmentation to Paging {.semantic-numbered}
+
+Segmentation er en stor forbedring fra simple base-and-bounds.
+
+![Process Abstraction](images/Segmentation.png){#fig-segmentation width=95% fig-align="center"}
+
+Men segmentation har fortsatt ett viktig krav:
+
+> **Hvert segment må ligge contiguous i physical memory.**
+
+Og fordi segments har variable sizes får vi:
+
+```text
+Variable-Sized Segments
+        │
+        ▼
+Different-Sized Free Holes
+        │
+        ▼
+External Fragmentation
+        │
+        ▼
+Compaction / Relocation
+        │
+        ▼
+High Management Cost
+```
+
+Dette leder til en ny idé.I stedet for å dele memory i **variable-sized logical regions** som:
+
+```text
+Code  → 37 KB
+Heap  → 641 MB
+Stack → 8 MB
+```
+
+Kan vi dele memory i mange **fixed-size pieces**:
+
+```text
+[ fixed size ]
+[ fixed size ]
+[ fixed size ]
+[ fixed size ]
+[ fixed size ]
+```
+
+Da trenger ikke operating system finne` én variable-sized contiguous region` for `hvert memory segment`.
+
+Dette er grunnideen bak `Paging`.
+
+---

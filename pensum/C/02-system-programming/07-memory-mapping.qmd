@@ -1,0 +1,657 @@
+---
+title: "Memory Mapping"
+toc-depth: 3
+---
+
+## From File I/O to Memory Access {.semantic-numbered}
+
+I `File I/O` brukte vi `read()` til å kopiere bytes fra en fil til et buffer i programmet. Med `mmap()` kan kernel i stedet koble et område av processens `virtual address space` til filens innhold. Programmet får en pointer til dette området og kan bruke vanlig indexing og dereferencing til å lese eller endre bytes.
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+[Memory Mapping]{.term} — En kobling mellom et virtuelt memory-område og en backing resource, for eksempel en fil. En mapping kan også være `anonymous`, altså uten en tilknyttet fil.
+:::
+
+```text
+Traditional read()                  Memory-mapped access
+
+File on storage                     File on storage
+       |                                   |
+       v                                   v
+Page cache (RAM)                    Page cache (RAM)
+       |                                   |
+       | read(): copy                      | map physical pages
+       v                                   v
+Separate user buffer                Process virtual address space
+       |                                   |
+   buffer[i]                           mapped[i]
+```
+
+Ved vanlig cached file I/O kan `read()` kopiere bytes fra kernelens `page cache` til et eget user-space buffer. Ved `mmap()` kan kernel mappe de samme cached physical pages inn i processens address space. Dermed unngår vi denne ekstra kopieringen, men data kan fortsatt måtte overføres fra storage til RAM.
+
+En vellykket `mmap()` betyr ikke at hele filen er lastet inn i RAM. Med `demand paging` kan en memory access føre til en page fault, slik at kernel etablerer den nødvendige page table entry-en og eventuelt henter data fra storage. Etterpå kan CPU-en bruke vanlig address translation. De virtuelle adressene er sammenhengende selv om de fysiske page frames ikke er det.
+
+Her konsentrerer vi oss om hvordan mekanismen brukes i C. Page replacement, TLB og øvrig address translation behandles i OS-kapitlene.
+
+## The mmap() Interface {.semantic-numbered}
+
+`mmap()` og `munmap()` er POSIX-funksjoner som deklareres i `<sys/mman.h>`. På Linux er de tilgjengelige gjennom libc. De er ikke en del av ISO standard C, slik `malloc()` og `free()` er.
+
+```c
+void *mmap(void *addr, size_t length, int prot,
+           int flags, int fd, off_t offset);
+
+int munmap(void *addr, size_t length);
+```
+
+| Parameter | Meaning |
+|---|---|
+| `addr` | Ønsket startadresse. Bruk normalt `NULL` slik at kernel velger adresse. |
+| `length` | Størrelsen på mappingen i bytes. Må være større enn null. |
+| `prot` | Hvilke memory accesses mappingen tillater. |
+| `flags` | Type mapping, normalt `MAP_SHARED` eller `MAP_PRIVATE`. |
+| `fd` | File descriptor til filen som skal mappes, eller `-1` ved anonymous mapping. |
+| `offset` | Startposisjon i filen i bytes. Må være page-aligned. Bruk ofte `0`. |
+
+Returverdien fra `mmap()` er en `void *` som ved success peker til starten av mappingen. Ved failure returneres `MAP_FAILED` og `errno` settes. `MAP_FAILED` er ikke det samme som `NULL`, og det er derfor viktig å kontrollere riktig returverdi før pointeren brukes.
+
+```c
+// Forutsetter en gyldig fd til en lesbar fil på minst length bytes.
+unsigned char *mapped = mmap(NULL, length, PROT_READ,
+                             MAP_PRIVATE, fd, 0);
+if (mapped == MAP_FAILED) {
+    perror("mmap");
+    // Handle failure; do not access mapped.
+}
+```
+
+`void *` kan konverteres direkte til en object pointer i C. Vi trenger derfor ingen cast for å lagre returverdien i en `unsigned char *`. Med denne typen representerer `mapped[i]` én byte ved offset `i` i mappingen.
+
+### Protection Flags
+
+| Flag | Meaning |
+|---|---|
+| `PROT_READ` | Memory kan leses. |
+| `PROT_WRITE` | Memory kan skrives. |
+| `PROT_EXEC` | Memory kan inneholde instructions som kan kjøres. |
+| `PROT_NONE` | Ingen memory access tillates. |
+
+Vi kombinerer flags med bitwise OR, for eksempel `PROT_READ | PROT_WRITE`. `PROT_WRITE` sier at programmet kan endre data i mappingen. Det sier ikke alene om endringene skal tilbake til filen; det bestemmes blant annet av `MAP_SHARED` og `MAP_PRIVATE`.
+
+En mapping må også være kompatibel med hvordan filen ble åpnet. For en vanlig lesbar file-backed mapping brukes `O_RDONLY` eller `O_RDWR`. En skrivbar `MAP_SHARED`-mapping krever normalt `O_RDWR`. En skrivbar `MAP_PRIVATE`-mapping kan derimot opprettes fra en fil åpnet med `O_RDONLY`, siden endringene ikke skrives tilbake til filen.
+
+### Mapping a Region of a File
+
+`offset` er forskjellig fra current file offset, som vi tidligere endret med `lseek()`. `mmap()` bruker den eksplisitte offset-parameteren, og endrer ikke descriptorens current file offset.
+
+Anta en page size på 4096 bytes og en fil på minst 8192 bytes. Da kan vi mappe den andre pagen slik:
+
+```c
+// fd refers to a readable file of at least 8192 bytes.
+unsigned char *p = mmap(NULL, 4096, PROT_READ,
+                        MAP_PRIVATE, fd, 4096);
+```
+
+`p[0]` tilsvarer da byte 4096 i filen, mens `p[4095]` tilsvarer byte 8191. På en maskin med en annen page size kan offset 4096 være ugyldig. I faktisk kode kan page size hentes med POSIX-funksjonen `sysconf(_SC_PAGESIZE)` fra `<unistd.h>`; den returnerer en `long` som må kontrolleres før bruk.
+
+## Reading a Memory-Mapped File {.semantic-numbered}
+
+For å mappe en hel fil må vi kjenne størrelsen. `fstat()` fyller ut en `struct stat` med metadata om en allerede åpnet fil. Feltet `st_size` inneholder størrelsen i bytes for en regular file. Vi bruker `&st` fordi funksjonen trenger adressen til structen den skal fylle ut.
+
+Opprett `mapped_read.c`:
+
+```c
+#define _POSIX_C_SOURCE 200809L
+#include <fcntl.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+int main(int argc, char *argv[])
+{
+    if (argc != 2) {
+        fprintf(stderr, "Usage: %s file\n", argv[0]);
+        return EXIT_FAILURE;
+    }
+
+    int fd = open(argv[1], O_RDONLY);
+    if (fd == -1) {
+        perror("open");
+        return EXIT_FAILURE;
+    }
+
+    struct stat st;
+    if (fstat(fd, &st) == -1) {
+        perror("fstat");
+        close(fd);
+        return EXIT_FAILURE;
+    }
+    if (!S_ISREG(st.st_mode) || st.st_size <= 0 ||
+        (uintmax_t)st.st_size > SIZE_MAX) {
+        fprintf(stderr, "Expected a non-empty regular file\n");
+        close(fd);
+        return EXIT_FAILURE;
+    }
+
+    size_t length = (size_t)st.st_size;
+    const unsigned char *mapped = mmap(NULL, length, PROT_READ,
+                                       MAP_PRIVATE, fd, 0);
+    if (mapped == MAP_FAILED) {
+        perror("mmap");
+        close(fd);
+        return EXIT_FAILURE;
+    }
+
+    printf("Size: %zu bytes\n", length);
+    printf("First byte: %c\n", mapped[0]);
+    printf("Last byte: 0x%02x\n", (unsigned int)mapped[length - 1]);
+
+    int result = EXIT_SUCCESS;
+    if (munmap((void *)mapped, length) == -1) {
+        perror("munmap");
+        result = EXIT_FAILURE;
+    }
+    if (close(fd) == -1) {
+        perror("close");
+        result = EXIT_FAILURE;
+    }
+    return result;
+}
+```
+
+```bash
+gcc -std=c11 -Wall -Wextra mapped_read.c -o mapped_read
+printf 'Hello\n' > data.txt
+./mapped_read data.txt
+```
+
+```text
+Size: 6 bytes
+First byte: H
+Last byte: 0x0a
+```
+
+`st.st_size` har typen `off_t`. Vi kontrollerer at filen er en regular file, at størrelsen er positiv og at den får plass i `size_t` før konverteringen. `SIZE_MAX` er den største verdien en `size_t` kan representere; `uintmax_t` lar oss sammenligne positive heltallsverdier uten å miste de høye bitene. Disse kontrollene er robusthetsdetaljer, ikke nye konsepter du må memorere for å forstå `mmap()`.
+
+Programmet har ikke noe `read()`-kall for å hente filinnholdet. `mapped[0]` og `mapped[length - 1]` leses gjennom vanlige memory accesses. `const` uttrykker i C at vi ikke skal skrive gjennom pointeren, mens `PROT_READ` gir faktisk memory protection gjennom OS. Casten ved `munmap()` fjerner `const` fra pointertypen for å passe funksjonsinterfacet; `munmap()` trenger ikke endre innholdet for å fjerne mappingen.
+
+::: {.callout-important .semantic-warning}
+## Mapped Bytes Are Not Automatically a String
+
+`mmap()` legger ikke til `\0` etter filinnholdet. En tekstfil trenger heller ikke inneholde en null terminator. Bruk derfor ikke `strlen(mapped)` eller `printf("%s", mapped)` uten å vite at det finnes en null terminator innenfor området du har lov til å lese. Bruk lengden eksplisitt, for eksempel `fwrite(mapped, 1, length, stdout)` når hele filen skal skrives ut (kontroller returverdien i et faktisk program).
+:::
+
+### Mapping Lifetime
+
+`close(fd)` og `munmap()` frigjør forskjellige ressurser. Når mappingen er etablert, kan den fortsatt brukes etter at file descriptoren er lukket. Vi beholder likevel fd åpen i første eksempel for å gjøre resource management tydelig.
+
+```text
+open() → mmap() → access mapped bytes → munmap() → close()
+```
+
+Alternativt kan `close()` komme rett etter en vellykket `mmap()`. `munmap()` returnerer `0` ved success og `-1` ved failure. Etter vellykket `munmap()` er pointeren og eventuelle aliases til det unmappede området ikke lenger gyldige for dereferencing. Bruk aldri `free()` på en pointer fra `mmap()`.
+
+Eksemplene forutsetter at filen ikke blir forkortet eller endret uventet av andre processes mens den er mappet. En gyldig mapping kan ellers få problemer senere ved memory access, selv om `mmap()` opprinnelig lyktes.
+
+## Shared and Private Mappings {.semantic-numbered}
+
+Når en fil mappes, velger vi om endringer i mappingen skal deles med andre mappings av samme fil eller være private for processen.
+
+| | `MAP_SHARED` | `MAP_PRIVATE` |
+|---|---|---|
+| Write access | Oppdaterer den delte mappingen | Gir private endringer |
+| Other processes | Andre shared mappings av samme område kan se endringene | Private writes blir ikke delt med andre mappings |
+| Original file | Endringer kan skrives tilbake | Private writes skrives ikke tilbake |
+| Typical use | Delt data, oppdatere filinnhold | Behandle data uten å endre originalfilen |
+
+`MAP_PRIVATE` betyr ikke at hele filen kopieres når `mmap()` kalles. På Linux kan kernel først bruke de samme file-backed pages som andre mappings. Når processen skriver, kan den få en egen kopi av den aktuelle pagen gjennom `copy-on-write`.
+
+```text
+Before private write:
+Process A mapping ──> File page <── Process B mapping
+
+After A writes through MAP_PRIVATE:
+Process A mapping ──> Private modified page
+Process B mapping ──> File page (original data)
+```
+
+Private mappings er ikke en garanti om et uforanderlig snapshot dersom andre processes endrer originalfilen etter at mappingen er etablert. Vi unngår slike samtidige endringer i demonstrasjonene.
+
+### Modifying a File Through a Mapping
+
+I dette eksempelet velger command-line argumentet om endringen er shared eller private. Vi mapper bare den første byten i en eksisterende, ikke-tom regular file, endrer den til `X`, og leser senere filen fra shell for å se forskjellen.
+
+Opprett `mapped_edit.c`:
+
+```c
+#define _POSIX_C_SOURCE 200809L
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+int main(int argc, char *argv[])
+{
+    if (argc != 3 || (strcmp(argv[1], "shared") != 0 &&
+                      strcmp(argv[1], "private") != 0)) {
+        fprintf(stderr, "Usage: %s shared|private file\n", argv[0]);
+        return EXIT_FAILURE;
+    }
+    int shared = strcmp(argv[1], "shared") == 0;
+    int fd = open(argv[2], shared ? O_RDWR : O_RDONLY);
+    if (fd == -1) {
+        perror("open");
+        return EXIT_FAILURE;
+    }
+
+    struct stat st;
+    if (fstat(fd, &st) == -1) {
+        perror("fstat");
+        close(fd);
+        return EXIT_FAILURE;
+    }
+    if (!S_ISREG(st.st_mode) || st.st_size < 1) {
+        fprintf(stderr, "Expected a non-empty regular file\n");
+        close(fd);
+        return EXIT_FAILURE;
+    }
+
+    char *mapped = mmap(NULL, 1, PROT_READ | PROT_WRITE,
+                        shared ? MAP_SHARED : MAP_PRIVATE, fd, 0);
+    if (mapped == MAP_FAILED) {
+        perror("mmap");
+        close(fd);
+        return EXIT_FAILURE;
+    }
+
+    mapped[0] = 'X';
+    printf("Mapped byte: %c\n", mapped[0]);
+
+    int result = EXIT_SUCCESS;
+    if (shared && msync(mapped, 1, MS_SYNC) == -1) {
+        perror("msync");
+        result = EXIT_FAILURE;
+    }
+    if (munmap(mapped, 1) == -1) {
+        perror("munmap");
+        result = EXIT_FAILURE;
+    }
+    if (close(fd) == -1) {
+        perror("close");
+        result = EXIT_FAILURE;
+    }
+    return result;
+}
+```
+
+```bash
+gcc -std=c11 -Wall -Wextra mapped_edit.c -o mapped_edit
+printf 'Hello\n' > data.txt
+./mapped_edit private data.txt
+cat data.txt
+./mapped_edit shared data.txt
+cat data.txt
+```
+
+```text
+Mapped byte: X
+Hello
+Mapped byte: X
+Xello
+```
+
+I begge tilfeller har programmet lov til å skrive til mappingen, og `mapped[0]` blir `X`. Forskjellen er at bare shared-varianten endrer den originale filens innhold. I private-varianten holder det å åpne filen med `O_RDONLY` fordi endringen er privat.
+
+### Synchronizing Changes with msync()
+
+Når programmet skriver til en file-backed `MAP_SHARED`-mapping, kan kernel markere den aktuelle pagen som `dirty`. Kernel kan skrive endringene tilbake til backing file senere. At en annen process kan lese den nye verdien, betyr ikke nødvendigvis at endringen allerede er lagret på persistent storage.
+
+```c
+int msync(void *addr, size_t length, int flags);
+```
+
+`msync(mapped, length, MS_SYNC)` ber om synkronisering av endrede file-backed pages i området og venter på fullføring. Kallet returnerer `0` ved success og `-1` ved failure. Bruk startadressen fra `mmap()` (eller en annen page-aligned adresse). `MS_ASYNC` ber om asynkron synkronisering; Linux kan allerede håndtere dirty pages i bakgrunnen. For disse eksemplene bruker vi `MS_SYNC`.
+
+| Function | Purpose |
+|---|---|
+| `fflush(stream)` | Overføre buffered output fra libc til underliggende I/O. |
+| `fsync(fd)` | Synkronisere filens data og relevante metadata med storage. |
+| `msync(addr, length, MS_SYNC)` | Synkronisere endrede file-backed pages i mappingen. |
+| `munmap(addr, length)` | Fjerne mappingen; ikke en eksplisitt durability-garanti. |
+
+Dette er samme skille mellom visibility og durability som i `File I/O`. Ved krav til crash consistency for en nylig opprettet fil kan også metadata og directory entries måtte synkroniseres. Vi går ikke inn på en full crash-safe protokoll her.
+
+## Creating a File to Map {.semantic-numbered}
+
+En mapping utvider ikke automatisk en fil. Hvis vi oppretter en tom fil og mapper den for skriving, kan en senere memory access feile med `SIGBUS`, selv om `mmap()` returnerte en gyldig pointer. Vi må først sørge for at filen har plass til dataene.
+
+`ftruncate(fd, length)` endrer filens størrelse. Den returnerer `0` ved success og `-1` ved failure. Når en regular file utvides, leses det nye området som nullbytes frem til det skrives data der.
+
+Opprett `mapped_create.c`:
+
+```c
+#define _POSIX_C_SOURCE 200809L
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+int main(void)
+{
+    const char text[] = "Hello from mapped memory!\n";
+    size_t length = sizeof(text) - 1; // Do not store the terminating NUL.
+
+    int fd = open("mapped-output.txt", O_RDWR | O_CREAT | O_EXCL, 0644);
+    if (fd == -1) {
+        perror("open");
+        return EXIT_FAILURE;
+    }
+    if (ftruncate(fd, (off_t)length) == -1) {
+        perror("ftruncate");
+        close(fd);
+        return EXIT_FAILURE;
+    }
+
+    char *mapped = mmap(NULL, length, PROT_READ | PROT_WRITE,
+                        MAP_SHARED, fd, 0);
+    if (mapped == MAP_FAILED) {
+        perror("mmap");
+        close(fd);
+        return EXIT_FAILURE;
+    }
+
+    memcpy(mapped, text, length);
+
+    int result = EXIT_SUCCESS;
+    if (msync(mapped, length, MS_SYNC) == -1) {
+        perror("msync");
+        result = EXIT_FAILURE;
+    }
+    if (munmap(mapped, length) == -1) {
+        perror("munmap");
+        result = EXIT_FAILURE;
+    }
+    if (close(fd) == -1) {
+        perror("close");
+        result = EXIT_FAILURE;
+    }
+    return result;
+}
+```
+
+```bash
+gcc -std=c11 -Wall -Wextra mapped_create.c -o mapped_create
+./mapped_create
+cat mapped-output.txt
+```
+
+```text
+Hello from mapped memory!
+```
+
+`O_EXCL` sammen med `O_CREAT` gjør at programmet nekter å overskrive en eksisterende fil. Velg en tom arbeidsmappe, eller fjern den tidligere genererte testfilen før ny kjøring. Ved failure etter `open()` kan en tom eller delvis oppdatert testfil bli liggende igjen; dette er bevisst ikke en transaksjonell filopprettelse.
+
+`sizeof(text) - 1` gir antallet bytes uten C-stringens null terminator. `memcpy()` kopierer nøyaktig dette antallet bytes inn i mappingen. Vi bruker ikke `write()` for å overføre selve teksten til filen.
+
+## Anonymous Mappings and Shared Memory {.semantic-numbered}
+
+En `anonymous mapping` er et virtuelt memory-område uten en vanlig backing file. På Linux kan vi opprette det med `MAP_ANONYMOUS`, `fd = -1` og `offset = 0`. Innholdet er i utgangspunktet nullinitialisert. En slik mapping brukes blant annet av memory allocators og kan også brukes til IPC mellom relaterte processes.
+
+Dette er supplerende Linux/POSIX-kunnskap som bygger på pensumets shared memory og copy-on-write. `MAP_ANONYMOUS` er tilgjengelig på Linux med blant annet `_DEFAULT_SOURCE` definert før headers (glibc).
+
+Fra Process Management vet vi at vanlig heap og stack blir logisk private etter `fork()`. Det gjelder også en anonymous `MAP_PRIVATE`-mapping. Men hvis vi oppretter en `MAP_SHARED | MAP_ANONYMOUS`-mapping før `fork()`, kan parent og child bruke de samme delte dataene etterpå.
+
+```text
+Before fork():
+Parent ───────> Shared mapped memory [ 0 ]
+
+After fork():
+Parent ───────> Shared mapped memory [ 0 ] <────── Child
+
+Child writes 42 and terminates:
+Parent ───────> Shared mapped memory [ 42 ]
+```
+
+Opprett `shared_counter.c`:
+
+```c
+#define _DEFAULT_SOURCE
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/mman.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+int main(void)
+{
+    int *value = mmap(NULL, sizeof(*value), PROT_READ | PROT_WRITE,
+                      MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    if (value == MAP_FAILED) {
+        perror("mmap");
+        return EXIT_FAILURE;
+    }
+    *value = 0;
+
+    pid_t pid = fork();
+    if (pid == -1) {
+        perror("fork");
+        munmap(value, sizeof(*value));
+        return EXIT_FAILURE;
+    }
+    if (pid == 0) {
+        *value = 42;
+        _exit(EXIT_SUCCESS);
+    }
+
+    int status;
+    pid_t waited;
+    do {
+        waited = waitpid(pid, &status, 0);
+    } while (waited == -1 && errno == EINTR);
+
+    int result = EXIT_SUCCESS;
+    if (waited == -1) {
+        perror("waitpid");
+        result = EXIT_FAILURE;
+    } else if (!WIFEXITED(status) || WEXITSTATUS(status) != EXIT_SUCCESS) {
+        fprintf(stderr, "Child failed\n");
+        result = EXIT_FAILURE;
+    } else {
+        printf("Parent sees: %d\n", *value);
+    }
+    if (munmap(value, sizeof(*value)) == -1) {
+        perror("munmap");
+        result = EXIT_FAILURE;
+    }
+    return result;
+}
+```
+
+```bash
+gcc -std=c11 -Wall -Wextra shared_counter.c -o shared_counter
+./shared_counter
+```
+
+```text
+Parent sees: 42
+```
+
+Her bruker vi en `int *` i stedet for en `char *`, fordi mappingen skal inneholde ett heltall. Adressen fra `mmap()` er page-aligned og dermed egnet for denne typen. `sizeof(*value)` er størrelsen på en `int`, ikke på pointeren. Child skriver verdien og avsluttes med `_exit()`. Parent leser verdien først etter at `waitpid()` har bekreftet at child er ferdig. Hvis vi erstatter `MAP_SHARED` med `MAP_PRIVATE` i dette programmet, vil parent fortsatt lese `0`.
+
+`MAP_SHARED` er ikke i seg selv en synchronization mechanism. Hvis to processes samtidig gjør `(*value)++`, kan de fortsatt få en race condition. De må i så fall koordinere tilgang, eksempelvis med en semaphore eller en korrekt konfigurert process-shared mutex. Dette kommer senere i concurrency-delen. `msync()` er heller ikke en erstatning for synchronization.
+
+To urelaterte processes kan dele en file-backed mapping av samme fil eller bruke POSIX shared memory objects (`shm_open()`). Vi holder oss her til `fork()`-eksempelet; oppsett med `shm_open()` er ikke et dokumentert selvstendig eksamenskrav i studieguiden.
+
+## Common Errors and Memory Protection {.semantic-numbered}
+
+| Mistake | Why it is wrong |
+|---|---|
+| `if (mapped == NULL)` | Tester ikke den dokumenterte failure-verdien `MAP_FAILED`. |
+| Mapping med `length == 0` | Ugyldig mapping length; håndter tom fil separat. |
+| `mapped[length]` | Ligger utenfor det byteområdet programmet har bedt om å bruke. |
+| Skrive gjennom en read-only mapping | Bryter mappingens access permissions. Kan gi `SIGSEGV`. |
+| Mappe en tom fil og skrive uten å utvide den | Access til pages utenfor filens backing kan gi `SIGBUS`. |
+| `free(mapped)` | `free()` brukes på heap allocations fra allocator, ikke mmap-regions. |
+| Dereference etter `munmap()` | Mappingen er fjernet; pointeren kan ikke lenger brukes slik. |
+| `strlen(mapped)` uten kjent terminator | Filinnhold er bytes, ikke nødvendigvis en C string. |
+| Forvente at `MAP_PRIVATE` endrer filen | Private writes går ikke tilbake til backing file. |
+
+Kernel arbeider med hele pages, selv når vi ber om et område som er kortere enn én page. En out-of-bounds access fører derfor ikke nødvendigvis til et umiddelbart signal. Det er programmererens ansvar å holde seg innenfor ønsket byteområde og filens gyldige lengde. Ved file truncation under bruk kan access til pages som ikke lenger har backing føre til `SIGBUS`.
+
+En normal page fault under demand paging er heller ikke det samme som en ugyldig memory access. Kernel kan håndtere den første og la instruction fortsette, mens en ugyldig tilgang kan føre til signal delivery, slik vi så i forrige kapittel.
+
+## mmap() vs. Traditional File I/O {.semantic-numbered}
+
+| | `read()` / `fread()` | `mmap()` |
+|---|---|---|
+| Access | Leser til et separat buffer | Leser via pointer/indexing |
+| Random access | Ofte `lseek()`, `fseek()` eller `pread()` | Indexing innenfor mappingen |
+| Overhead | System calls og buffer copies | Mapping, page faults, address translation |
+| Memory use | Velg størrelsen på user buffer | Virtual address space for regionen; pages ved behov |
+| Best choice | Avhenger av workload og access pattern | Avhenger av workload og access pattern |
+
+Memory mapping kan redusere antallet eksplisitte `read()`-kall, men er ikke automatisk raskere enn vanlig file I/O. Ved sequential access kan begge metodene dra nytte av readahead, og libc kan buffer data ved `fread()`. Ved random access kan pointer indexing være enklere enn å stadig flytte filposisjonen. Disk-I/O, page faults, page cache og TLB påvirker fortsatt resultatet.
+
+Caching and virtual memory exercises, §2, bruker `fileread_multi.c` fra Canvas for å sammenligne `fread()` og `mmap()` med sequential og random access. Selve kildefilen følger ikke med de tilgjengelige prosjektfilene. Følgende egenproduserte demonstrasjon sammenligner i stedet to enkle sequential-varianter som summerer alle bytes i samme fil. Det er en illustrasjon av API-forskjellen, ikke en reproduksjon av Canvas-programmet eller en full benchmark.
+
+Opprett `compare_access.c`:
+
+```c
+#define _POSIX_C_SOURCE 200809L
+#include <errno.h>
+#include <fcntl.h>
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static int sum_read(int fd, uint64_t *sum)
+{
+    unsigned char buffer[4096];
+    for (;;) {
+        ssize_t n = read(fd, buffer, sizeof(buffer));
+        if (n == -1 && errno == EINTR)
+            continue;
+        if (n == -1)
+            return -1;
+        if (n == 0)
+            return 0;
+        for (ssize_t i = 0; i < n; i++)
+            *sum += buffer[i];
+    }
+}
+
+static int sum_mapped(int fd, size_t length, uint64_t *sum)
+{
+    if (length == 0)
+        return 0;
+    unsigned char *p = mmap(NULL, length, PROT_READ,
+                            MAP_PRIVATE, fd, 0);
+    if (p == MAP_FAILED)
+        return -1;
+    for (size_t i = 0; i < length; i++)
+        *sum += p[i];
+    return munmap(p, length);
+}
+
+int main(int argc, char *argv[])
+{
+    if (argc != 3 || (strcmp(argv[1], "read") != 0 &&
+                      strcmp(argv[1], "mmap") != 0)) {
+        fprintf(stderr, "Usage: %s read|mmap file\n", argv[0]);
+        return EXIT_FAILURE;
+    }
+    int fd = open(argv[2], O_RDONLY);
+    if (fd == -1) {
+        perror("open");
+        return EXIT_FAILURE;
+    }
+    struct stat st;
+    if (fstat(fd, &st) == -1) {
+        perror("fstat");
+        close(fd);
+        return EXIT_FAILURE;
+    }
+    if (!S_ISREG(st.st_mode) || st.st_size < 0 ||
+        (uintmax_t)st.st_size > SIZE_MAX) {
+        fprintf(stderr, "Unsupported file\n");
+        close(fd);
+        return EXIT_FAILURE;
+    }
+    uint64_t sum = 0;
+    int rc = strcmp(argv[1], "read") == 0
+           ? sum_read(fd, &sum)
+           : sum_mapped(fd, (size_t)st.st_size, &sum);
+    if (rc == -1) {
+        perror(argv[1]);
+        close(fd);
+        return EXIT_FAILURE;
+    }
+    if (close(fd) == -1) {
+        perror("close");
+        return EXIT_FAILURE;
+    }
+    printf("Sum: %" PRIu64 "\n", sum);
+    return EXIT_SUCCESS;
+}
+```
+
+```bash
+gcc -O2 -std=c11 -Wall -Wextra compare_access.c -o compare_access
+printf 'ABC' > small.bin
+./compare_access read small.bin
+./compare_access mmap small.bin
+```
+
+```text
+Sum: 198
+Sum: 198
+```
+
+Begge funksjonene behandler byteverdiene som `unsigned char`. Summen lagres i en `uint64_t` og vil wrappe modulo 2^64 dersom summen blir større enn det typen kan representere. `PRIu64` fra `<inttypes.h>` gir riktig `printf()` format specifier for denne typen. `sum_read()` håndterer partial reads og `EINTR`; `sum_mapped()` trenger ikke et separat user buffer. Begge kan håndtere en tom fil, men mmap-varianten gjør det uten å forsøke en mapping med lengde null.
+
+På Linux kan du undersøke de to access patterns videre ved å opprette en egen testfil, for eksempel:
+
+```bash
+dd if=/dev/zero of=big.bin bs=1M count=64
+time ./compare_access read big.bin
+time ./compare_access mmap big.bin
+strace -c ./compare_access read big.bin
+strace -c ./compare_access mmap big.bin
+```
+
+`strace -c` oppsummerer system calls. Du vil normalt også se `mmap()`-kall fra program startup og dynamic libraries, ikke bare kallet i vår kode. Page faults er ikke vanlige system calls fra application og vises ikke som egne `read()`-kall i denne oversikten.
+
+Begge programmene benytter kernelens page cache. Etter at den første testen er kjørt, kan den neste få fordel av en varm cache. Gjenta derfor målingene i ulike rekkefølger og ikke konkluder med at en av metodene alltid er raskest. Du trenger ikke endre systemets globale cachetilstand for å forstå hovedmekanismen.
+
+## Exam Relevance {.semantic-numbered}
+
+::: {.callout-important .semantic-exam title="Viktig til eksamen"}
+Studieguiden nevner `mmap()` eksplisitt blant funksjonene du skal kunne bruke riktig. Hovedpensumet viser read-only mapping, forskjellen mellom `MAP_SHARED` og `MAP_PRIVATE`, og sammenhengen med `msync()` og page cache. Caching-øvingen sammenligner memory mapping med tradisjonell file I/O.
+:::
+
+**Prioriter å kunne selvstendig:** lese og skrive en enkel mapping med riktig `length`, permissions, flags og fd; kontrollere `MAP_FAILED`; aksessere data innenfor riktig byteområde; frigjøre mappingen med `munmap()`. Du bør kunne forklare forskjellen mellom `MAP_SHARED` og `MAP_PRIVATE`, og mellom `mmap()` og `read()`.
+
+**Forstå og kunne lese:** `fstat()` for å finne filstørrelsen, `ftruncate()` for å opprette en passende backing file, `msync()` for synkronisering og anonymous shared memory etter `fork()`. Detaljer om page alignment, portability, robust size conversion og målemetodikk er supplerende C/POSIX-kunnskap. Det er ikke grunnlag i disse kildene for å kreve at alle de komplette demonstrasjonene skal kunne skrives fra hukommelsen på eksamen.
+
+## Sources
+
+- `C Programming Exam Study Guide.rtf` — eksplisitt omtale av `mmap()` blant eksamensrelevante API-er.
+- `pensum/Operating Systems/06-caching/06-memory-mapped-files.qmd` — memory-mapped files, page cache, demand paging, `mmap()`, `munmap()`, `msync()`, shared/private mappings og praktisk sammenligning.
+- `pensum/Operating Systems/06-caching/07-virtual-memory.qmd` — file-backed og anonymous memory.
+- `pensum/Operating Systems/06-caching/08-practical.qmd`, Exercise 2 — `mmap()` vs. traditional file I/O, `time` og `strace`.
+- `caching-and-virtual-memory-exercises-2 (1).pdf`, §2 — Memory-mapped files versus read/write.
+- `pensum/Operating Systems/10-file-systems/03-file-system-api.qmd` — file API, durability og memory-mapped file access.
+
+De komplette programmene er egne demonstrasjoner basert på mekanismene i kildene. Anonymous mapping med `MAP_ANONYMOUS`, opprettelse med `ftruncate()` og de mer detaljerte API-kontrollene er supplerende systemprogrammering. Se også `man 2 mmap`, `man 2 munmap`, `man 2 msync`, `man 2 fstat` og `man 2 ftruncate` på Linux for fullstendig API-dokumentasjon.

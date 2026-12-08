@@ -1,0 +1,305 @@
+---
+title: "Instruction Cycle"
+---
+
+# Instruction Cycle
+
+CPU-en utfører programmer ved å behandle `machine instructions én etter én`.
+
+En forenklet modell er:
+
+```text
+Fetch
+  ↓
+Decode
+  ↓
+Execute
+  ↓
+Update Program Counter
+  ↓
+Fetch next instruction
+```
+
+Dette gjentas kontinuerlig så lenge programmet kjører.
+
+## 1. Fetch
+
+I **Fetch**-steget henter CPU-en neste instruction fra memory fra `Program Counter (PC) `
+
+
+Forenklet:
+
+```text
+              Program Counter
+                    ↓
+    Finne innstruksjonen som PC peker til,
+    og plassere selve instruksjonen i IR
+                    ↓
+            Instruction Register
+```
+
+Eksempel:
+
+```text
+PC = 0x1008
+```
+
+Memory kan inneholde:
+
+```text
+0x1000    LOAD R1
+0x1004    ADD R1, R2
+0x1008    STORE R1
+0x100C    ...
+```
+
+Siden:
+
+```text
+PC = 0x1008
+```
+
+hentes:
+
+```text
+STORE R1
+```
+
+Instruction lagres i **Instruction Register (IR)** slik at CPU-en kan behandle den.
+
+```text
+IR = STORE R1
+```
+
+## 2. Decode
+
+I **Decode**-steget tolkes instruction.
+
+**Control Unit** `undersøker instruction i Instruction Register og finner ut hva CPU-en skal gjøre.`
+
+Eksempel:
+
+```text
+IR = ADD R1, R2
+```
+
+CPU-en må da forstå:
+
+```text
+operation = ADD
+operand 1 = R1
+operand 2 = R2
+```
+
+Decode-steget bestemmer altså:
+
+```text
+hvilken operation?
+hvilke registers?
+trengs memory?
+hvilke CPU-components skal brukes?
+```
+
+Forenklet:
+
+```text
+            Instruction Register
+                    ↓
+                Control Unit
+                    ↓
+        Forberedelse og plan for utførelse
+```
+
+## 3. Execute
+
+I **Execute**-steget `utfører CPU-en operasjonen som instruction beskriver.`
+
+Hva som skjer avhenger av instruction.
+
+### Arithmetic
+
+```text
+ADD R1, R2
+```
+
+kan føre til:
+
+```text
+R1 = 5
+R2 = 3
+    ↓
+   ALU
+    ↓
+result = 8
+```
+
+### Memory operation
+
+En instruction kan be CPU-en lese eller skrive data i memory.
+
+```text
+LOAD
+STORE
+```
+
+### Control flow
+
+En instruction kan også endre hvor program execution fortsetter.
+
+```text
+JUMP
+BRANCH
+CALL
+RETURN
+```
+
+Execute betyr altså ikke bare «regn med ALU».
+
+Det betyr:
+
+> CPU-en utfører handlingen instruction beskriver.
+
+## 4. Update Program Counter
+
+Etter instruction må CPU-en vite hvor neste instruction finnes.
+
+**Ved vanlig sekvensiell execution går PC videre til neste instruction.**
+
+Forenklet:
+
+```text
+PC = 0x1008
+      ↓
+instruction utføres
+      ↓
+PC = 0x100C
+```
+
+CPU-en kan nå starte en ny Fetch.
+
+```text
+Fetch
+  ↓
+Decode
+  ↓
+Execute
+  ↓
+Update PC
+  ↓
+Fetch
+  ↓
+...
+```
+
+`Program Counter går derimot ikke alltid til neste sekvensielle address.`
+
+Instructions som:
+
+```text
+jump
+branch
+call
+return
+```
+
+kan gi PC en `helt annen address`.
+
+Eksempel:
+
+```text
+0x1000    instruction
+0x1004    JUMP 0x2000
+0x1008    instruction
+
+            ↓
+
+PC = 0x2000
+```
+
+Execution fortsetter da ved `0x2000`.
+
+## Normal execution
+
+Hvis ingenting spesielt skjer, fortsetter CPU-en denne syklusen:
+
+![Intruksjonssyklusen](images/CYCLE.png){#fig-cpu-registers width=90% fig-align="center"}
+
+## CPU State
+
+**CPU state** er all informasjon CPU-en trenger for å vite **hvor et program er i execution og hva det holder på med akkurat nå**.
+
+Tenk på CPU state som et øyeblikksbilde:
+
+```text
+"Hvor i programmet er jeg?"
+"Hvilke verdier jobber jeg med?"
+"Hvor er stacken?"
+"Hvilke flags er satt?"
+```
+
+Denne informasjonen ligger hovedsakelig i CPU-ens registers.
+
+Forenklet:
+
+```text
+CPU State
+
+┌─────────────────────────────┐
+│ Program Counter             │
+│ PC = 0x1008                 │
+│                             │
+│ General-purpose registers   │
+│ R1 = 5                      │
+│ R2 = 3                      │
+│                             │
+│ Stack Pointer               │
+│ SP = 0x7FF4                 │
+│                             │
+│ Status / Flags              │
+│ Zero = 0                    │
+│ Carry = 0                   │
+└─────────────────────────────┘
+```
+
+`Hvis CPU-en har denne staten, kan den fortsette execution fra akkurat samme punkt.`
+
+For eksempel, betyr at CPU-en vet:
+
+```text
+PC = 0x1008     //hvilken instruction som skal utføres videre
+R1 = 5          //hvilke verdier som ligger i registers
+R2 = 3          //hvor stacken befinner seg
+SP = 0x7FF4     //hvilken processor-status som gjelder
+```
+
+## Why CPU state matters
+
+`CPU state blir spesielt viktig når execution midlertidig må stoppe.`
+
+Eksempel:
+
+```text
+Process A kjører
+      ↓
+CPU state lagres
+      ↓
+noe annet kjører
+      ↓
+CPU state gjenopprettes
+      ↓
+Process A fortsetter
+```
+
+**Hvis CPU-en gjenoppretter de samme registerverdiene, kan programmet fortsette omtrent som om det aldri hadde blitt avbrutt.**
+
+Dette blir viktig for:
+
+```text
+interrupts
+exceptions
+system calls
+context switches
+threads
+```
+
+

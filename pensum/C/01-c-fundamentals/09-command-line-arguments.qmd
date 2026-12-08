@@ -1,0 +1,291 @@
+---
+title: "Command-Line Arguments"
+toc-depth: 3
+---
+
+## Command-Line Arguments {.semantic-numbered}
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+Et C-program kan motta informasjon allerede når det starter, uten å måtte vente på at brukeren skriver noe til `stdin`. Verdiene som følger etter programnavnet i en terminalkommando, kalles **command-line arguments**. Vi bruker dem blant annet til å velge en fil, angi et antall repetisjoner eller endre hvordan et program skal oppføre seg.
+:::
+
+```bash
+./program 3 "Hello world"
+```
+
+Her starter shell programmet `program` med argumentene `3` og `Hello world`. I C mottar vi argumentene gjennom to parametere i `main()`:
+
+```c
+int main(int argc, char *argv[]) {
+    // Program logic
+    return 0;
+}
+```
+
+| Parameter | Meaning |
+|---|---|
+| `argc` | Argument count: antall argumenter, normalt inkludert programnavnet |
+| `argv` | Argument vector: en liste med pointers til null-terminerte strings |
+| `argv[0]` | Normalt navnet eller stien som ble brukt til å starte programmet |
+| `argv[1]` | Første argument etter programnavnet, hvis det finnes |
+| `argv[argc]` | `NULL`, en pointer som markerer slutten på argumentlisten |
+
+`argc` har typen `int`, mens `argv` er en array-parameter med elementtypen `char *`. Som vi så i Pointers, justeres en slik parameter til en pointer til første element. Derfor kan vi også skrive `int main(int argc, char **argv)`; de to signaturene betyr det samme her.
+
+I Python kjenner vi igjen dette fra `sys.argv`. I Java får vi vanligvis bare argumentene etter programnavnet i `String[] args`, mens C normalt inkluderer programnavnet i `argv[0]`. TypeScript har ikke et eget standardgrensesnitt for dette; i Node.js finnes `process.argv`, som også inkluderer runtime og script path.
+
+### How argv Is Stored
+
+For kommandoen `./program 3 "Hello world"` vil argumentene konseptuelt se slik ut:
+
+```text
+argc = 3
+
+argv
+  [0] ─────► "./program\0"
+  [1] ─────► "3\0"
+  [2] ─────► "Hello world\0"
+  [3] = NULL
+```
+
+Hvert element peker på starten av en C string. Legg merke til forskjellen mellom `\0` og `NULL`: `\0` markerer slutten på én string, mens `NULL` markerer slutten på listen med string pointers. Diagrammet viser den logiske strukturen, ikke en garanti om hvor argumentene fysisk ligger i memory.
+
+`argv[1]` er altså ikke heltallet `3`, men en pointer til en string som inneholder tegnet `'3'`. Hvis vi vil bruke verdien i en beregning, må vi konvertere den til en numerisk datatype.
+
+### Shell Parsing
+
+Det er shell som deler terminalkommandoen inn i argumenter før programmet startes. Mellomrom skiller normalt argumenter, mens quotes kan brukes til å holde flere ord samlet. Quotes som brukes til gruppering, fjernes av shell før argumentet overføres til C-programmet.
+
+| Command | `argc` | Arguments after program name |
+|---|---:|---|
+| `./program` | 1 | Ingen |
+| `./program 3 Hello` | 3 | `3`, `Hello` |
+| `./program 3 Hello world` | 4 | `3`, `Hello`, `world` |
+| `./program 3 "Hello world"` | 3 | `3`, `Hello world` |
+| `./program ""` | 2 | Én tom string |
+
+En tom string er et faktisk argument, og må ikke forveksles med en `NULL` pointer. Shell kan også utføre expansions, for eksempel av `*` og miljøvariabler, men dette er ikke noe C-programmet trenger å implementere for å motta argumenter.
+
+## Reading and Validating Arguments {.semantic-numbered}
+
+Vi kan gå gjennom `argv` med en vanlig `for`-løkke. Følgende program viser nøyaktig hvilke strings programmet mottar:
+
+```c
+#include <stdio.h>
+
+int main(int argc, char *argv[]) {
+    printf("argc = %d\n", argc);
+
+    for (int i = 0; i < argc; i++) {
+        printf("argv[%d] = [%s]\n", i, argv[i]);
+    }
+
+    return 0;
+}
+```
+
+```bash
+gcc -std=c11 -Wall -Wextra arguments.c -o arguments
+./arguments 3 "Hello world"
+```
+
+```text
+argc = 3
+argv[0] = [./arguments]
+argv[1] = [3]
+argv[2] = [Hello world]
+```
+
+Løkken bruker `i < argc` fordi de gyldige string-argumentene går fra indeks `0` til `argc - 1`. `argv[argc]` er `NULL`, ikke en string som kan skrives ut med `%s`. Vi bruker `argc` til å finne antall argumenter, ikke `sizeof(argv)`, som inne i `main()` gir størrelsen på en pointer.
+
+### Checking the Argument Count
+
+Hvis programmet forventer to argumenter etter programnavnet, skal `argc` normalt være `3`. Vi sjekker dette før vi bruker `argv[1]` og `argv[2]`. C gjør ingen automatisk bounds checking av argumentlisten, og det kan føre til undefined behaviour hvis vi prøver å bruke argumenter som ikke finnes.
+
+```c
+if (argc != 3) {
+    fprintf(stderr, "Usage: %s <count> <text>\n", argv[0]);
+    return 1;
+}
+```
+
+Dette kodefragmentet forutsetter en vanlig oppstart fra Linux-shell med et programnavn i `argv[0]`. Usage-meldingen forteller brukeren hvordan programmet skal kjøres. Vi bruker `stderr` fordi meldingen ikke er en del av programmets normale resultat. Hvis programmet støtter valgfrie argumenter, kan vi heller sjekke et minimum eller maksimum.
+
+## Converting Arguments to Numbers {.semantic-numbered}
+
+### atoi(): When Input Is Valid
+
+`atoi()` fra `<stdlib.h>` konverterer en string til `int`. Funksjonen passer til små eksamensoppgaver hvor det eksplisitt er gitt at argumentet inneholder et gyldig heltall innenfor verdiområdet til `int`.
+
+```c
+int count = atoi(argv[1]);
+```
+
+`atoi()` gir ingen pålitelig feilmelding ved ugyldig input. For eksempel gir både `"0"` og `"abc"` verdien `0`, og `"12abc"` gir `12`. Hvis tallet ikke kan representeres som `int`, er oppførselen undefined. Derfor må vi ikke bruke `atoi()` som en generell inputvalidator.
+
+Her er et enkelt program som mottar et antall og en string, og skriver strengen på hver sin linje. Vi antar foreløpig at tallet er et gyldig, ikke-negativt heltall.
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+int main(int argc, char *argv[]) {
+    if (argc != 3) {
+        fprintf(stderr, "Usage: %s <count> <text>\n", argv[0]);
+        return EXIT_FAILURE;
+    }
+
+    int count = atoi(argv[1]);
+    for (int i = 0; i < count; i++) {
+        printf("%s\n", argv[2]);
+    }
+
+    return EXIT_SUCCESS;
+}
+```
+
+```bash
+gcc -std=c11 -Wall -Wextra repeat.c -o repeat
+./repeat 3 Peanut
+```
+
+```text
+Peanut
+Peanut
+Peanut
+```
+
+`printf("%s\n", argv[2])` bruker en fast format string, slik at eventuelle `%`-tegn i brukerens tekst behandles som vanlig tekst. Vi skal ikke skrive `printf(argv[2])`, fordi `printf()` da tolker brukerens argument som en format string. `atoi()` trenger også sin egen header file, `<stdlib.h>`, selv om programmet allerede inkluderer `<stdio.h>`.
+
+### strtol(): Validating Numeric Input
+
+Vi introduserte `strtol()` i Standard I/O. Den samme funksjonen kan brukes på command-line arguments, men her trenger vi ikke håndtere en newline fra `fgets()`. `strtol()` returnerer en `long` og lar oss undersøke hvor konverteringen stoppet og om tallet var utenfor verdiområdet.
+
+```c
+#include <errno.h>
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+int main(int argc, char *argv[]) {
+    if (argc != 2) {
+        fprintf(stderr, "Usage: %s <non-negative integer>\n", argv[0]);
+        return EXIT_FAILURE;
+    }
+
+    char *end;
+    errno = 0;
+    long value = strtol(argv[1], &end, 10);
+
+    if (end == argv[1] || *end != '\0' || errno == ERANGE ||
+        value < 0 || value > INT_MAX) {
+        fprintf(stderr, "Invalid count: %s\n", argv[1]);
+        return EXIT_FAILURE;
+    }
+
+    int count = (int)value;
+    printf("Count: %d\n", count);
+    return EXIT_SUCCESS;
+}
+```
+
+| Expression | Meaning |
+|---|---|
+| `strtol(argv[1], &end, 10)` | Leser et heltall i base 10 og oppdaterer pointeren `end` |
+| `end == argv[1]` | Ingen del av input kunne konverteres til et tall |
+| `*end != '\0'` | Det finnes tegn igjen etter tallet |
+| `errno == ERANGE` | Tallet er utenfor verdiområdet til `long` |
+| `value < 0` | Negative repetisjonsantall er ikke tillatt i dette programmet |
+| `value > INT_MAX` | Verdien er for stor til å lagres i en `int` |
+
+`&end` er adressen til en `char *` og har derfor typen `char **`. Det gjør at `strtol()` kan oppdatere pointeren i `main()`. Etter konverteringen peker `end` på første tegn som ikke ble konvertert, eller på null terminator hvis hele resten av stringen ble lest. Vi sjekker verdiområdet før vi caster til `int`.
+
+```bash
+gcc -std=c11 -Wall -Wextra count.c -o count
+./count 42
+./count 12abc
+./count -3
+```
+
+```text
+Count: 42
+Invalid count: 12abc
+Invalid count: -3
+```
+
+Eksempelet godtar `0`, et valgfritt fortegn og leading whitespace slik `strtol()` gjør, men avviser trailing whitespace og andre tegn etter tallet. Vi setter `errno` til `0` før kallet, slik at vi ikke tolker en gammel feil som et problem med denne konverteringen. `strtol()` er supplerende C-kunnskap; du bør først og fremst kunne den enklere `atoi()`-varianten når eksamen garanterer gyldig input.
+
+## Command-Line Arguments vs. Standard Input {.semantic-numbered}
+
+Command-line arguments og `stdin` er to separate måter å gi et program input på. Argumentene er tilgjengelige i `main()` fra starten, mens standard input leses underveis med for eksempel `fgets()` eller `scanf()`.
+
+| Command-line arguments | Standard input |
+|---|---|
+| Tilgjengelig gjennom `argc` og `argv` | Tilgjengelig gjennom `stdin` |
+| Egnet for filnavn, options og konfigurasjon | Egnet for tekst, interaktiv input eller en datastrøm |
+| Programmet trenger ikke vente på brukerinput | En leseoperasjon kan måtte vente på data |
+
+I OBL1, §1, oppgave 2 (`printx.c`), kommer repetisjonsantallet fra command line, mens strengen leses fra `stdin`. Programmet trenger derfor å kombinere argumentvalidering, tallkonvertering, en character buffer, `fgets()` og en løkke. Vi bruker de samme mekanismene som i eksemplene over og i Standard I/O.
+
+Et annet eksempel er `./program notes.txt < input.txt`. Her mottar programmet `notes.txt` som `argv[1]`, mens `input.txt` kobles til standard input av shell. Redirection-operatoren `<` og filnavnet som følger etter den, sendes ikke som vanlige argumenter i dette tilfellet.
+
+## Exit Status {.semantic-numbered}
+
+`main()` returnerer en `int` som brukes til å angi hvordan programmet avsluttes. I Linux kan shell undersøke programmets **exit status** for å finne ut om det lyktes. Vanlig konvensjon er `0` ved success og en verdi forskjellig fra `0` ved failure.
+
+| Statement | Meaning |
+|---|---|
+| `return 0;` fra `main()` | Successful termination |
+| `return EXIT_SUCCESS;` | Standard C-konstant for success |
+| `return EXIT_FAILURE;` | Standard C-konstant for failure |
+| `exit(EXIT_FAILURE);` | Avslutter hele programmet, også fra en annen funksjon enn `main()` |
+
+`EXIT_SUCCESS`, `EXIT_FAILURE` og `exit()` er definert i `<stdlib.h>`. Et `return` fra en vanlig funksjon avslutter bare den aktuelle funksjonen, mens `exit()` avslutter programmet normalt. Når `main()` returnerer, skjer normal programavslutning, inkludert flushing av åpne output streams. På Linux er `EXIT_SUCCESS` normalt `0` og `EXIT_FAILURE` normalt `1`.
+
+I Bash kan vi bruke `$?` umiddelbart etter en kommando for å se exit status:
+
+```bash
+./count 42
+echo $?  # 0
+./count abc
+echo $?  # 1 on Linux with this libc
+```
+
+Dette er relevant når vi senere skal bruke `wait()` og `waitpid()` til å hente informasjon om hvordan en child process avsluttet. Da må vi skille exit status fra returverdien til selve `wait()`-kallet.
+
+## How Arguments Relate to the Operating System {.semantic-numbered}
+
+I OS-pensumet, under Starting a New Process, beskrives hvordan kernel gjør argumenter tilgjengelige i den nye processens user memory, typisk via initial user stack. På Linux kan vi tenke oss oppstarten slik:
+
+```text
+Shell parses command → starts program with argument vector
+                     → kernel prepares new process image
+                     → startup code calls main(argc, argv)
+```
+
+Når vi senere bruker POSIX-funksjoner som `execvp()`, konstruerer vi selv en argumentliste for programmet som skal kjøres. Den følger samme mønster som `argv`, med en avsluttende `NULL`:
+
+```c
+char *args[] = { "ls", "-l", NULL };
+```
+
+Dette er et kodefragment fra mønsteret i Programming API exercises, §1. Vi skal ikke modifisere string literals. I Process Management og Implementing a Shell skal vi se hvordan `execvp()` bruker denne listen. Det viktige nå er å kjenne igjen forskjellen mellom en string og en liste med string pointers, og hvorfor begge trenger hver sin type sluttmarkering.
+
+## Exam Relevance {.semantic-numbered}
+
+::: {.callout-important .semantic-exam title="Viktig til eksamen"}
+Command-line parameters er et eksplisitt krav i C Programming Exam Study Guide. Eksamen 2025, oppgave 23 (`process.args`, 10 poeng), tester direkte kombinasjonen av `argc`/`argv`, konvertering av et tall og gjentatt utskrift av en string. Poengene er fordelt på argumenthåndtering (4), konvertering (2) og korrekt output (4). Oppgaven forutsetter gyldig input, og krever utskrift uten ekstra spaces eller newlines. Eksempelet med `repeat.c` over er en egen, beslektet demonstrasjon som skriver én linje per repetisjon, ikke en identisk gjengivelse av eksamensoppgaven.
+:::
+
+Du bør selvstendig kunne velge riktig `main()`-signatur, bruke `argc` og `argv`, konvertere en string med `atoi()`, sjekke argumentantallet når det er nødvendig og skrive ut resultatet med korrekt format. Du bør også kunne lese kode med `strtol()`, usage-meldinger og exit status. Sikker inputvalidering er god programmeringspraksis, men vi legger ikke til krav som eksamensoppgaven uttrykkelig sier at vi kan se bort fra.
+
+## Sources
+
+- `C Programming Exam Study Guide.rtf` — command-line parameters, standard I/O, basic types og control flow.
+- `01-c-programmering-solution.pdf` — OBL1, §1, oppgave 2 (`printx.c`).
+- `idatt2202-exam-h2025-suggested-solution.pdf` — oppgave 23 og vedlagt `atoi(3)` manual. Merk at løsningsforslaget bruker `printf(argv[2])` og utelater `<stdlib.h>`; eksemplene her korrigerer begge deler.
+- `pensum-idatt2202-clean.txt` — `02-kernel-abstraction/07-starting-a-new-processes.qmd` (Program Arguments, What Actually Runs Before main()); `10-file-systems/16-storage-and-io-practical.qmd` (argument count check og filnavn).
+- `programming-api-exercises-2.pdf` — §1.1, argumentlisten som sendes til `execvp()`; §2, minimal shell.
+- `storage-systems-exercises-1 (1).pdf` — §2, `fops.c` og filnavn fra `argv[1]`.
+
+Reglene om shell quoting, `strtol()`-validering og exit status er utdypende standard C/POSIX-kunnskap, brukt for å forklare mønstrene i kildene. Se `man 3 atoi`, `man 3 strtol` og `man 3 exit` ved behov.

@@ -1,0 +1,1334 @@
+---
+title: "Kernel Abstraction — Practical"
+---
+
+## Practical Overview
+
+Denne practical-en demonstrerer flere av mekanismene fra `The Kernel Abstraction` med små C-programmer og Linux-verktøy.
+
+Vi skal spesielt observere:
+
+```text
+User Program
+     ↓
+C Library
+     ↓
+System Call
+     ↓
+Kernel
+     ↓
+Hardware / Protected Resource
+```
+
+og motsatt retning:
+
+```text
+Kernel
+   ↓
+Signal / Data
+   ↓
+User Process
+```
+
+Målet er ikke bare å få programmene til å kjøre, men å koble det vi ser til:
+
+```text
+User Mode
+Kernel Mode
+System Calls
+Kernel Argument Validation
+User / Kernel Memory Copy
+Upcalls
+```
+
+Vi bruker særlig `strace` for å se når programmet faktisk krysser grensen mellom User Mode og Kernel Mode.
+
+---
+
+## 1. File I/O — From `fopen()` to the Kernel {.semantic-exercise}
+
+Den første øvelsen viser at en vanlig C library function som `fopen()` til slutt må bruke kernel.
+
+Opprett:
+
+```text
+open.c
+```
+
+med:
+
+```c
+#include <stdio.h>
+
+int main(void)
+{
+    FILE *f = fopen("test.txt", "r");
+
+    if (f == NULL)
+    {
+        printf("could not find file\n");
+        return 1;
+    }
+
+    fclose(f);
+
+    return 0;
+}
+```
+
+Opprett også:
+
+```text
+test.txt
+```
+
+med for eksempel:
+
+```text
+hello
+```
+
+---
+
+### Compile and Run
+
+```bash
+gcc -o open open.c
+./open
+```
+
+Hvis `test.txt` finnes skal programmet avslutte uten output.
+
+Dette er `happy path`.
+
+---
+
+### Observe the System Calls
+
+Kjør:
+
+```bash
+strace -e trace=openat,read,write,close ./open 2>&1
+```
+
+Se spesielt etter:
+
+```text
+openat(...)
+close(...)
+```
+
+Selv om C-koden bruker:
+
+```c
+fopen(...)
+```
+
+ser kernel ikke nødvendigvis en function som heter `fopen`.
+
+`fopen()` er en C library function som under seg bruker system calls som blant annet `openat()`.
+
+```text
+Application
+
+fopen(...)
+    ↓
+C Library
+    ↓
+openat(...)
+    ↓
+System Call
+    ↓
+Kernel
+```
+
+::: {.callout-important .semantic-information}
+## Hva demonstrerer dette?
+
+Application har ikke direkte tilgang til disk.
+
+```text
+Application
+     ↓
+openat()
+     ↓
+Kernel
+     ↓
+File System / Disk
+```
+
+Kernel bestemmer om filen:
+
+```text
+exists
+is accessible
+may be opened
+```
+:::
+
+---
+
+### User Memory → Kernel
+
+Stringen:
+
+```c
+"test.txt"
+```
+
+ligger i processens user memory.
+
+Når kernel håndterer `openat()`, mottar den en pointer til denne stringen.
+
+Konseptuelt:
+
+```text
+USER SPACE
+
+"test.txt"
+    ↑
+filename pointer
+
+════════════════════
+ User / Kernel Boundary
+════════════════════
+
+KERNEL SPACE
+
+validate address
+      ↓
+copy / inspect filename
+      ↓
+look up file
+```
+
+Dette kobler øvelsen direkte til `Secure System Calls`.
+
+---
+
+### Trigger an Error
+
+Slett filen:
+
+```bash
+rm test.txt
+```
+
+og kjør:
+
+```bash
+./open
+```
+
+Programmet skriver:
+
+```text
+could not find file
+```
+
+Kernel krasjer ikke fordi filen mangler.
+
+I stedet skjer omtrent:
+
+```text
+openat(...)
+    ↓
+Kernel looks for file
+    ↓
+file does not exist
+    ↓
+return error: ENOENT
+    ↓
+C Library
+    ↓
+fopen() returns NULL
+```
+
+Dette er et viktig OS-prinsipp:
+
+> **Invalid requests should produce controlled errors, not kernel failure.**
+
+---
+
+### Challenge
+
+Endre:
+
+```c
+fopen("test.txt", "r");
+```
+
+til:
+
+```c
+fopen("test.txt", "w");
+```
+
+og skriv en line:
+
+```c
+fprintf(f, "hello\n");
+```
+
+Kjør deretter:
+
+```bash
+strace -e trace=openat,read,write,close ./open 2>&1
+```
+
+Finn `write()`.
+
+Tenk over:
+
+```text
+Where does the string originate?
+Who copies it?
+Who actually controls the disk?
+```
+
+---
+
+## 2. Arithmetic — What Runs Without the Kernel? {.semantic-exercise}
+
+Denne øvelsen viser noe minst like viktig:
+
+> **Ikke all execution trenger kernel.**
+
+Opprett:
+
+```text
+add.c
+```
+
+```c
+#include <stdio.h>
+
+int main(void)
+{
+    int number1 = 5;
+    int number2 = 3;
+    int sum;
+
+    sum = number1 + number2;
+
+    printf(
+        "Sum of %d and %d is %d\n",
+        number1,
+        number2,
+        sum
+    );
+
+    return 0;
+}
+```
+
+---
+
+### Compile and Run
+
+```bash
+gcc -o add add.c
+./add
+```
+
+Output:
+
+```text
+Sum of 5 and 3 is 8
+```
+
+---
+
+### Where Does the Addition Happen?
+
+Denne operationen:
+
+```c
+sum = number1 + number2;
+```
+
+krever ikke en system call.
+
+CPU-en kan utføre arithmetic direkte mens processen kjører i `User Mode`.
+
+```text
+USER MODE
+
+number1 = 5
+number2 = 3
+     ↓
+CPU executes ADD
+     ↓
+sum = 8
+```
+
+Ingen mode transfer er nødvendig.
+
+---
+
+### But `printf()` Is Different
+
+Kjør:
+
+```bash
+strace -e trace=write ./add 2>&1
+```
+
+Du vil se en `write()` system call.
+
+Hvorfor?
+
+Fordi addition:
+
+```text
+CPU arithmetic
+```
+
+kan utføres med processens limited rights.
+
+Men terminalen er en protected resource.
+
+```text
+sum = number1 + number2
+
+→ User Mode
+```
+
+mens:
+
+```text
+display text on terminal
+
+→ requires Kernel
+```
+
+Flyten blir:
+
+```text
+User Program
+     ↓
+printf(...)
+     ↓
+C Library
+     ↓
+write(...)
+     ↓
+Kernel
+     ↓
+Terminal
+```
+
+Øvingsarket bruker dette nettopp til å skille mellom arithmetic som skjer direkte i user mode og output som trenger kernel-mediert device access. :contentReference[oaicite:1]{index=1}
+
+---
+
+::: {.callout-important .semantic-information}
+## Direct Execution
+
+Operating system trenger ikke kontrollere hver instruction application kjører.
+
+```text
+Normal Instructions
+→ execute directly on CPU
+
+Protected Operations
+→ require Kernel
+```
+
+Dette er grunnideen bak:
+
+```text
+Direct Execution
++
+Protection
+```
+:::
+
+---
+
+## 3. User-Level Validation vs. Kernel Validation {.semantic-exercise}
+
+Den neste øvelsen viser forskjellen mellom:
+
+```text
+Application Policy
+```
+
+og:
+
+```text
+Kernel Protection Mechanism
+```
+
+Opprett:
+
+```text
+add_v2.c
+```
+
+```c
+#include <stdio.h>
+
+int main(void)
+{
+    int number1;
+    int number2;
+    int sum;
+
+    printf("Enter two integers: ");
+    scanf("%d %d", &number1, &number2);
+
+    if (number1 > 100 || number2 > 100)
+    {
+        printf("At least one number is too large!\n");
+        return 1;
+    }
+
+    sum = number1 + number2;
+
+    printf(
+        "Sum of %d and %d is %d\n",
+        number1,
+        number2,
+        sum
+    );
+
+    return 0;
+}
+```
+
+---
+
+### Compile
+
+```bash
+gcc -o add_v2 add_v2.c
+./add_v2
+```
+
+Prøv:
+
+```text
+5 3
+```
+
+og:
+
+```text
+5 200
+```
+
+---
+
+### Observe `read()` and `write()`
+
+```bash
+echo "5 3" | strace -e trace=read,write ./add_v2 2>&1
+```
+
+og:
+
+```bash
+echo "5 200" | strace -e trace=read,write ./add_v2 2>&1
+```
+
+`scanf()` må hente bytes gjennom kernel.
+
+```text
+Input Device / Pipe
+        ↓
+Kernel
+        ↓
+read()
+        ↓
+User Buffer
+        ↓
+scanf()
+```
+
+Her går data altså:
+
+```text
+Kernel
+→ User
+```
+
+i motsetning til output-eksempelet:
+
+```text
+User
+→ Kernel
+```
+
+---
+
+### Policy vs. Mechanism
+
+Denne checken:
+
+```c
+if (number1 > 100 || number2 > 100)
+```
+
+er **application policy**.
+
+Operating system vet ingenting om regelen:
+
+```text
+number ≤ 100
+```
+
+Det er bare application sin egen regel.
+
+Kernel gjør andre checks:
+
+```text
+Is fd valid?
+
+Is buffer address valid?
+
+Is requested size valid?
+```
+
+Dermed:
+
+```text
+Application Validation
+→ program-specific policy
+
+Kernel Validation
+→ system protection mechanism
+```
+
+Øvingsarket fremhever eksplisitt dette skillet. :contentReference[oaicite:2]{index=2}
+
+---
+
+### Challenge — Invalid Input
+
+Prøv:
+
+```text
+abc
+```
+
+i stedet for integers.
+
+Undersøk return value fra:
+
+```c
+scanf(...)
+```
+
+Her er det nyttig å skille tre layers:
+
+```text
+Kernel
+→ moves bytes
+
+C Library
+→ parses bytes
+
+Application
+→ applies its own rules
+```
+
+---
+
+## 4. Kernel System Call Handler {.semantic-exercise}
+
+Dette er den viktigste practical-en for `Secure System Calls`.
+
+Nå skal vi med vilje sende ugyldige arguments til kernel og observere hvordan kernel beskytter seg.
+
+Opprett:
+
+```text
+syscall_args.c
+```
+
+```c
+#include <stdio.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <string.h>
+#include <errno.h>
+
+int main(void)
+{
+    char buf[64];
+    int fd;
+
+    /* Test 1: normal read */
+    printf("--- Test 1: normal read ---\n");
+
+    fd = open("/etc/hostname", O_RDONLY);
+
+    int n = read(fd, buf, sizeof(buf) - 1);
+
+    if (n >= 0)
+    {
+        buf[n] = '\0';
+        printf(" hostname: %s", buf);
+    }
+
+    close(fd);
+
+
+    /* Test 2: invalid file descriptor */
+    printf("\n--- Test 2: invalid file descriptor ---\n");
+
+    n = read(9999, buf, sizeof(buf));
+
+    printf(
+        " read returned %d, errno=%d (%s)\n",
+        n,
+        errno,
+        strerror(errno)
+    );
+
+
+    /* Test 3: invalid buffer address */
+    printf("--- Test 3: invalid buffer address ---\n");
+
+    fd = open("/etc/hostname", O_RDONLY);
+
+    n = read(
+        fd,
+        (void *)0xDEADBEEF,
+        sizeof(buf)
+    );
+
+    printf(
+        " read returned %d, errno=%d (%s)\n",
+        n,
+        errno,
+        strerror(errno)
+    );
+
+    close(fd);
+
+
+    /* Test 4: invalid count */
+    printf("--- Test 4: invalid count ---\n");
+
+    fd = open("/etc/hostname", O_RDONLY);
+
+    n = read(fd, buf, (size_t)-1);
+
+    printf(
+        " read returned %d, errno=%d (%s)\n",
+        n,
+        errno,
+        strerror(errno)
+    );
+
+    close(fd);
+
+    return 0;
+}
+```
+
+---
+
+### Compile and Run
+
+```bash
+gcc -o syscall_args syscall_args.c
+./syscall_args
+```
+
+Observer også kernel interaction:
+
+```bash
+strace ./syscall_args 2>&1 | grep -E "open|read|close|SIGSEGV"
+```
+
+Øvingsarket beskriver kernel system call handler som en sekvens hvor kernel blant annet finner arguments, oversetter user addresses, kopierer data, validerer arguments, utfører operationen og kopierer resultater tilbake. :contentReference[oaicite:3]{index=3}
+
+---
+
+## Test 1 — Valid Request
+
+```c
+read(fd, buf, sizeof(buf) - 1);
+```
+
+Her er:
+
+```text
+fd
+→ valid
+
+buf
+→ valid user address
+
+size
+→ valid
+```
+
+Kernel kan derfor utføre operationen.
+
+```text
+User Process
+     ↓
+read(...)
+     ↓
+Kernel validates
+     ↓
+Read File Data
+     ↓
+Copy to User Buffer
+```
+
+Dette er `happy path`.
+
+---
+
+## Test 2 — Invalid File Descriptor
+
+```c
+read(9999, buf, sizeof(buf));
+```
+
+File descriptor `9999` eksisterer normalt ikke.
+
+Kernel må gjøre:
+
+```text
+fd = 9999
+    ↓
+validate fd
+    ↓
+invalid
+    ↓
+return error
+```
+
+Typisk:
+
+```text
+EBADF
+```
+
+Kernel skal **ikke krasje**.
+
+Dette er argument validation.
+
+---
+
+## Test 3 — Invalid User Pointer
+
+```c
+read(
+    fd,
+    (void *)0xDEADBEEF,
+    sizeof(buf)
+);
+```
+
+Application sender en address som ikke representerer et gyldig writable user buffer.
+
+Kernel må beskytte seg:
+
+```text
+User Pointer
+     ↓
+Address Translation / Validation
+     ↓
+Valid?
+     │
+     ├── yes → copy data
+     │
+     └── no  → reject
+```
+
+Det viktige spørsmålet er:
+
+> **Hva ville skjedd dersom kernel bare stolte på pointeren og skrev direkte dit?**
+
+Da kunne en buggy eller malicious process potensielt få kernel til å skrive til invalid eller protected memory.
+
+Øvingsarket bruker denne testen for å demonstrere address validation. :contentReference[oaicite:4]{index=4}
+
+::: {.callout-note .semantic-information}
+## Praktisk detalj
+
+For å isolere pointer-testen bør `fd` være gyldig når Test 3 kjøres. Derfor åpner eksempelet over `/etc/hostname` på nytt før invalid pointer sendes.
+
+Da er det pointeren — ikke en allerede lukket file descriptor — som er den interessante parameteren.
+:::
+
+---
+
+## Test 4 — Invalid Size
+
+System calls må validere **alle arguments**, ikke bare pointers.
+
+Eksempel:
+
+```c
+read(fd, buf, (size_t)-1);
+```
+
+Konseptuelt:
+
+```text
+read(
+    fd,
+    buffer,
+    count
+)
+```
+
+Kernel må kontrollere:
+
+```text
+fd
+buffer
+count
+```
+
+ikke bare:
+
+```text
+buffer
+```
+
+Dette er et viktig principle:
+
+> **Kernel does not trust any user-supplied system call argument.**
+
+---
+
+## The Complete System Call Handler Model
+
+Denne practical-en illustrerer hele modellen fra teorien:
+
+```text
+USER MODE
+
+Application
+    ↓
+System Call
+    ↓
+Trap
+
+════════════════════════════
+     USER / KERNEL BOUNDARY
+════════════════════════════
+
+KERNEL MODE
+
+Locate Arguments
+    ↓
+Translate User Addresses
+    ↓
+Copy Arguments
+    ↓
+Validate Arguments
+    ↓
+Perform Operation
+    ↓
+Copy Results Back
+    ↓
+Return
+
+════════════════════════════
+
+USER MODE
+
+Application Continues
+```
+
+---
+
+::: {.callout-important .semantic-information}
+## Hva bør du sitte igjen med?
+
+Kernel kan ikke anta at:
+
+```text
+fd is valid
+
+pointer is valid
+
+size is valid
+
+string is valid
+```
+
+alt må kontrolleres.
+
+```text
+User Input
+    ↓
+Kernel Validation
+    ↓
+Safe Kernel Operation
+```
+:::
+
+---
+
+## 5. Upcalls — UNIX Signals {.semantic-exercise}
+
+Den siste øvelsen demonstrerer communication i motsatt retning.
+
+System calls går:
+
+```text
+User
+ ↓
+Kernel
+```
+
+Upcalls går:
+
+```text
+Kernel
+ ↓
+User
+```
+
+I UNIX brukes `signals` som konkret upcall mechanism.
+
+Opprett:
+
+```text
+upcall.c
+```
+
+```c
+#include <signal.h>
+#include <stdio.h>
+#include <unistd.h>
+
+void handler(int num)
+{
+    printf("We caught a signal %d\n", num);
+}
+
+int main(void)
+{
+    signal(SIGTERM, handler);
+    signal(SIGUSR1, handler);
+    signal(SIGSEGV, handler);
+
+    while (1)
+    {
+        printf("Sleeping for 5 seconds...\n");
+        sleep(5);
+    }
+
+    return 0;
+}
+```
+
+---
+
+### Compile and Run
+
+```bash
+gcc -o upcall upcall.c
+./upcall
+```
+
+Finn process ID:
+
+```bash
+pgrep -f upcall
+```
+
+eller:
+
+```bash
+ps
+```
+
+Fra en annen terminal:
+
+```bash
+kill -SIGUSR1 <pid>
+```
+
+Deretter:
+
+```bash
+kill -SIGTERM <pid>
+```
+
+---
+
+### What Happens?
+
+Ved:
+
+```bash
+kill -SIGUSR1 <pid>
+```
+
+skjer konseptuelt:
+
+```text
+Another Process
+      ↓
+kill(...)
+      ↓
+Kernel
+      ↓
+SIGUSR1 pending
+      ↓
+deliver signal
+      ↓
+User Signal Handler
+```
+
+Processen skriver:
+
+```text
+We caught a signal 10
+```
+
+og fortsetter deretter execution.
+
+---
+
+### Why Does `SIGTERM` Not Kill the Program?
+
+Normalt betyr:
+
+```text
+SIGTERM
+→ terminate process
+```
+
+Men programmet installerer:
+
+```c
+signal(SIGTERM, handler);
+```
+
+Dermed har processen definert en custom signal handler.
+
+```text
+SIGTERM
+   ↓
+Kernel
+   ↓
+Custom Handler
+   ↓
+return
+   ↓
+Original Execution Continues
+```
+
+Dette demonstrerer `Upcall`.
+
+Øvingsarket beskriver signal handleren som asynchronous notification til user program, og fremhever at kernel kjører handleren og deretter gjenopptar interrupted execution. :contentReference[oaicite:5]{index=5}
+
+---
+
+## Exception → Signal
+
+Øvingsarket foreslår også å teste en invalid memory access.
+
+Legg inn:
+
+```c
+char *pointer = NULL;
+*pointer = 10;
+```
+
+Konseptuelt:
+
+```text
+User Process
+     ↓
+invalid memory access
+     ↓
+Processor Exception
+     ↓
+Kernel
+     ↓
+SIGSEGV
+     ↓
+Signal Handler
+```
+
+Dette kobler flere Chapter 2-concepts:
+
+```text
+Memory Protection
+      ↓
+Processor Exception
+      ↓
+Kernel
+      ↓
+Upcall / Signal
+      ↓
+User Handler
+```
+
+::: {.callout-warning .semantic-warning}
+## Merk
+
+Å fortsette execution etter `SIGSEGV` er ikke generelt trygt.
+
+Denne testen brukes bare for å observere hvordan exceptionen blir levert som et signal.
+:::
+
+---
+
+## Mapping Signals to Interrupt Concepts
+
+Øvingsarket trekker en direkte parallell mellom kernel interrupts og UNIX signals:
+
+| Kernel Concept | User-Level Signal Concept |
+|---|---|
+| Interrupt | Signal |
+| Interrupt Handler | Signal Handler |
+| Interrupt Vector | Signal Handler Table / Configuration |
+| Interrupt Stack | Signal Stack |
+| Save / Restore CPU State | Transparent Signal Resume |
+| Interrupt Masking | Signal Masking |
+
+Dette er en nyttig mental modell:
+
+```text
+HARDWARE LEVEL
+
+Interrupt
+    ↓
+Kernel Handler
+
+
+USER LEVEL
+
+Signal
+    ↓
+Signal Handler
+```
+
+---
+
+## Complete Practical Model
+
+De fem øvelsene kan samles i én modell:
+
+```text
+Normal Arithmetic
+
+User Mode
+→ CPU executes directly
+```
+
+```text
+File / Terminal I/O
+
+User Mode
+→ System Call
+→ Kernel
+→ Protected Resource
+```
+
+```text
+System Call Arguments
+
+User
+→ untrusted arguments
+→ Kernel validates
+→ operation / error
+```
+
+```text
+Data Copy
+
+User Memory
+↕
+Kernel
+↕
+Device / File
+```
+
+```text
+Upcall
+
+Kernel
+→ Signal
+→ User Handler
+→ resume application
+```
+
+---
+
+## What You Should Be Able to Explain
+
+Etter practical-en bør du kunne forklare følgende sammenheng:
+
+```text
+Application
+     ↓
+normal instructions
+     ↓
+CPU executes directly in User Mode
+```
+
+men:
+
+```text
+Application
+     ↓
+needs protected resource
+     ↓
+System Call
+     ↓
+Mode Transfer
+     ↓
+Kernel
+```
+
+Kernel mottar untrusted arguments:
+
+```text
+Locate
+→ Translate
+→ Copy
+→ Validate
+→ Perform
+→ Copy Back
+```
+
+og asynchronous events kan gå motsatt vei:
+
+```text
+Kernel
+   ↓
+Signal / Upcall
+   ↓
+User Handler
+   ↓
+Resume Application
+```
+
+::: {.callout-important .semantic-information}
+## Practical — Main Idea
+
+Denne practical-en demonstrerer hele protection-modellen fra Chapter 2:
+
+```text
+Direct Execution
+       +
+Limited Rights
+       +
+Controlled Mode Transfer
+       +
+Kernel Validation
+       +
+Safe User / Kernel Data Copy
+       +
+Upcalls
+```
+
+Operating system lar applications execute direkte på CPU-en når det er trygt, men tar kontroll når protected resources eller privileged operations er involvert.
+:::

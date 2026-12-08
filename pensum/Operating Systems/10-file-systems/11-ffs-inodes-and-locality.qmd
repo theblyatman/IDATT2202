@@ -1,0 +1,893 @@
+
+---
+title: "FFS: Inodes and Locality"
+toc-depth: 3
+---
+
+## Fast File System (FFS) {.semantic-numbered}
+
+`Fast File System (FFS)` er et Unix-filesystem som bruker **inodes og et multilevel index** for å finne hvilke storage blocks som tilhører en fil. I stedet for å følge en linked list gjennom en felles FAT-tabell, har hver fil sin egen index structure som inneholder pointers til filens data blocks.
+
+Dette løser en viktig begrensning ved FAT: Når programmet ønsker å lese en bestemt block langt ute i filen, trenger ikke FFS å følge alle foregående blocks. Filesystemet kan bruke filens inode til å finne riktig block gjennom et lite antall pointer-oppslag.
+
+FFS løser også et annet problem: Selv om filesystemet kan finne alle blocks, blir det fortsatt tregt på en HDD dersom dataene ligger spredt. Derfor deler FFS disken inn i **block groups** og bruker allocation policies som forsøker å plassere relaterte data nær hverandre.
+
+De to sentrale mekanismene er:
+
+- **Multilevel Index:** Bestemmer hvordan filesystemet finner en bestemt data block gjennom filens inode.
+- **Block Allocation and Locality:** Bestemmer hvor nye data blocks og metadata skal plasseres på storage.
+
+**Index structure gjør det effektivt å finne dataene, mens allocation policy forsøker å gjøre den fysiske tilgangen til dataene raskere.**
+
+---
+
+## Inodes and File Metadata {.semantic-numbered}
+
+### Inodes and the Inode Array
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+[Inode (Index Node)]{.term} — En datastruktur som inneholder **filens metadata og pointers som brukes til å finne data blocks**. Hver fil i FFS har en inode som identifiseres gjennom et `inode number`, også kalt `inumber`.
+:::
+
+I FAT lagres mye av filens metadata direkte i directory entryen. I FFS inneholder directory entryen vanligvis bare koblingen mellom filename og inumber. Kernel bruker deretter inumber til å finne filens inode i `inode array`.
+
+```text
+Directory: /home/tom
+
+Filename          Inumber
+-------------------------
+foo.txt              871
+music                320
+work                 219
+
+                      │
+                foo.txt → 871
+                      │
+                      ▼
+                  Inode Array
+                      │
+                      ▼
+                   Inode 871
+              ┌────────────────┐
+              │ File Metadata  │
+              │ Block Pointers │
+              └────────┬───────┘
+                       │
+                       ▼
+                  Data Blocks
+```
+
+`Inode Array` — En organisert samling inodes der hver inode kan finnes ved hjelp av sitt inumber. Filesystemet kjenner plasseringen til inode-strukturene og kan derfor beregne hvor en bestemt inode er lagret.
+
+Det betyr at inode number fungerer som en **index inn i inode array**, ikke som en direkte adresse til filens første data block.
+
+En inode inneholder vanligvis følgende informasjon:
+
+| Metadata | Hva brukes det til? |
+|---|---|
+| **File Type** | Regular file, directory, symbolic link osv. |
+| **File Size** | Filens logiske størrelse i bytes |
+| **Owner / Group** | Hvilken bruker og gruppe filen tilhører |
+| **Permissions** | Hvem som kan lese, skrive eller kjøre filen |
+| **Timestamps** | Når filen ble lest eller endret |
+| **Link Count** | Antall hard links til filen |
+| **Block Pointers** | Hvordan filesystemet finner filens data blocks |
+
+**Filename lagres normalt ikke i inode.** Det lagres i directory entryen som refererer til filens inumber. Dermed kan to forskjellige directory entries referere til samme inode uten å duplisere metadata eller data blocks.
+
+Det er også viktig at en vanlig inode ikke inneholder en egen pointer til filens parent directory. Det er directory-strukturen som bestemmer hvilke navn og paths som refererer til filen.
+
+### File Permissions
+
+FFS lagrer permissions per fil i dens inode. Kernel bruker disse når en process forsøker å lese, skrive eller kjøre filen.
+
+Unix skiller mellom tre brukerklasser:
+
+| User Class | Betydning |
+|---|---|
+| **User (Owner)** | Brukeren som eier filen |
+| **Group** | Brukere som tilhører filens gruppe |
+| **Other** | Alle andre brukere |
+
+Hver klasse har tre grunnleggende permissions: `read (r)`, `write (w)` og `execute (x)`. Dermed lagrer inode totalt **9 grunnleggende permission bits**.
+
+```text
+-rwxr-xr--
+
+-     Regular file
+rwx   Owner: read + write + execute
+r-x   Group: read + execute
+r--   Other: read
+```
+
+**FFS kan dermed lagre og kontrollere permissions for hver enkelt fil**, i motsetning til tradisjonell FAT som ikke har den samme Unix-baserte metadata-modellen.
+
+---
+
+## FFS Multilevel Index {.semantic-numbered}
+
+### Why FFS Uses a Tree
+
+For å finne data blocks bruker FFS en **fixed, asymmetric tree structure** som kalles et `multilevel index`.
+
+Hver fil har sin egen inode, og inode fungerer som roten i treet. Noen pointers peker direkte til data blocks, mens andre peker til såkalte `indirect blocks` som inneholder flere pointers.
+
+En klassisk FFS-inode har typisk **15 block pointers**:
+
+| Pointer Type | Antall | Hva peker den til? |
+|---|---:|---|
+| **Direct Pointers** | 12 | Data blocks |
+| **Single Indirect** | 1 | En block med data block pointers |
+| **Double Indirect** | 1 | En block med pointers til indirect blocks |
+| **Triple Indirect** | 1 | En block med pointers til double indirect blocks |
+
+```text
+                          Inode
+                            │
+            ┌───────────────┼──────────────────┐
+            ▼               ▼                  ▼
+        12 Direct        Single             Double
+        Pointers         Indirect           Indirect
+            │               │                  │
+            ▼               ▼                  ▼
+        Data Blocks     Pointer Block      Pointer Block
+                            │                  │
+                            ▼                  ▼
+                        Data Blocks       Pointer Blocks
+                                               │
+                                               ▼
+                                           Data Blocks
+
+        Triple Indirect adds one more pointer level.
+```
+
+`Indirect Block` — En storage block som inneholder **block pointers i stedet for vanlig file data**. Filesystemet bruker disse pointers til å finne data blocks som ligger lenger ute i filen.
+
+Det er viktig å skille mellom data blocks og indirect blocks. Begge opptar plass på storage, men bare data blocks inneholder filinnhold. Indirect blocks inneholder metadata som gjør det mulig å finne filinnholdet.
+
+### Direct Pointers
+
+De første 12 pointers i inode peker direkte til filens 12 første data blocks. Dette gjør at små filer kan lagres uten ekstra indirect blocks.
+
+```text
+Inode
+
+Direct[0]  ──► Data Block 0
+Direct[1]  ──► Data Block 1
+Direct[2]  ──► Data Block 2
+    ...
+Direct[11] ──► Data Block 11
+```
+
+Anta at FFS bruker data blocks på `4096 bytes`. Da kan de 12 direct pointers adressere:
+
+$$
+12 \times 4096 = 49\,152 \text{ bytes} = \boxed{48 \text{ KiB}}
+$$
+
+En fil på opptil **48 KiB** kan altså bruke bare direct pointers. Inode trenger ikke allokere noen indirect blocks så lenge filen holder seg innenfor de første 12 logical file blocks.
+
+Anta at en fil består av fire blocks som fysisk ligger på storage blocks `20`, `21`, `35` og `36`.
+
+| Logical File Block | Inode Pointer | Storage Block |
+|---|---|---:|
+| 0 | `Direct[0]` | 20 |
+| 1 | `Direct[1]` | 21 |
+| 2 | `Direct[2]` | 35 |
+| 3 | `Direct[3]` | 36 |
+
+Når programmet ønsker logical file block 2, bruker kernel `Direct[2]` og finner storage block `35`. Det trenger ikke lese eller følge de to foregående blocks først.
+
+**Direct pointers gir derfor effektiv random access til små filer**, selv om filens data blocks ikke ligger sammenhengende fysisk.
+
+### Single Indirect Pointer
+
+Når filen trenger mer enn 12 data blocks, bruker FFS inode sin `single indirect pointer`. Den peker til en separat block som inneholder en tabell med data block pointers.
+
+```text
+Inode
+  │
+  └── Single Indirect Pointer
+                │
+                ▼
+           Indirect Block
+           ┌──────────────┐
+           │ Pointer[0]   │──► Data Block 12
+           │ Pointer[1]   │──► Data Block 13
+           │ Pointer[2]   │──► Data Block 14
+           │     ...      │
+           └──────────────┘
+```
+
+En indirect block har samme størrelse som en vanlig filesystem block, men brukes til å lagre pointers.
+
+Med `4 KiB` blocks og `4-byte` pointers får vi:
+
+$$
+\text{Pointers per Block} = \frac{4096}{4} = \boxed{1024}
+$$
+
+Én single indirect block kan dermed inneholde pointers til **1024 data blocks**. Siden hver data block er 4096 bytes, blir kapasiteten:
+
+$$
+1024 \times 4096 = \boxed{4 \text{ MiB}}
+$$
+
+Dette kommer i tillegg til de 48 KiB som allerede kan adresseres gjennom direct pointers.
+
+Anta at programmet ønsker **logical file block 15**. De første 12 logical blocks har nummer `0–11` og bruker direct pointers. Derfor ligger block 15 i området som dekkes av single indirect.
+
+Filesystemet beregner hvilken entry i indirect blocken det trenger:
+
+$$
+15 - 12 = 3
+$$
+
+```text
+Logical File Block 15
+          │
+          ▼
+        Inode
+          │
+          ▼
+ Single Indirect Pointer
+          │
+          ▼
+    Indirect Block
+          │
+          ▼
+      Pointer[3]
+          │
+          ▼
+    Storage Data Block
+```
+
+**FFS kan beregne hvilken pointer det trenger**, i stedet for å følge en linked list fra starten av filen. Den må finne inode og indirect block, men trenger ikke undersøke alle data blocks før logical block 15.
+
+### Double Indirect Pointer
+
+Når både de 12 direct pointers og single indirect blocken er brukt opp, trenger filen ytterligere index capacity.
+
+FFS bruker da `double indirect pointer`, som peker til en block med pointers til andre indirect blocks.
+
+```text
+Inode
+   │
+   ▼
+Double Indirect Block
+   │
+   ├── Pointer[0] ──► Indirect Block ──► Data Blocks
+   │
+   ├── Pointer[1] ──► Indirect Block ──► Data Blocks
+   │
+   └── Pointer[2] ──► Indirect Block ──► Data Blocks
+```
+
+Hver double indirect block kan inneholde 1024 pointers til indirect blocks. Hver av disse indirect blocks kan igjen inneholde 1024 pointers til data blocks.
+
+Dermed kan double indirect pointer adressere:
+
+$$
+1024 \times 1024 = 1024^2 \text{ data blocks}
+$$
+
+Med 4096 bytes per data block blir kapasiteten:
+
+$$
+1024^2 \times 4096 = \boxed{4 \text{ GiB}}
+$$
+
+Dette er kapasiteten til **double indirect-delen alene**, i tillegg til direct og single indirect.
+
+De første 12 logical blocks ligger i direct pointers, og de neste 1024 ligger i single indirect. Derfor begynner double indirect-området ved:
+
+$$
+12 + 1024 = \boxed{1036}
+$$
+
+Anta at programmet vil lese logical file block `1040`. Denne ligger fire blocks inn i double indirect-området:
+
+$$
+1040 - 1036 = 4
+$$
+
+Filesystemet bruker derfor den første indirect blocken under double indirect og velger pointer nummer `4` i denne.
+
+```text
+Logical Block 1040
+        │
+        ▼
+Double Indirect Pointer
+        │
+        ▼
+First Indirect Block
+        │
+        ▼
+Pointer[4]
+        │
+        ▼
+Requested Data Block
+```
+
+Dette viser at FFS ikke trenger å følge alle 1040 data blocks. Det beregner hvilke pointer entries som representerer ønsket logical block, og følger bare den nødvendige delen av treet.
+
+### Triple Indirect Pointer
+
+For enda større filer bruker FFS `triple indirect pointer`. Denne legger til ett ekstra pointer-nivå.
+
+```text
+Inode
+   │
+   ▼
+Triple Indirect Block
+   │
+   ▼
+Double Indirect Block
+   │
+   ▼
+Indirect Block
+   │
+   ▼
+Data Block
+```
+
+Siden hver pointer block kan inneholde 1024 pointers, kan triple indirect adressere:
+
+$$
+1024^3 \text{ data blocks}
+$$
+
+Med 4096 bytes per data block:
+
+$$
+1024^3 \times 4096 = \boxed{4 \text{ TiB}}
+$$
+
+De fire pointer-kategoriene gir følgende kapasitet:
+
+| Pointer Type | Data Blocks | Kapasitet |
+|---|---:|---:|
+| 12 Direct | 12 | 48 KiB |
+| Single Indirect | 1 024 | 4 MiB |
+| Double Indirect | 1 048 576 | 4 GiB |
+| Triple Indirect | 1 073 741 824 | 4 TiB |
+
+### Maximum File Size
+
+Den maksimale filstørrelsen som denne index structure kan representere, er summen av kapasiteten fra direct, single, double og triple indirect.
+
+Med `B = 4096 bytes` per data block og `N = 1024` pointers per indirect block får vi:
+
+$$
+\text{Max File Size} = 12B + NB + N^2B + N^3B
+$$
+
+Dermed blir:
+
+$$
+\boxed{4 \text{ TiB} + 4 \text{ GiB} + 4 \text{ MiB} + 48 \text{ KiB}}
+$$
+
+Dette er den teoretiske kapasiteten til pointer-strukturen i eksemplet. En faktisk filesystem-implementasjon kan ha lavere grenser på grunn av blant annet størrelsen på metadatafeltene som representerer filstørrelsen.
+
+Det viktigste ved slike beregninger er å forstå **hvordan kapasiteten øker med hvert ekstra pointer-nivå**. Vi ganger antallet pointers per block for hvert nivå og multipliserer til slutt med data block size.
+
+### Fixed, Asymmetric Tree
+
+FFS bruker et `fixed tree` fordi betydningen av inode sine pointers er fast bestemt. De første 12 pointers representerer alltid de første 12 logical file blocks, deretter følger single, double og triple indirect.
+
+Treet er `asymmetric` fordi ikke alle data blocks ligger like mange pointer-nivåer unna inode.
+
+- **Small Files:** Bruker direct pointers uten ekstra indirect blocks.
+- **Medium Files:** Bruker direct og single indirect pointers.
+- **Large Files:** Kan bruke double og triple indirect pointers.
+
+Dette gjør FFS effektivt for forskjellige filstørrelser. Små filer slipper å allokere flere nivåer med metadata, mens store filer får tilgang til et stort adresserom gjennom flere indirect levels.
+
+Treet har også høy `fan-out`, siden én indirect block kan inneholde 1024 pointers. Derfor trenger filesystemet bare noen få pointer-nivåer for å representere svært store filer.
+
+**FFS sin viktigste fordel ved random access er at antallet pointer-nivåer er begrenset.** Når filesystemet kjenner logical file block number, kan det beregne hvilken vei det må følge gjennom treet.
+
+Antallet fysiske disk reads avhenger av hvilke inodes og indirect blocks som allerede finnes i RAM-cache.
+
+---
+
+## Sparse Files {.semantic-numbered}
+
+Et `Sparse File` er en fil som inneholder logical regions uten at filesystemet har allokert fysiske data blocks for disse områdene.
+
+I FFS er dette mulig fordi inode og indirect blocks ikke trenger å inneholde gyldige pointers til alle logical file blocks. Et område uten allokerte blocks kalles et `hole`.
+
+```text
+Logical File:
+
+[ DATA ][........... HOLE ...........][ DATA ]
+   │                                      │
+   ▼                                      ▼
+Allocated Block                      Allocated Block
+
+           No physical data blocks
+           allocated for the hole
+```
+
+Anta at et program skriver 4 KiB ved offset `0`, bruker `lseek()` til å flytte file offset til `1 GiB` og skriver ytterligere 4 KiB.
+
+Programmet har da opprettet en fil med logisk størrelse litt over 1 GiB, men det betyr ikke at filesystemet trenger å allokere 1 GiB med data blocks.
+
+```text
+File Offset
+
+0                                        1 GiB
+│                                          │
+▼                                          ▼
+[ 4 KiB DATA ][......... HOLE .........][ 4 KiB DATA ]
+```
+
+Med FFS sin index structure og 4 KiB blocks trenger dette eksemplet bare to data blocks samt de nødvendige indirect blocks for å finne den siste data blocken.
+
+I denne modellen blir det:
+
+| Storage | Antall Blocks |
+|---|---:|
+| First Data Block | 1 |
+| Second Data Block | 1 |
+| Double Indirect Block | 1 |
+| Indirect Block | 1 |
+| **Total** | **4 blocks = 16 KiB** |
+
+Dette er data- og index-blockene som brukes i eksemplet; selve inode ligger i filesystemets inode-struktur.
+
+Når programmet leser fra et hole, returnerer filesystemet **zero-filled bytes**, selv om det ikke finnes noen fysisk data block med disse nullene.
+
+Hvis programmet senere skriver til et hole, må filesystemet allokere nødvendige data blocks og oppdatere index structure.
+
+På Linux kan vi se forskjellen mellom logical file size og faktisk disk usage med:
+
+```bash
+ls -lh sparse.dat    # Logical File Size
+du -h sparse.dat     # Allocated Disk Usage
+```
+
+**Sparse files gjør det mulig å representere store logiske filer uten å bruke fysisk storage på områder som ikke inneholder data.**
+
+Dette er nyttig for eksempel for databaser som ønsker å plassere forskjellige datastrukturer på bestemte offsets. En begrensning er at vanlige kopieringsprogrammer kan ende med å skrive nullene fysisk, slik at en kopi bruker mer plass enn originalens sparse layout.
+
+---
+
+## Free-Space Management {.semantic-numbered}
+
+### Free-Space Bitmap
+
+FFS bruker en `free-space bitmap` for å holde oversikt over hvilke storage blocks som er ledige.
+
+`Free-Space Bitmap` — En datastruktur med **ett bit per storage block**, der bitverdien forteller om blocken er ledig eller allerede i bruk.
+
+I en forenklet modell bruker vi `1` for en block i bruk og `0` for en ledig block:
+
+```text
+Storage Block:   0  1  2  3  4  5  6  7
+Bitmap:          1  1  0  0  1  1  0  0
+                       ▲  ▲        ▲  ▲
+                     Free        Free
+```
+
+Når filesystemet trenger en ny block, undersøker det bitmappen og velger en ledig block. Etter allokeringen oppdateres bitmappen slik at den valgte blocken ikke kan tildeles en annen fil.
+
+FFS holder også oversikt over hvilke inodes som er ledige. Når en ny fil opprettes, må filesystemet finne en ledig inode og registrere at den er i bruk.
+
+```text
+Create / Extend File
+          │
+          ▼
+Find Free Block in Bitmap
+          │
+          ▼
+Choose Block Using Allocation Policy
+          │
+          ▼
+Update File Index
+          │
+          ▼
+Mark Block as Allocated
+```
+
+Diagrammet viser de logiske oppgavene. De faktiske metadata-endringene må håndteres slik at filesystemet ikke ender med inkonsistente structures ved feil eller avbrudd.
+
+**Bitmappen viser hvilke blocks som kan brukes, mens allocation policy bestemmer hvilke ledige blocks filesystemet bør velge.**
+
+### Block Groups
+
+For å oppnå god spatial locality deler FFS disken inn i **block groups**, tradisjonelt kalt `cylinder groups`.
+
+`Block Group` — Et område av storage som består av blocks som ligger fysisk nær hverandre. Hver gruppe inneholder også en del av filesystemets metadata, slik at data og metadata kan plasseres i nærheten av hverandre.
+
+```text
+                      FFS Volume
+
+┌────────────────────────────────────────────┐
+│ Block Group 0                              │
+│                                            │
+│ [ Inodes ][ Bitmap ][ Data Blocks ]        │
+├────────────────────────────────────────────┤
+│ Block Group 1                              │
+│                                            │
+│ [ Inodes ][ Bitmap ][ Data Blocks ]        │
+├────────────────────────────────────────────┤
+│ Block Group 2                              │
+│                                            │
+│ [ Inodes ][ Bitmap ][ Data Blocks ]        │
+└────────────────────────────────────────────┘
+```
+
+Dette er forskjellig fra å plassere hele inode array og free-space bitmap i ett sentralt område av disken.
+
+Hvis alle inodes ligger samlet, mens data blocks ligger langt unna, kan en HDD måtte flytte diskarmen frem og tilbake mellom metadata og file data. Ved å fordele metadata mellom block groups kan FFS redusere denne kostnaden.
+
+FFS har fremdeles en logisk `inode array`, men de fysiske inodes er fordelt mellom gruppene. Filesystemet vet hvilke inumbers som tilhører hver gruppe og kan dermed finne riktig inode uten å søke gjennom hele disken.
+
+**Block groups gjør det mulig å plassere file metadata nær filens data blocks**, samtidig som forskjellige directories kan fordeles mellom ulike områder av storage.
+
+---
+
+## Block Allocation and Spatial Locality {.semantic-numbered}
+
+### Placement of Files and Directories
+
+FFS bruker `block group placement` som en locality heuristic. Målet er at data som ofte brukes sammen, skal plasseres fysisk nær hverandre.
+
+Hovedregelen er at vanlige filer plasseres i **samme block group som parent directory**, mens nye subdirectories helst plasseres i andre grupper.
+
+Anta at filesystemet har denne directory-strukturen:
+
+```text
+/
+├── a/
+│   ├── c.txt
+│   └── e.txt
+│
+└── b/
+    └── f.txt
+```
+
+Hvis root directory ligger i block group 0, kan FFS plassere `/a` og filene dens i group 1, mens `/b` og filene dens ligger i group 2.
+
+```text
+Block Group 0
+└── Root Directory (/)
+
+
+Block Group 1
+├── Directory /a
+├── File /a/c.txt
+└── File /a/e.txt
+
+
+Block Group 2
+├── Directory /b
+└── File /b/f.txt
+```
+
+Når programmet oppretter `/a/c.txt`, finner filesystemet først parent directory `/a`. Siden FFS kjenner parent directory sitt inumber, kan det finne hvilken block group directory-en tilhører.
+
+Filesystemet prøver deretter å allokere en ledig inode i samme gruppe. Når filen trenger data blocks, prøver det også å finne ledig plass i denne gruppen.
+
+**Dette gjør at filer som ligger i samme directory, ofte havner nær hverandre på storage.** Hvis et program åpner flere slike filer etter hverandre, kan HDD-en dermed slippe lange seeks mellom hver fil.
+
+Nye subdirectories plasseres derimot helst i forskjellige grupper. Hvis alle subdirectories arvet parent directory sin block group, kunne én gruppe raskt blitt full. Da ville filesystemet mistet muligheten til å holde filene innenfor hver directory samlet.
+
+Hvis den foretrukne block groupen ikke har nok ledig plass, kan FFS bruke en annen gruppe. Placement-reglene er derfor **heuristics**, ikke absolutte krav.
+
+### First-Fit Block Allocation
+
+Innenfor en block group bruker den klassiske FFS-modellen en enkel `first-free`-policy, omtalt som `first fit` i forelesningen.
+
+`First-Fit Allocation` — Filesystemet velger den første egnede ledige blocken i block groupen, i stedet for nødvendigvis å velge den ledige blocken som ligger nærmest filens eksisterende data.
+
+Anta at en block group inneholder følgende blocks:
+
+```text
+Block Number:  0  1  2  3  4  5  6  7  8  9
+Status:        X  X  .  .  X  X  .  .  .  .
+
+X = In Use
+. = Free
+```
+
+Hvis en ny fil trenger fire data blocks, kan first fit allokere de første fire ledige blocks:
+
+```text
+After Allocating File A:
+
+Block Number:  0  1  2  3  4  5  6  7  8  9
+Status:        X  X  A  A  X  X  A  A  .  .
+
+File A Blocks: 2, 3, 6, 7
+```
+
+Filens data ligger nå i to separate områder. Men fordi inode inneholder pointers til alle fire data blocks, kan FFS fortsatt finne dem direkte gjennom index structure.
+
+Dette er et viktig skille fra FAT. **FFS trenger ikke følge en linked list mellom data blocks**, selv om filen er fragmented.
+
+### Why First Fit Can Improve Locality
+
+Det kan virke som en dårlig idé å bruke små, spredte hull først, siden den nye filen kan bli fragmented. Men FFS bruker denne heuristikken fordi den kan forbedre spatial locality over tid.
+
+Anta at en block group inneholder flere små hull nær starten og et større sammenhengende ledig område mot slutten.
+
+```text
+Start of Group                         End of Group
+
+[X][X][.][X][.][X][.][.][.][.][.][.][.][.]
+         Small Holes          Large Free Area
+```
+
+Hvis filesystemet først allokerer noen små filer, vil first fit bruke de små hullene nær starten av gruppen. Små filer kan dermed bli liggende i ett eller noen få små områder.
+
+Når en stor fil senere skal skrives, kan de gjenværende små hullene bli brukt først. Etter at de er fylt, kan resten av filen få en lang sammenhengende rekke med blocks mot slutten av gruppen.
+
+```text
+Small Files
+    │
+    ▼
+Fill scattered holes near start
+    │
+    ▼
+Large File
+    │
+    ▼
+Uses remaining holes
+    │
+    ▼
+Then receives long contiguous run
+```
+
+**FFS kan altså akseptere noe fragmentation for små filer for å bevare større sammenhengende områder til framtidige writes.**
+
+Dette betyr ikke at alle store filer blir contiguous. Resultatet avhenger av hvor mye ledig plass som finnes, hvordan tidligere filer er blitt allokert, og om nye filer får plass i samme block group.
+
+Poenget er at first fit kan gi en enkel måte å bruke små hull på uten å ødelegge de store sammenhengende områdene som fortsatt finnes.
+
+### Fragmentation and Contiguous Allocation
+
+Når filer opprettes og slettes, kan det oppstå hull mellom allokerte blocks. Hvis en ny fil trenger mer plass enn et enkelt hull kan tilby, kan filesystemet måtte fordele den mellom flere områder.
+
+```text
+Before Deletion:
+
+[ A ][ A ][ B ][ B ][ C ][ C ][ _ ][ _ ]
+
+
+After Deleting B:
+
+[ A ][ A ][ _ ][ _ ][ C ][ C ][ _ ][ _ ]
+
+
+Allocate File D (4 Blocks):
+
+[ A ][ A ][ D ][ D ][ C ][ C ][ D ][ D ]
+```
+
+File D bruker nå to separate områder. For sequential access på en HDD kan dette gi ekstra seek og rotational delay når lesingen må gå fra det første området til det andre.
+
+FFS kan likevel utføre effektiv random access fordi inode peker direkte eller indirekte til de aktuelle data blocks. Fragmentation påvirker dermed først og fremst **den fysiske plasseringen og I/O-performance**, ikke hvor mange FAT-links som må følges.
+
+I filesystem-øvingen undersøkes også en variant der allocator krever flere contiguous blocks før den velger plassering. Da kan filesystemet hoppe over små hull og bruke et større sammenhengende område.
+
+Dette illustrerer forskjellen mellom en enkel first-fit-policy og en policy som prioriterer contiguous allocation. Den siste kan forbedre sequential performance for store filer, men kan også etterlate små hull som senere må brukes av andre filer.
+
+### Large Files Across Block Groups
+
+En stor fil kan bli større enn den ledige plassen i én block group. Da må FFS plassere deler av filen i andre grupper.
+
+```text
+Large File A
+
+Block Group 0:
+[A][A][A][A][A][A]
+
+
+Block Group 1:
+[A][A][A][A][.][.]
+```
+
+Dette omtales som `large-file exception` i øvingen. En stor fil kan spenne over flere block groups selv om FFS helst vil holde relaterte data samlet.
+
+Når programmet leser filen sequentially, kan overgangen mellom gruppene kreve en ekstra seek. Innenfor hver gruppe kan dataene likevel ligge relativt samlet.
+
+**FFS prioriterer locality, men må samtidig støtte filer som er større enn én block group.** Allocation policyen kan derfor ikke kreve at alle data blocks tilhører samme gruppe.
+
+---
+
+## Reserved Free Space {.semantic-numbered}
+
+FFS sin allocation policy fungerer best når det finnes nok ledig plass til å velge mellom flere mulige blocks. Hvis disken nesten er full, kan de eneste ledige blocks ligge spredt rundt på storage.
+
+Da kan filesystemet bli tvunget til å plassere nye data i små, tilfeldige hull. Dette gir dårligere spatial locality og kan øke antallet seeks på en HDD.
+
+Derfor bruker FFS `reserved free space`.
+
+`Reserved Free Space` — En andel av storage-kapasiteten som filesystemet holder tilbake, slik at det fortsatt finnes ledig plass til block allocation og for å bevare spatial locality.
+
+Klassiske FFS-design kan for eksempel reservere rundt `10 %` av diskplassen. Forelesningen omtaler reserver på omtrent `10–20 %` for å begrense fragmentation.
+
+```text
+Total Storage Capacity
+
+┌──────────────────────────────────────┬──────────┐
+│ Usable Space for Normal Applications │ Reserved │
+│                 90%                  │   10%    │
+└──────────────────────────────────────┴──────────┘
+```
+
+Når vanlig bruk har fylt opp den tilgjengelige delen, kan filesystemet rapportere at det er fullt selv om det fortsatt finnes noen fysiske blocks i reserveområdet.
+
+Dette gir FFS bedre muligheter til å finne egnede blocks og unngå at alle nye writes må spres tilfeldig rundt på disken.
+
+I tradisjonelle Unix/FFS-systemer kan superuser også få bruke noe av denne reserverte plassen. Dette er nyttig hvis en administrator må utføre nødvendige operasjoner når vanlig bruk har fylt opp filesystemet.
+
+**Reserved free space bytter bort litt tilgjengelig kapasitet for å bevare bedre allocation flexibility og performance.**
+
+---
+
+## How FFS Creates and Accesses a File {.semantic-numbered}
+
+Vi kan samle mekanismene ved å følge hva som skjer når et program oppretter `/a/c.txt`, skriver tre data blocks og senere leser den tredje blocken.
+
+### Creating and Writing the File
+
+Anta at directory `/a` allerede finnes i block group 1. Når programmet oppretter `/a/c.txt`, må FFS først opprette nødvendig metadata og koble det nye filename til en inode.
+
+```text
+Create /a/c.txt
+       │
+       ▼
+Find Parent Directory /a
+       │
+       ▼
+Choose Free Inode
+Preferably in Block Group 1
+       │
+       ▼
+Add Directory Entry
+c.txt → Inumber
+```
+
+Når programmet skriver data til filen, må filesystemet finne ledige data blocks. Det bruker free-space bitmap for den aktuelle block groupen, velger blocks gjennom allocation policyen og oppdaterer filens inode.
+
+```text
+Write 3 Data Blocks
+       │
+       ▼
+Check Free-Space Bitmap
+       │
+       ▼
+Allocate 3 Blocks
+       │
+       ▼
+Update Inode Pointers
+       │
+       ▼
+Update File Size and Bitmap
+```
+
+Anta at de tre data blocks blir plassert på storage blocks `20`, `21` og `35`, og at filen får inumber `42`.
+
+```text
+Directory /a
+     │
+     │ c.txt → 42
+     ▼
+Inode 42
+     │
+     ├── Direct[0] ──► Storage Block 20
+     ├── Direct[1] ──► Storage Block 21
+     └── Direct[2] ──► Storage Block 35
+```
+
+Selv om den tredje data blocken ligger fysisk et annet sted, representeres den fortsatt som logical file block 2 gjennom inode.
+
+### Reading the File
+
+Når programmet senere bruker `read()` for å hente data fra logical file block 2, trenger kernel ikke følge alle tidligere data blocks.
+
+Kernel finner den åpne filen gjennom file descriptoren, bruker filens metadata til å finne inode og undersøker `Direct[2]`. Denne pointeren forteller at dataene ligger på storage block `35`.
+
+```text
+read(fd, buffer, ...)
+        │
+        ▼
+Open File → Inode 42
+        │
+        ▼
+Logical File Block 2
+        │
+        ▼
+Direct[2] = Storage Block 35
+        │
+        ▼
+Read File Data
+```
+
+Hvis dataene allerede finnes i kernel sin cache, trenger kernel ikke utføre en ny fysisk disk read. Hvis de ikke er cached, må storage block 35 hentes fra lagringsenheten.
+
+Dette viser forskjellen mellom **å finne filen** og **å finne dataene**. Directory entries brukes til å finne filens inode, mens inode og index structure brukes til å finne bestemte data blocks.
+
+### Deleting the File
+
+Når den siste directory entryen til filen fjernes, og ingen åpne referanser holder den i bruk, kan FFS frigjøre filens data blocks og inode.
+
+Filesystemet må da oppdatere free-space bitmap slik at blocks 20, 21 og 35 igjen kan brukes. Inoden markeres også som ledig, og eventuelle indirect blocks må frigjøres dersom filen brukte slike.
+
+**FFS må holde free-space maps, inode pointers og directory entries konsistente**, fordi alle tre brukes til å administrere filens lagringsplass og identitet.
+
+---
+
+## FFS Strengths and Limitations {.semantic-numbered}
+
+FFS er designet for å gi effektiv tilgang til både små og store filer, samtidig som det forsøker å bevare god spatial locality på storage.
+
+| Egenskap | FFS |
+|---|---|
+| **File Index** | Inode med direct og indirect pointers |
+| **Index Structure** | Fixed, asymmetric multilevel tree |
+| **Small Files** | Direct pointers uten ekstra indirect blocks |
+| **Large Files** | Single, double og triple indirect pointers |
+| **Random Access** | Et begrenset antall pointer-oppslag |
+| **Sparse Files** | Kan representere holes uten data blocks |
+| **Free-Space Management** | Bitmap |
+| **Spatial Locality** | Block groups, first fit og reserved free space |
+| **Metadata** | Per-file inode med owner, permissions og timestamps |
+| **Hard Links** | Flere directory entries kan referere til samme inode |
+
+### Storage Efficiency for Small and Large Files
+
+FFS er effektivt for mange små filer fordi direct pointers gjør at små filer ikke trenger ekstra indirect blocks. Samtidig kan store filer adresseres gjennom flere indirect levels uten at filesystemet må bruke en linked list.
+
+Men FFS har også noen begrensninger.
+
+**Tiny Files:** Selv en fil på én byte trenger normalt en inode og en hel data block. Dette gir relativt mye metadata overhead og internal fragmentation når filen er svært liten.
+
+**Contiguous Files:** FFS representerer hver data block med en egen pointer, selv om mange data blocks ligger sammenhengende. En fil som består av 100 contiguous blocks, trenger derfor 100 block pointers. Et extent-basert filesystem kan beskrive samme område med én startadresse og én lengde.
+
+**Reserved Space:** FFS må holde av en del storage-kapasitet for å bevare fleksibilitet ved allocation. Det reduserer hvor mye plass som blir tilgjengelig for vanlige programmer.
+
+### FAT vs. FFS
+
+Den viktigste forskjellen mellom FAT og FFS er hvordan de finner filens data blocks.
+
+```text
+FAT:
+
+Directory Entry
+      │
+      ▼
+Start Block
+      │
+      ▼
+FAT Chain
+3 → 4 → 7 → 8 → END
+
+
+FFS:
+
+Directory Entry
+      │
+      ▼
+Inode
+      │
+      ├── Direct Pointer ──► Data Block
+      │
+      └── Indirect Pointer
+                │
+                ▼
+           Pointer Block
+                │
+                ▼
+             Data Block
+```
+
+I FAT må filesystemet følge chain fra start block for å finne en block langt ute i filen. I FFS kan det beregne hvilke pointer entries som representerer ønsket logical file block og følge et begrenset antall pointer-nivåer.
+
+FFS har også mer avanserte locality heuristics. I stedet for bare å allokere blocks etter hvor det finnes ledig plass, forsøker det å plassere file data, metadata og filer i samme directory nær hverandre.
+
+**FFS kombinerer dermed et multilevel index for effektiv file block lookup med block groups og reserved free space for bedre fysisk data placement.** Dette gir god performance for både random og sequential access, men innebærer også metadata overhead og behov for ledig reservekapasitet.

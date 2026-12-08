@@ -1,0 +1,180 @@
+---
+title: "Introduksjon"
+---
+
+Et program kjører ikke av seg selv. For at programkode skal bli utført må flere deler av maskinen samarbeide:
+
+```text
+                                  1. Program på disk
+                                            ↓
+                          2. Operativsystemet starter programmet
+                                            ↓
+                               3. Det opprettes én process
+                                            ↓
+                             4. Prosessen får et address space
+                                            ↓
+                         5. CPU-en utfører programmets instructions
+```
+
+
+## The basic hardware model {.semantic-numbered}
+
+En datamaskin kan foreløpig tenkes som **tre** viktige deler:
+
+```text
+┌──────────────────────────────────────────────────┐
+│                    COMPUTER                      │
+│                                                  │
+│    ┌────────────────┐      ┌────────────────┐    │
+│    │      CPU       │◄────►│      RAM       │    │
+│    │                │      │                │    │
+│    │ *instructions  │      │ *program data  │    │
+│    │ *registers     │      │ *code          │    │
+│    │ *PC            │      │ *stack / heap  │    │
+│    └────────────────┘      └────────────────┘    │
+│                |                  |              │
+│               ┌────────────────────┐             │
+│               │      Storage       │             │
+│               │      SSD / 💿      │             │
+│               └────────────────────┘             │
+└──────────────────────────────────────────────────┘
+```
+
+**Central Processing Unit (CPU)** utfører machine instructions ved hjelp av elektroniske kretser 
+
+og interne komponenter som registers, control logic og arithmetic/logic units.
+
+**Random Access Memory** brukes som rask arbeidsminne for **CPU** mens programmer kjører.
+
+**Storage** lagrer programmer og filer selv når maskinen er slått av.
+
+## CPU {.semantic-numbered}
+
+CPU-en er en hardwarekomponenten som faktisk utfører programmets kode ved å samle inn instruksjoner fra koden,
+og utføre dem sekvensielt.
+
+CPU-en kjører ikke C-kode direkte. Et C-program må først oversettes til machine code som CPU-en forstår.
+
+For eksempel:
+
+```c
+int x = 5;
+x++;
+```
+
+Dette vil **oversettes** til CPU som følgende instruksjoner:
+
+```text
+1: load value
+2: add 1
+3: store result
+```
+
+Den faktiske prosessen er:
+
+```text
+C source code -> Compiler -> Machine Code -> CPU executes instructions
+```
+
+Altså en **instruction** er én operasjon CPU-en kan utføre, for eksempel å:
+
+```text
+load data
+store data
+perform arithmetic
+compare values
+jump to another instruction
+call a function
+return from a function
+```
+
+## RAM and memory addresses {.semantic-numbered}
+
+RAM er maskinens raske arbeidsminne.
+
+Når et program kjører trenger prosessen blant annet tilgang til:
+
+```text
+program code
+variables
+stack
+heap
+```
+
+Memory kan tenkes som mange lagringsceller som kan identifiseres med adresser:
+
+Der hvor på hver addresse det kan *bo* en verdi.
+
+```text
+Address      Content
+
+0x1000       42
+0x1004       7
+0x1008       ...
+```
+
+En **memory address** identifiserer en plassering i memory.
+
+Dette er grunnen til at addresses blir så viktige i C:
+
+```c
+int x = 42;
+int *p = &x;
+```
+
+Her inneholder `p` adressen til `x`.
+
+```text
+p
+│
+│ address
+▼
+0x1000
+│
+▼
+42
+```
+
+Denne modellen blir senere grunnlaget for å forstå:
+
+```text
+pointers
+stack
+heap
+address space
+segmentation faults
+virtual memory
+paging
+```
+
+## Registers {.semantic-numbered}
+
+**Registers** er små og svært raske lagringsplasser inne i CPU-en.
+
+CPU-en bruker dem til informasjon den trenger akkurat nå, for eksempel:
+
+```text
+values being calculated
+memory addresses
+function arguments
+calculation results
+stack pointer
+program counter
+```
+
+En svært forenklet CPU-state kan se slik ut:
+
+```text
+CPU
+
+┌──────────────────────────┐
+│ Registers                │
+│                          │
+│ R1 = 5                   │
+│ R2 = 10                  │
+│ SP = 0x7fff...           │
+│ PC = 0x1008              │
+└──────────────────────────┘
+```
+
+Registers er viktige i operativsystemer fordi OS-et må kunne **lagre og gjenopprette CPU-state** når CPU-en bytter mellom forskjellige processes eller threads.

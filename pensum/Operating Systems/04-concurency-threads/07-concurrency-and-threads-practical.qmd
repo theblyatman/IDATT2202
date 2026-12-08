@@ -1,0 +1,1308 @@
+---
+title: "Concurrency and Threads — Practical"
+toc-depth: 3
+---
+
+## Concurrency and Threads — Practical
+
+Denne delen kobler Chapter 4-teorien til konkrete `pthread`-programmer og Linux-verktøy.
+
+Målet er ikke bare å få programmene til å kjøre, men å kunne se **hvilken del av teorien koden demonstrerer**:
+
+```text
+C / pthread API
+      ↓
+thread abstraction
+      ↓
+scheduler + lifecycle
+      ↓
+kernel implementation
+      ↓
+CPU + shared memory
+```
+
+Oppgavene dekker spesielt:
+
+| **Exercise** | **Practical concept** | **Theory connection** |
+|---|---|---|
+| `1.1 Basic Threads` | `pthread_create()`, `pthread_join()`, scheduling | 4.2, 4.3, 4.5 |
+| `1.1 strace` | `clone()` / `clone3()` | 4.8 Kernel Threads |
+| `1.2 Parallelisation` | serial vs. parallel execution | 4.1, 4.2, 4.3 |
+| `2 fork vs threads` | separate vs. shared address space | Chapter 3 + 4.4 |
+| `2 Data race challenge` | unsynchronised shared state | Bridge to synchronization |
+
+---
+
+## 1.1 Basic Threads {.semantic-exercise}
+
+### Program
+
+Oppgaven starter med:
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <pthread.h>
+
+void *hello(void *arg)
+{
+    int id = *(int *)arg;
+
+    printf("Hello from thread %d, tid=%lu\n",
+           id,
+           (unsigned long)pthread_self());
+
+    return NULL;
+}
+
+int main()
+{
+    pthread_t t1, t2, t3;
+    int id1 = 1, id2 = 2, id3 = 3;
+
+    pthread_create(&t1, NULL, hello, &id1);
+    pthread_create(&t2, NULL, hello, &id2);
+    pthread_create(&t3, NULL, hello, &id3);
+
+    pthread_join(t1, NULL);
+    pthread_join(t2, NULL);
+    pthread_join(t3, NULL);
+
+    printf("All threads done\n");
+
+    return 0;
+}
+```
+
+Her er de nye thread-relaterte delene:
+
+```text
+pthread_t
+→ pthread identifier / handle
+
+pthread_create()
+→ create a new thread
+
+pthread_self()
+→ identify the current pthread
+
+pthread_join()
+→ wait for a specific thread to finish
+```
+
+---
+
+### `pthread_create()`
+
+```c
+pthread_create(&t1, NULL, hello, &id1);
+```
+
+De viktigste parameterne:
+
+```text
+&t1
+ ↓
+store pthread identifier
+
+NULL
+ ↓
+default thread attributes
+
+hello
+ ↓
+start function
+
+&id1
+ ↓
+argument passed to hello()
+```
+
+Flow:
+
+```text
+Main Thread
+    │
+pthread_create()
+    │
+    ├───────────────┐
+    ▼               ▼
+continues        New Thread
+                    │
+                    ▼
+              hello(&id1)
+```
+
+Dette er den praktiske POSIX-versjonen av `thread_create()` fra 4.3.
+
+---
+
+### `pthread_t` and `pthread_self()`
+
+```c
+pthread_t t1;
+```
+
+`pthread_t` er typen POSIX library-et bruker som thread identifier.
+
+```c
+pthread_self();
+```
+
+returnerer identifieren til current pthread.
+
+Viktig Linux-detalj:
+
+```text
+pthread_t
+≠ necessarily Linux kernel TID
+```
+
+`pthread_self()` identifiserer thread-en i pthread API-et.
+
+Linux kernel har også et eget thread ID (`TID`) for hver kernel thread.
+
+---
+
+### Compile and Run
+
+```bash
+gcc -o threadHello threadHello.c -lpthread
+./threadHello
+```
+
+Kjør programmet flere ganger.
+
+Du kan for eksempel få:
+
+```text
+Hello from thread 1, ...
+Hello from thread 3, ...
+Hello from thread 2, ...
+All threads done
+```
+
+og neste run:
+
+```text
+Hello from thread 2, ...
+Hello from thread 1, ...
+Hello from thread 3, ...
+All threads done
+```
+
+Dette demonstrerer direkte teorien fra 4.2:
+
+```text
+Creation Order
+      ≠
+Execution Order
+```
+
+Main gjør:
+
+```text
+create T1
+create T2
+create T3
+```
+
+men scheduler bestemmer hvilken READY thread som faktisk får CPU:
+
+```text
+READY LIST
+
+T1
+T2
+T3
+ │
+ ▼
+scheduler chooses
+```
+
+Derfor er output order **ikke deterministisk**.
+
+---
+
+### Connection to Thread Lifecycle
+
+Et `pthread_create()` kan kobles til lifecycle-en fra 4.5:
+
+```text
+pthread_create()
+      ↓
+INIT
+      ↓
+READY
+      ↓
+scheduler
+      ↓
+RUNNING
+      ↓
+hello()
+      ↓
+return NULL
+      ↓
+FINISHED
+```
+
+Når `hello()` returnerer, avsluttes worker thread-en.
+
+Main gjør deretter:
+
+```c
+pthread_join(t1, NULL);
+```
+
+Hvis `t1` fortsatt kjører:
+
+```text
+Main RUNNING
+    │
+pthread_join(t1)
+    ↓
+WAITING
+    │
+T1 finishes
+    ↓
+READY
+    │
+scheduler
+    ↓
+RUNNING
+```
+
+Hvis `t1` allerede er ferdig, kan `pthread_join()` returnere med en gang.
+
+---
+
+## Watching the Kernel Create Threads
+
+Oppgaven bruker:
+
+```bash
+strace -e trace=clone,clone3,write ./threadHello 2>&1 | grep -E "clone|Hello"
+```
+
+Dette lar oss se forbindelsen mellom:
+
+```text
+pthread API
+    ↓
+C library / pthread library
+    ↓
+kernel system call
+```
+
+På Linux implementeres `pthread_create()` ved hjelp av `clone()` eller `clone3()` med flags som gjør at threadene deler viktige process resources.
+
+Konseptuelt:
+
+```text
+pthread_create()
+      ↓
+pthread library
+      ↓
+clone() / clone3()
+      ↓
+Linux kernel
+      ↓
+new kernel-schedulable thread
+```
+
+Dette kobler direkte til **4.8 Kernel Threads**.
+
+Kernel må opprette state for den nye execution context-en:
+
+```text
+TCB / task structure
+kernel stack
+register state
+scheduler state
+```
+
+Thread-en kan deretter legges blant runnable tasks og schedules av kernel.
+
+---
+
+### Why Threads Share Memory
+
+`clone()` kan kontrollere hvilke resources execution contexts skal dele.
+
+For pthread threads deles blant annet address space:
+
+```text
+Thread A ─┐
+Thread B ─┼──→ same process address space
+Thread C ─┘
+```
+
+Dermed deler de:
+
+```text
+Code
+Global / Static Data
+Heap
+```
+
+mens de fortsatt har separat:
+
+```text
+Stack
+Register state
+Thread metadata
+```
+
+Dette er akkurat modellen fra 4.4.
+
+---
+
+## What Does `pthread_join()` Actually Guarantee?
+
+Main gjør:
+
+```c
+pthread_join(t1, NULL);
+pthread_join(t2, NULL);
+pthread_join(t3, NULL);
+```
+
+`pthread_join(t1, ...)` betyr:
+
+> Main kan ikke passere denne linjen før `t1` er FINISHED.
+
+Men dette betyr **ikke**:
+
+```text
+T1 must finish before T2
+```
+
+eller:
+
+```text
+T1 must finish before T3
+```
+
+Worker threads kjører fortsatt uavhengig.
+
+Anta:
+
+```text
+T3 finishes first
+T2 finishes second
+T1 finishes last
+```
+
+Main står fortsatt her:
+
+```text
+pthread_join(t1, NULL);
+```
+
+Når T1 blir ferdig:
+
+```text
+join(t1) returns
+      ↓
+join(t2)
+      ↓
+T2 already finished
+      ↓
+returns immediately
+      ↓
+join(t3)
+      ↓
+T3 already finished
+      ↓
+returns immediately
+```
+
+Derfor:
+
+```text
+Join Order
+≠
+Completion Order
+```
+
+---
+
+### Challenge — Change Join Order
+
+Hvis du endrer:
+
+```c
+pthread_join(t1, NULL);
+pthread_join(t2, NULL);
+pthread_join(t3, NULL);
+```
+
+til:
+
+```c
+pthread_join(t3, NULL);
+pthread_join(t2, NULL);
+pthread_join(t1, NULL);
+```
+
+endrer du **hvilken thread main venter på først**.
+
+Du endrer ikke nødvendigvis hvilken worker som faktisk blir ferdig først.
+
+```text
+Worker scheduling
+→ decided independently
+
+Join order
+→ controls main's waiting order
+```
+
+Dette er et konkret eksempel på at `join()` introduserer **ordering constraints for the caller**, ikke en global execution order for alle threads.
+
+---
+
+## 1.2 Speedup with Parallelisation {.semantic-exercise}
+
+Denne oppgaven demonstrerer en av hovedgrunnene til threads fra 4.1:
+
+> **Parallelism on multiple processors.**
+
+Programmet bruker samme work function:
+
+```c
+#define N 50000000
+
+void *count(void *arg)
+{
+    long *sum = (long *)arg;
+
+    for (long i = 0; i < N; i++)
+        (*sum)++;
+
+    return NULL;
+}
+```
+
+---
+
+### Serial Execution
+
+Først kjøres:
+
+```c
+count(&a);
+count(&b);
+```
+
+Dette er vanlig sequential execution:
+
+```text
+CPU
+
+count(&a)
+    ↓
+finished
+    ↓
+count(&b)
+    ↓
+finished
+```
+
+Den andre call-en starter først etter at den første returnerer.
+
+---
+
+### Parallel Execution
+
+Deretter:
+
+```c
+pthread_create(&t1, NULL, count, &a);
+pthread_create(&t2, NULL, count, &b);
+
+pthread_join(t1, NULL);
+pthread_join(t2, NULL);
+```
+
+Nå kan work-en schedules på forskjellige cores:
+
+```text
+              Process
+                 │
+        ┌────────┴────────┐
+        ▼                 ▼
+     Thread 1          Thread 2
+        │                 │
+     count(&a)          count(&b)
+        │                 │
+        ▼                 ▼
+      Core 0            Core 1
+```
+
+Hvis begge cores er tilgjengelige:
+
+```text
+serial:
+Task A → Task B
+
+parallel:
+Task A ──────┐
+Task B ──────┤ simultaneously
+```
+
+Dette er ekte **parallelism**, ikke bare concurrency.
+
+---
+
+## Measuring with `time`
+
+Oppgaven kompileres med:
+
+```bash
+gcc -O2 -o parallel parallel.c -lpthread
+time ./parallel
+```
+
+`time` rapporterer:
+
+```text
+real
+user
+sys
+```
+
+### `real`
+
+```text
+real
+→ wall-clock time
+→ hvor lenge du faktisk ventet
+```
+
+Hvis arbeid fordeles effektivt over flere cores, er det primært `real` vi ønsker å redusere.
+
+### `user`
+
+```text
+user
+→ total CPU time spent executing user-mode code
+→ summed across cores
+```
+
+To cores kan derfor bruke CPU samtidig.
+
+For en ren parallel phase kan vi conceptually få:
+
+```text
+Core 0 uses 1 second CPU
+Core 1 uses 1 second CPU
+        ↓
+real ≈ 1 second
+user ≈ 2 seconds
+```
+
+`user` kan altså være større enn `real`.
+
+### `sys`
+
+```text
+sys
+→ CPU time spent executing kernel code
+```
+
+I dette programmet kommer noe av dette fra:
+
+```text
+pthread_create()
+      ↓
+clone / clone3
+
+scheduler work
+
+pthread_join()
+```
+
+---
+
+::: {.callout-warning .semantic-warning}
+## Timing Note
+
+Exercise sheet-et beskriver serial og parallel timing som om de måles separat, men programmet i arket kjører **først serial-delen og deretter parallel-delen i samme process** før `time` avsluttes.
+
+Dermed måler:
+
+```bash
+time ./parallel
+```
+
+hele programmet samlet.
+
+Hvis du vil sammenligne serial og parallel execution presist, er det bedre å time fasene separat eller lage to separate programmer.
+:::
+
+---
+
+### Why Isn't Speedup Perfect?
+
+Med to cores kunne man tenke:
+
+```text
+2 threads
+→ 2 cores
+→ exactly 2× faster
+```
+
+Men i praksis finnes overhead:
+
+```text
+thread creation
+scheduler work
+context switching
+cache effects
+memory access
+join()
+other processes on the system
+```
+
+Dermed:
+
+```text
+theoretical speedup
+      ≠
+exact measured speedup
+```
+
+Dette kobler til 4.2:
+
+> Thread speed is unpredictable and depends on both scheduler and hardware.
+
+---
+
+### Challenge — Add More Threads
+
+Hvis vi legger til en tredje worker:
+
+```text
+Thread A
+Thread B
+Thread C
+```
+
+kan mer work potensielt kjøres parallelt.
+
+Men bare hvis hardware har execution resources tilgjengelig:
+
+```text
+3 threads + 3 free cores
+→ possible 3-way parallelism
+```
+
+mens:
+
+```text
+8 threads + 4 cores
+→ max 4 threads physically executing at once
+```
+
+De resterende må være:
+
+```text
+READY
+```
+
+og vente på scheduler.
+
+Dermed finnes et punkt hvor flere threads ikke gir mer speedup.
+
+```text
+more threads
+      ↓
+until enough to use available cores
+      ↓
+after that:
+more scheduling / overhead
+without more physical parallelism
+```
+
+---
+
+## 2. Clone and Fork — What the Kernel Sees {.semantic-exercise}
+
+Denne oppgaven kobler Chapter 3 **processes** direkte til Chapter 4 **threads**.
+
+Programmet bruker samme global variable i to forskjellige experiments:
+
+```c
+int shared = 0;
+```
+
+Først med `fork()`, deretter med pthreads.
+
+---
+
+## Fork Case
+
+```c
+pid_t pid = fork();
+
+if (pid == 0) {
+    shared++;
+
+    printf("child: shared=%d, pid=%d, ppid=%d\n",
+           shared, getpid(), getppid());
+
+    exit(0);
+}
+
+wait(NULL);
+
+printf("parent after fork: shared=%d\n", shared);
+```
+
+Før `fork()`:
+
+```text
+Parent Process
+
+shared = 0
+```
+
+Etter `fork()`:
+
+```text
+          fork()
+            │
+      ┌─────┴─────┐
+      ▼           ▼
+   Parent       Child
+
+ shared=0      shared=0
+```
+
+Child gjør:
+
+```c
+shared++;
+```
+
+men dette endrer child sin address space:
+
+```text
+Parent          Child
+
+shared = 0      shared = 1
+```
+
+Derfor vil parent fortsatt se:
+
+```text
+shared = 0
+```
+
+Dette kobler til process abstractionen fra Chapter 3:
+
+```text
+Separate Processes
+       ↓
+separate virtual address spaces
+```
+
+---
+
+## Thread Case
+
+Så nullstilles:
+
+```c
+shared = 0;
+```
+
+og to pthreads opprettes:
+
+```c
+pthread_create(&t1, NULL, increment, NULL);
+pthread_create(&t2, NULL, increment, NULL);
+```
+
+Begge kjører:
+
+```c
+void *increment(void *arg)
+{
+    shared++;
+
+    printf("thread: shared=%d, pid=%d\n",
+           shared, getpid());
+
+    return NULL;
+}
+```
+
+Her får vi en helt annen memory model:
+
+```text
+                 PROCESS
+
+          shared variable = 0
+                 ↑
+          ┌──────┴──────┐
+          │             │
+      Thread 1       Thread 2
+```
+
+Begge refererer til **samme global variable**.
+
+```text
+Thread 1 ─┐
+          ├──→ shared
+Thread 2 ─┘
+```
+
+Dette er shared state fra 4.4:
+
+```text
+Threads in same process share:
+
+Code
+Global / Static Data
+Heap
+```
+
+---
+
+## Same PID, Different Threads
+
+Programmet bruker:
+
+```c
+getpid()
+```
+
+inne i begge threads.
+
+På Linux tilhører begge samme process og vil derfor normalt rapportere samme PID:
+
+```text
+Thread 1 ─┐
+          ├──→ Process PID
+Thread 2 ─┘
+```
+
+Kernel scheduler håndterer likevel threadene som separate schedulable execution contexts.
+
+Linux har derfor også separate kernel thread IDs internt:
+
+```text
+same process PID
++
+different TIDs
+```
+
+---
+
+## Watching `fork()` and `pthread_create()` with `strace`
+
+Oppgaven bruker:
+
+```bash
+strace -e trace=clone,clone3,write ./forkVsThread 2>&1 | grep clone
+```
+
+På Linux bygger både process- og thread creation på clone-family mechanisms, men sharing behavior er forskjellig.
+
+Konseptuelt:
+
+```text
+fork()
+  ↓
+new execution context
+  ↓
+separate process address space
+```
+
+mens:
+
+```text
+pthread_create()
+      ↓
+clone / clone3 with sharing
+      ↓
+new execution context
+      ↓
+shared process resources
+```
+
+Den viktigste forskjellen for oss er:
+
+```text
+fork()
+
+Parent Address Space
+        │
+        └── separate Child Address Space
+```
+
+versus:
+
+```text
+pthread_create()
+
+        One Address Space
+        ├── Thread A
+        └── Thread B
+```
+
+Dette er koblingen mellom:
+
+```text
+Chapter 3
+Process Abstraction
+
+and
+
+Chapter 4
+Thread Abstraction
+```
+
+---
+
+## Why `shared++` Is Dangerous
+
+Exercise sheet-et spør hva som skjer hvis begge threads gjør:
+
+```c
+shared++;
+```
+
+mange ganger uten synchronization.
+
+Det ser ut som én operation i C:
+
+```c
+shared++;
+```
+
+men conceptually består den av flere steg:
+
+```text
+1. load shared
+2. add 1
+3. store shared
+```
+
+Anta:
+
+```text
+shared = 10
+```
+
+To threads kan interleave slik:
+
+```text
+Thread A                 Thread B
+
+load 10
+                         load 10
+add 1
+                         add 1
+store 11
+                         store 11
+```
+
+Resultatet blir:
+
+```text
+shared = 11
+```
+
+selv om vi utførte to increments.
+
+Vi forventet:
+
+```text
+12
+```
+
+Én update ble lost.
+
+Dette er en **data race**.
+
+---
+
+### Challenge — 100000 Increments
+
+Hvis begge threads gjør:
+
+```c
+for (int i = 0; i < 100000; i++) {
+    shared++;
+}
+```
+
+kan man intuitivt forvente:
+
+```text
+100000 + 100000
+      ↓
+200000
+```
+
+men uten synchronization finnes ingen garanti for dette.
+
+```text
+shared++
+  ↓
+read-modify-write
+  ↓
+operations from different threads can interleave
+  ↓
+lost updates
+```
+
+Dermed kan final value være mindre enn `200000`.
+
+Hvor ofte du faktisk observerer feilen avhenger av scheduling, hardware og compiler behavior.
+
+Dette er den praktiske broen fra Chapter 4 til synchronization:
+
+```text
+Threads
+   ↓
+Shared Memory
+   ↓
+Concurrent Access
+   ↓
+Data Race
+   ↓
+Need Synchronization
+```
+
+---
+
+## Process vs. Thread — Practical Comparison
+
+| | **`fork()` Process** | **`pthread_create()` Thread** |
+|---|---|---|
+| Execution sequence | Separate | Separate |
+| Scheduling | Kernel | Kernel |
+| Address space | Separate | Shared |
+| Global variables | Separate logical copies | Shared |
+| Heap | Separate process heap | Shared |
+| Stack | Separate | Separate per thread |
+| File descriptors | Inherited, process-level semantics | Shared process resources |
+| Waiting API | `wait()` | `pthread_join()` |
+
+Mental model:
+
+```text
+fork()
+
+Program
+  ↓
+Process A      Process B
+Address Space  Address Space
+```
+
+versus:
+
+```text
+pthread_create()
+
+          One Process
+              │
+      Shared Address Space
+         /           \
+    Thread A       Thread B
+```
+
+---
+
+## Practical Command Reference
+
+### Compile pthread program
+
+```bash
+gcc program.c -o program -lpthread
+```
+
+Med optimization:
+
+```bash
+gcc -O2 program.c -o program -lpthread
+```
+
+### Run
+
+```bash
+./program
+```
+
+### Measure execution time
+
+```bash
+time ./program
+```
+
+### Observe Linux thread/process creation
+
+```bash
+strace -e trace=clone,clone3 ./program
+```
+
+Med writes:
+
+```bash
+strace -e trace=clone,clone3,write ./program
+```
+
+Filter output:
+
+```bash
+strace -e trace=clone,clone3,write ./program 2>&1 | grep -E "clone|Hello"
+```
+
+---
+
+## The Whole Picture
+
+Disse øvelsene kobler nesten hele Chapter 4 sammen:
+
+```text
+pthread_create()
+      ↓
+4.3 Thread API
+      ↓
+new thread created
+      ↓
+4.5 Lifecycle
+INIT → READY → RUNNING
+      ↓
+Linux clone / clone3
+      ↓
+4.8 Kernel Thread Implementation
+      ↓
+Kernel Scheduler
+      ↓
+CPU Core
+```
+
+Samtidig:
+
+```text
+Multiple Threads
+      ↓
+4.4 Shared Address Space
+      ↓
+Global / Heap Data
+      ↓
+Concurrent Access
+      ↓
+Possible Data Race
+      ↓
+Synchronization
+```
+
+Og parallelism-eksempelet viser hvorfor threads brukes:
+
+```text
+Large Task
+   ↓
+split work
+   ↓
+Thread A + Thread B
+   ↓
+different CPU cores
+   ↓
+parallel execution
+   ↓
+potentially lower real time
+```
+
+---
+
+::: {.callout-important .semantic-exam}
+## Viktig til eksamen
+
+Du bør kunne lese et lite `pthread`-program og forklare:
+
+```text
+pthread_create()
+→ creates a new schedulable thread
+
+pthread_join()
+→ waits for a specific thread to finish
+
+pthread_self()
+→ returns current pthread identifier
+```
+
+Du bør kunne forklare hvorfor output order kan variere:
+
+```text
+Creation Order
+      ≠
+Execution Order
+```
+
+og hvorfor `pthread_join()` order ikke bestemmer hvilken worker som faktisk finishes først.
+
+Du bør kunne koble:
+
+```text
+pthread_create()
+→ pthread library
+→ clone / clone3
+→ kernel thread
+→ scheduler
+```
+
+Du bør kunne forklare forskjellen mellom:
+
+```text
+fork()
+→ separate address space
+
+pthread_create()
+→ shared address space
+```
+
+og derfor hvorfor:
+
+```text
+global variable after fork
+→ child modification does not modify parent's copy
+
+global variable with threads
+→ all threads access the same variable
+```
+
+Til slutt bør du kunne se hvorfor:
+
+```c
+shared++;
+```
+
+ikke er en safe concurrent operation:
+
+```text
+load
+↓
+modify
+↓
+store
+```
+
+Flere threads kan interleave disse stegene og gi **lost updates**.
+
+Dette er overgangen fra Chapter 4:
+
+```text
+Concurrency + Threads
+```
+
+til neste hovedtema:
+
+```text
+Synchronization
+```
+:::

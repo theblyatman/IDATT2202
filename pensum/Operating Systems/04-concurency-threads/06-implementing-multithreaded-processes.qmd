@@ -1,0 +1,1087 @@
+---
+title: "Implementing Multi-Threaded Processes"
+toc-depth: 3
+---
+
+## Implementing Multi-Threaded Processes {.semantic-numbered}
+
+I de forrige delene har vi brukt thread abstractionen uten å fokusere på **hvor thread management faktisk implementeres**.
+
+Vi har allerede sett at et `thread system` trenger:
+
+- TCBs
+- ready list
+- waiting lists
+- finished list
+- scheduler
+- context switching
+
+
+Spørsmålet i 4.8 er:
+
+> **Skal dette håndteres av kernel, av et user-level thread library, eller av begge?**
+
+Boka beskriver tre hovedmodeller:
+
+![Process Abstraction](images/ThreadImplementation.png){#fig-process-abstraction width=95% fig-align="center"}
+
+De gir programmereren omtrent samme **thread abstraction**, men `implementation`, `overhead` og `limitations` er forskjellige.
+
+---
+
+## Where Should Threads Be Managed? {.semantic-numbered}
+
+Et program kan bruke calls som:
+
+```text
+thread_create() // init
+thread_yield()  // give way to other thread
+thread_join()   // wait for child thread
+thread_exit()   // finish
+```
+
+men `noen` må implementere det som faktisk skjer:
+
+```text
+thread_create()
+      ↓
+create stack + TCB
+      ↓
+place thread on ready list
+      ↓
+scheduler eventually runs it
+```
+
+**Det finnes to naturlige steder å gjøre dette:**
+
+```text
+Application Address Space
+        ↓
+(User-Level Thread Library)
+
+ELLER
+
+Kernel
+ ↓
+(Kernel Thread System)
+```
+
+Hybrid-modeller kombinerer begge.
+
+Den viktigste forskjellen gjennom hele 4.8 er derfor:
+
+```text
+Who knows that the individual threads exist?
+
+Kernel Threads
+→ kernel knows each thread
+
+Pure User-Level Threads
+→ only the application knows
+
+Hybrid
+→ both levels cooperate
+```
+
+---
+
+## Kernel Threads {.semantic-numbered}
+
+Den enkleste måten å implementere multi-threaded processes på er å la `kernel representere og administrere hver thread direkte`.
+
+![Process Abstraction](images/KernelThreadImplementation.png){#fig-kernel-thread-implementation width=85% fig-align="center"}
+
+Kernel scheduler kan derfor schedule hver thread uavhengig av de andre.
+
+```text
+Core 0 → Thread A
+Core 1 → Thread B
+Core 2 → Thread C
+```
+
+Dette passer direkte med lifecycle-modellen fra 4.5:
+
+```text
+READY
+ ↓
+Kernel Scheduler
+ ↓
+RUNNING
+```
+
+---
+
+### Per-Thread Kernel State
+
+Boka beskriver tre sentrale pieces for en thread i en user process:
+
+```text
+Thread
+  │
+  ├── User-Level Stack
+  │
+  ├── Kernel Interrupt Stack
+  │
+  └── Kernel TCB
+```
+
+#### User-Level Stack
+
+User-level Stack brukes mens thread-en kjører `vanlig application code i user mode`.
+
+```text
+User Mode -> User-Level Stack
+```
+
+Her ligger blant annet function calls, local variables og return addresses fra application code.
+
+#### Kernel Interrupt Stack
+
+Når thread-en går inn i kernel, `brukes en egen kernel stack`.
+
+Dette kan skje ved:
+
+```text
+system call
+processor exception
+interrupt
+```
+
+Konseptuelt:
+
+```text
+Thread A
+User Mode
+   │
+   │ system call
+   ▼
+Kernel Mode
+   │
+   ▼
+Thread A's Kernel Stack
+```
+
+Denne stack-en brukes til **kernel-level execution** knyttet til den aktuelle thread-en.
+
+#### Kernel TCB
+
+Kernel TCB-en holder per-thread state som kernel trenger for:
+
+```text
+scheduling
+save / restore registers
+thread lifecycle
+thread metadata
+```
+
+Dette er TCB-modellen fra 4.4, men nå ligger den i kernel.
+
+---
+
+### Creating a Kernel Thread
+
+Når user code oppretter en thread, samarbeider `thread library` (POSIX) og `kernel`.
+
+Boka beskriver flowen omtrent slik:
+
+```text
+User Thread Library
+        │
+        │ allocate user-level stack
+        ▼
+     system call
+        │
+        ▼
+      Kernel
+        │
+        ├── allocate TCB
+        ├── allocate kernel interrupt stack
+        ├── initialize register state
+        └── set starting procedure
+                │
+                ▼
+              READY
+                │
+          put on ready list
+```
+
+Thread library oppretter altså user stack-en, mens kernel oppretter kernel state-en.
+
+Kernel arrangerer initial register state slik at thread-en senere starter i den requested procedure-en når scheduler kjører den.
+
+```text
+thread_create(..., worker, arg)
+            ↓
+new thread becomes READY
+            ↓
+scheduler selects it
+            ↓
+execution begins in worker(arg)
+```
+
+Kernel returnerer også en **unique thread identifier** til user programmet.
+
+Denne kan senere brukes av for eksempel:
+
+```c
+thread_join(thread);
+```
+
+Kernel må også ha en kobling mellom process-en og threadene dens:
+
+```text
+Process Control Block
+        │
+        ├── TCB A
+        ├── TCB B
+        └── TCB C
+```
+
+Hvis process-en terminerer, må kernel kunne terminere de andre threadene som tilhører process-en.
+
+---
+
+### Thread Operations and Kernel Transitions
+
+Med kernel threads må user-level thread operations be kernel om å utføre thread management.
+
+For eksempel:
+
+```text
+Application
+    │
+thread_yield()
+    │
+    ▼
+ system call
+    │
+    ▼
+  Kernel
+    │
+    ▼
+change thread state
+    +
+run scheduler
+```
+
+Det samme gjelder conceptually:
+
+```text
+thread_create()
+thread_join()
+thread_yield()
+thread_exit()
+```
+
+Dette gir en viktig tradeoff:
+
+```text
+Kernel knows every thread
+        ↓
+kernel can schedule threads independently
+        ↓
+blocking and multicore work naturally
+
+MEN
+
+thread management from user mode
+        ↓
+often requires kernel transition (mode-switching)
+```
+
+---
+
+## User-Level Threads Without Kernel Support {.semantic-numbered}
+
+`User-Level Thread Library` - Threads kan også implementeres **helt i user space**, uten at kernel vet at de eksisterer. 
+User-Level Thread Library er en software package som lar utviklere å opprette og manage threads i user-space uten direkte innblanding eller støtte fra Kernel.
+
+Boka bruker betegnelsen:
+
+> **green threads**
+
+Her ligger thread implementationen som et library inne i process-en.
+
+![Process Abstraction](images/User-Level-Thread.png){#fig-user-level-thread width=95% fig-align="center"}
+
+Alle data structures fra thread systemet ligger i processens `eget` **address space**.
+
+Fra kernel sitt perspektiv ser application-en derimot ut som en vanlig **single-threaded process**:
+
+> **Kernel vet altså ikke hvilken green thread som kjører.**
+
+---
+
+### User-Level Scheduler
+
+Thread library implementerer selv funksjoner som:
+
+```text
+thread_create()
+thread_yield()
+thread_join()
+thread_exit()
+
+TCBs
+ready list
+waiting lists
+scheduler
+```
+
+Et call som `thread_yield()` kan derfor håndteres som en vanlig user-level function/procedure call:
+
+```text
+Thread A
+RUNNING
+   │
+   │ thread_yield()
+   ▼
+User-Level Scheduler
+   │
+   │ choose Thread B
+   ▼
+restore TCB B
+   │
+   ▼
+Thread B
+RUNNING
+```
+
+Kernel trenger `ikke involveres` i selve user-thread switch-en.
+
+---
+
+### Why User-Level Threads Are Cheap
+
+Kernel-thread modellen kan kreve:
+
+```text
+thread operation
+      ↓
+user → kernel transition
+      ↓
+kernel thread management
+      ↓
+kernel → user
+```
+
+Pure user-level threads kan i stedet gjøre:
+
+```text
+thread operation
+      ↓
+ordinary procedure call
+      ↓
+user-level scheduler
+```
+
+Det gjør operations som thread creation, switching og synchronization potensielt **lightweight**.
+
+User-level scheduler kan også implementere application-specific scheduling policies uten at kernel må endres.
+
+Men denne modellen har to store problemer.
+
+---
+
+### Blocking System Calls
+
+Kernel kjenner bare process-en som én schedulable execution context.
+
+Anta:
+
+```text
+Process P
+
+Thread A → RUNNING
+Thread B → READY
+Thread C → READY
+```
+
+Thread A gjør en blocking system call:
+
+```c
+read(fd, buffer, size);
+```
+
+Hvis data ikke er tilgjengelig:
+
+```text
+Thread A
+   │
+   │ blocking read()
+   ▼
+Kernel
+   │
+   ▼
+Process P blocks
+```
+
+Kernel vet ikke at B og C finnes som READY user-level threads.
+
+Resultatet blir:
+
+```text
+Thread A blocks in kernel
+          ↓
+entire process is blocked
+          ↓
+Thread B cannot run
+Thread C cannot run
+```
+
+Dette er en sentral begrensning ved pure green threads:
+
+> **Én blocking system call kan blokkere alle user-level threads i process-en.**
+
+---
+
+### The Multiprocessor Problem
+
+Den andre store begrensningen oppstår på multi-core systems.
+
+User-level thread library kan ha:
+
+```text
+Thread A
+Thread B
+Thread C
+Thread D
+```
+
+men kernel ser fortsatt bare:
+
+```text
+Process P
+→ one schedulable execution context
+```
+
+Dermed kan kernel ikke direkte gjøre:
+
+```text
+Core 0 → Thread A
+Core 1 → Thread B
+```
+
+for `kernel vet ikke at A og B finnes som separate schedulable threads`.
+
+```text
+Many Green Threads
+       ↓
+One kernel-visible execution context
+       ↓
+Cannot execute multiple user threads
+simultaneously on multiple processors
+```
+
+Kernel kan bare schedule process-en som den ene execution context-en den kjenner.
+
+---
+
+### Preemptive User-Level Threads
+
+Pure user-level threads kan likevel implementere **preemption**.
+
+Problemet er:
+
+> Hvis kernel ikke scheduler green threads, hvordan får user-level scheduler kontroll tilbake fra en running thread?
+
+Boka bruker mechanismen fra Chapter 2:
+
+```text
+upcalls / signals
+```
+
+På UNIX kan et timer signal brukes.
+
+**Først** registrerer thread library hos kernel:
+
+```text
+timer signal handler
+       +
+  signal stack
+```
+
+**Deretter**:
+
+```text
+User Thread A
+RUNNING
+   │
+   │ hardware timer interrupt
+   ▼
+Kernel Interrupt Handler
+   │
+   │ save process register state
+   ▼
+Signal Stack
+   │
+   ▼
+User-Level Signal Handler
+```
+
+Signal handler-en fungerer nå som user-level scheduler.
+
+Den gjør conceptually:
+
+```text
+saved state of Thread A
+        ↓
+copy into TCB A
+        ↓
+choose next user thread
+        ↓
+load its state from TCB
+        ↓
+resume execution
+```
+
+![Process Abstraction](images/PreemtiveUserLevelThreads.png){#fig-preemptive-user-level-threads width=95% fig-align="center"}
+
+Poenget er:
+
+> Kernel leverer timer event-en, men user-level thread library bestemmer hvilken green thread som skal kjøre videre.
+
+Boka beskriver dette som en måte å **virtualize interrupts and processor exceptions** for user-level thread systemet.
+
+---
+
+## User-Level Threads With Kernel Support {.semantic-numbered}
+
+Pure green threads er **lightweight**, men kernel **mangler viktig informasjon**.
+
+Kernel threads løser dette, men mange thread operations kan kreve kernel transitions.
+
+Derfor beskriver boka **hybrid-modeller**:
+
+```text
+User-Level Threads
+→ lightweight operations
+→ application controls scheduling
+
++
+
+Kernel Support
+→ blocking awareness
+→ multiple processors
+→ execution resources
+```
+
+`Målet er å kombinere fordelene.`
+
+---
+
+### The Hybrid Idea
+
+`I en hybrid model kan mye thread management fortsatt skje i user space`:
+
+```text
+thread_create()
+thread_yield()
+thread_exit()
+thread_join()
+```
+
+når kernel ikke trenger å involveres.
+
+Men når en operation faktisk krever kernel support:
+
+```text
+blocking
+processor allocation
+kernel event
+```
+
+kan thread library gjøre en system call eller motta en upcall.
+
+```text
+                   Application
+                       │
+             User-Level Scheduler
+                       │
+              many user threads
+                       │
+                       ▼
+                 Kernel Threads
+                       │
+                       ▼
+                 Physical CPUs
+```
+
+---
+
+### Hybrid `thread_join()`
+
+Boka bruker `thread_join()` som et konkret eksempel.
+
+Anta at:
+
+```c
+thread_join(T1);
+```
+
+blir kalt.
+
+#### Fast Path — Target Already Finished
+
+`thread_exit()` kan lagre exit value i processens address space.
+
+Hvis T1 allerede er `FINISHED`:
+
+```text
+T1 calls thread_exit(105)
+          ↓
+exit value stored in user memory
+          ↓
+later: thread_join(T1)
+          ↓
+read value
+          ↓
+return immediately
+```
+
+Ingen kernel transition er **nødvendig**.
+
+```text
+FAST PATH
+
+target already FINISHED
+        ↓
+user-level lookup
+        ↓
+return result
+```
+
+#### Slow Path — Target Still Running
+
+Hvis `thread_join(T1)` skjer **før** T1 har avsluttet:
+
+```text
+thread_join(T1)
+      ↓
+T1 still running
+      ↓
+caller must WAIT
+      ↓
+system call
+      ↓
+kernel changes state to WAITING
+```
+
+Her trenger kernel å involveres fordi current execution context må slutte å bruke processor-en.
+
+```text
+SLOW PATH
+
+target not finished
+      ↓
+kernel transition
+      ↓
+WAITING
+```
+
+På en multiprocessor kan library noen ganger spinne kort før system call-en:
+
+```text
+thread_join(T1)
+      ↓
+spin briefly
+      ↓
+T1 finished?
+   /       \
+ YES       NO
+  │         │
+return    enter kernel
+```
+
+> Ideen er å unngå en dyrere kernel transition dersom target thread-en sannsynligvis blir ferdig svært snart.
+
+---
+
+### User Threads over Kernel Threads
+
+Boka beskriver så en mer generell hybrid model.
+
+I stedet for:
+
+```text
+User Thread → directly managed by kernel
+```
+
+kan thread library **multiplexe user-level threads over kernel threads**.
+
+![Process Abstraction](images/UserThreadOverKernelThreads.png){#fig-user-thread-over-kernel-threads width=95% fig-align="center"}
+
+Dette skjer på to scheduling levels:
+
+```text
+Kernel Scheduler
+→ maps kernel threads onto physical processors
+
+User-Level Scheduler
+→ maps user threads onto kernel threads
+```
+
+Samme basic abstraction brukes altså to ganger:
+
+```text
+User Threads
+      ↓ multiplexed onto
+Kernel Threads
+      ↓ multiplexed onto
+Physical CPUs
+```
+
+---
+
+### Per-Processor Kernel Threads
+
+Boka beskriver en variant der thread library oppretter omtrent **én kernel thread per processor** når application-en starter.
+
+```text
+CPU 0 → Kernel Thread 0
+CPU 1 → Kernel Thread 1
+CPU 2 → Kernel Thread 2
+```
+
+Hver kernel thread kjører user-level scheduler:
+
+```text
+Kernel Thread
+     │
+     ▼
+User-Level Scheduler
+     │
+     │ remove next thread from ready list
+     ▼
+User Thread
+RUNNING
+```
+
+På flere processors kan dette skje samtidig:
+
+```text
+CPU 0
+  ↓
+Kernel T0
+  ↓
+User Thread A
+
+
+CPU 1
+  ↓
+Kernel T1
+  ↓
+User Thread B
+```
+
+Dermed får programmet **real parallelism**, samtidig som mange thread scheduling decisions kan gjøres billig i user space.
+
+Application-specific scheduling blir også mulig:
+
+```text
+user scheduler
+→ can choose its own priorities
+→ can react to application-specific information
+```
+
+---
+
+### Remaining Problems
+
+Per-processor kernel threads løser multicore-problemet fra pure green threads, men ikke alle problemene.
+
+#### User Thread Enters Kernel
+
+Anta:
+
+```text
+User Thread A
+      ↓
+runs on Kernel Thread 0
+      ↓
+blocking system call
+```
+
+Da:
+
+```text
+Kernel Thread 0
+      ↓
+BLOCKED
+```
+
+User-level scheduler kan ikke bruke **den kernel thread-en** til å kjøre en annen user thread mens den er blocked.
+
+```text
+User Thread A blocks
+       ↓
+host Kernel Thread 0 blocks
+       ↓
+that execution resource is unavailable
+```
+
+#### Kernel Preempts a Kernel Thread
+
+Kernel scheduler kan også time-slice:
+
+```text
+Kernel Thread 0
+      ↓
+preempted by kernel
+```
+
+User thread-en som kjører på den følger med:
+
+```text
+Kernel Thread 0 preempted
+          ↓
+User Thread A also suspended
+```
+
+User-level scheduler kan ikke resume A før kernel execution resource-en blir tilgjengelig igjen.
+
+Dette leder til `scheduler activations`.
+
+---
+
+## Scheduler Activations {.semantic-numbered}
+
+`Scheduler activations` gir eksplisitt samarbeid mellom:
+
+```text
+Kernel Thread Scheduler <-> User-Level Thread Scheduler
+```
+
+Kernel informerer user-level scheduler når en `kernel event påvirker resources eller lifecycle til user threads`.
+
+```text
+Kernel Event
+    ↓
+Scheduler Activation
+    ↓
+User-Level Scheduler
+    ↓
+update user-thread state
+    ↓
+choose what should run
+```
+
+Boka beskriver scheduler activations som lignende upcalls/signals, men i stedet for å returnere til kernel utfører activation-en direkte user-level thread suspend/resume.
+
+---
+
+### Virtual Processors
+
+Fra user-level scheduler sitt perspektiv gir kernel process-en et antall **virtual processors**.
+
+```text
+Physical CPUs
+      ↓
+Kernel allocates execution resources
+      ↓
+Virtual Processors
+      ↓
+User-Level Scheduler
+      ↓
+User Threads
+```
+
+Et virtual processor betyr conceptually:
+
+> **En execution resource som user-level scheduler kan plassere en READY user thread på.**
+
+User-level scheduler må derfor vite når kernel:
+
+```text
+gives it a processor
+takes one away
+blocks a host execution context
+makes a blocked thread runnable again
+```
+
+Det er dette activations informerer om.
+
+---
+
+### Increasing the Number of Virtual Processors
+
+Når process-en får en ekstra virtual processor:
+
+```text
+Kernel
+  │
+  │ scheduler activation
+  ▼
+User Scheduler
+  │
+  │ choose READY thread
+  ▼
+User Thread RUNNING
+```
+
+Når programmet starter får det også en initial activation som lar main thread begynne execution.
+
+---
+
+### Decreasing the Number of Virtual Processors
+
+Kernel kan ta tilbake en processor, for eksempel for å schedule en annen process.
+
+```text
+Virtual Processor
+      ↓
+kernel preempts it
+      ↓
+activation on another processor
+      ↓
+user scheduler notified
+      ↓
+preempted user thread → READY
+```
+
+User-level scheduler kan dermed holde sin egen ready list korrekt.
+
+---
+
+### Transition to `WAITING`
+
+Anta at en user thread blocker i kernel waiting for I/O:
+
+```text
+User Thread A
+RUNNING
+   │
+   │ blocking I/O
+   ▼
+WAITING
+```
+
+Kernel sender en activation:
+
+```text
+Kernel detects blocking
+        ↓
+Scheduler Activation
+        ↓
+User Scheduler
+        ↓
+choose another READY user thread
+```
+
+Dermed kan processor-en fortsatt brukes til nyttig work mens A venter.
+
+---
+
+### `WAITING → READY`
+
+Når I/O-en blir ferdig:
+
+```text
+I/O completes
+     ↓
+Kernel
+     ↓
+Scheduler Activation
+     ↓
+User Scheduler
+     ↓
+Thread A → READY
+```
+
+User scheduler vet nå at A kan kjøres igjen.
+
+---
+
+### `RUNNING → Idle`
+
+Hvis user scheduler ikke har flere READY threads:
+
+```text
+User-Level Ready List
+        ↓
+      empty
+        ↓
+no useful work
+```
+
+kan den gi virtual processor-en tilbake til kernel:
+
+```text
+User Scheduler
+      ↓
+system call
+      ↓
+return virtual processor
+      ↓
+Kernel can run another process
+```
+
+---
+
+### Why Scheduler Activations Matter
+
+Resultatet er at mange vanlige operations fortsatt kan implementeres som user-level procedure calls:
+
+```text
+thread_create()
+thread_yield()
+thread_exit()
+thread_join()
+synchronization operations
+```
+
+samtidig som user-level thread systemet vet:
+
+```text
+how many execution resources it has
+which user threads blocked
+which became ready
+which processor resources were removed
+```
+
+Mental modell:
+
+```text
+Kernel manages physical processors
+              ↕
+      Scheduler Activations
+              ↕
+User scheduler manages user threads
+```
+
+Kernel og user-level scheduler deler altså ansvaret.
+
+---
+
+## Comparing the Three Models {.semantic-numbered}
+
+| | **Kernel Threads** | **Pure User-Level Threads** | **Hybrid** |
+|---|---|---|---|
+| Hvem kjenner threadene? | Kernel | User library | Begge nivåer |
+| TCB / ready lists | Kernel | Process address space | Begge nivåer |
+| Thread operations | Ofte system calls | Procedure calls | Ofte user-level, kernel ved behov |
+| Blocking system call | Bare aktuell kernel thread blocker | Kan blokkere hele process-en | Kernel support kan håndtere det |
+| Multiple processors | Ja | Ikke direkte | Ja |
+| Application-specific scheduling | Begrenset | Stor kontroll | Stor kontroll |
+| Implementation complexity | Relativt direkte | Enkel thread library-model | Mest kompleks |
+
+Den grunnleggende tradeoffen er:
+
+```text
+Kernel Threads
+→ kernel has full visibility
+→ good blocking / multicore behavior
+→ kernel transitions for thread operations
+
+Pure User-Level Threads
+→ very lightweight operations
+→ application controls scheduling
+→ kernel cannot see individual threads
+
+Hybrid
+→ user-level speed and control
++
+kernel awareness and processor support
+```
+
+---

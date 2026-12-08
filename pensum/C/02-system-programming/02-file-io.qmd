@@ -1,0 +1,566 @@
+---
+title: "File I/O"
+toc-depth: 3
+---
+
+## Two Interfaces for File I/O {.semantic-numbered}
+
+I kapittelet om Standard I/O brukte vi `stdin`, `stdout` og `stderr` til å lese og skrive data. Det samme C-biblioteket lar oss åpne egne filer og jobbe med dem gjennom en `FILE *`. På Linux har vi i tillegg POSIX-funksjoner som `open()`, `read()`, `write()` og `close()`, der vi bruker en **file descriptor** i stedet.
+
+Begge grensesnittene kan brukes til å lese og skrive en vanlig fil. Forskjellen er at standard C sitt stream-interface gir oss blant annet formatting og buffering i libc, mens POSIX-interface-et gir oss direkte kontroll over byte-overføringer og file descriptors.
+
+| Standard C (stream I/O) | POSIX (descriptor I/O) | Formål |
+|---|---|---|
+| `FILE *file` | `int fd` | Referanse til en åpen resource |
+| `fopen()` | `open()` | Åpne eller opprette fil |
+| `fgets()`, `fread()` | `read()` | Lese data |
+| `fprintf()`, `fputs()`, `fwrite()` | `write()` | Skrive data |
+| `fseek()` | `lseek()` | Endre posisjon |
+| `fclose()` | `close()` | Lukke resource |
+
+```text
+Application
+    |                                |
+    | fprintf(), fread(), ...        | read(), write(), ...
+    v                                |
+libc FILE stream + buffer            |
+    |                                |
+    +----------> POSIX I/O <---------+
+                     |
+                     v
+                  Kernel
+                     |
+              File / device / pipe
+```
+
+På Linux bruker en vanlig `FILE`-stream normalt en file descriptor under. `FILE *` er likevel en pointer til et objekt som libc administrerer, ikke et heltall eller en pointer til selve filens innhold. Vi velger normalt ett API for hver åpne resource; å blande stream I/O og descriptor I/O uten å koordinere buffering og posisjon kan gi uventede resultater.
+
+## Standard C File I/O {.semantic-numbered}
+
+### Opening a Stream with fopen()
+
+`fopen()` er deklarert i `<stdio.h>`. Funksjonen tar et filnavn og en string som beskriver hvordan filen skal brukes. Hvis åpningen lykkes, får vi en `FILE *` som vi bruker i senere funksjonskall. Ved feil returnerer funksjonen `NULL`.
+
+```c
+FILE *fopen(const char *filename, const char *mode);
+```
+
+| Mode | Tilgang | Hvis filen mangler | Hvis filen finnes |
+|---|---|---|---|
+| `"r"` | Read | Feil | Behold innhold |
+| `"w"` | Write | Opprett | Tøm innhold (truncate) |
+| `"a"` | Append | Opprett | Skriv nye data på slutten |
+| `"r+"` | Read/write | Feil | Behold innhold |
+| `"w+"` | Read/write | Opprett | Tøm innhold |
+| `"a+"` | Read/append | Opprett | Alle writes går til slutten |
+
+`b` kan legges til en mode, for eksempel `"rb"` for binary input. På Linux behandles text og binary mode likt, men på andre systemer kan text mode blant annet oversette newline-tegn. Ved bruk av `+` finnes det også regler for å bytte mellom reading og writing på samme stream; for enkel eksamenskode er det ofte lettere å lukke og åpne filen på nytt.
+
+**Vær oppmerksom på `"w"`:** en vellykket åpning tømmer en eksisterende fil, før vi har skrevet noe nytt. Kjør eksemplene i en egen øvingsmappe slik at du ikke overskriver viktige filer.
+
+### Writing Text with fprintf()
+
+`fprintf()` fungerer som `printf()`, men tar en stream som første argument. Det betyr at vi kan bruke nøyaktig samme format specifiers som vi lærte i Standard I/O, men sende resultatet til en fil.
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+int main(void) {
+    FILE *file = fopen("scores.txt", "w");
+    if (file == NULL) {
+        perror("fopen");
+        return EXIT_FAILURE;
+    }
+
+    for (int i = 1; i <= 3; i++) {
+        if (fprintf(file, "Score %d: %d\n", i, i * 10) < 0) {
+            fprintf(stderr, "Could not write score\n");
+            fclose(file);
+            return EXIT_FAILURE;
+        }
+    }
+
+    if (fclose(file) == EOF) {
+        perror("fclose");
+        return EXIT_FAILURE;
+    }
+    return EXIT_SUCCESS;
+}
+```
+
+```bash
+gcc -std=c11 -Wall -Wextra scores.c -o scores
+./scores
+cat scores.txt
+```
+
+```text
+Score 1: 10
+Score 2: 20
+Score 3: 30
+```
+
+Programmet skriver ingenting til terminalen når det lykkes. `fprintf(file, ...)` sender teksten til filens stream, mens `fprintf(stderr, ...)` sender en feilmelding til standard error. `fprintf()` returnerer antall tegn som er skrevet ved suksess, eller en negativ verdi ved feil. `fclose()` flusher også eventuelle gjenværende output-data i streamen og lukker den; en feil kan derfor først oppdages ved lukking.
+
+Dette er samme grunnmønster som forventes i eksamen 2024, oppgave 22, der studenten skal skrive en tallsekvens til en fil. Eksamensfasiten viser et kortere eksempel uten feilhåndtering; her sjekker vi returverdier for å lære korrekt praktisk bruk.
+
+### Reading Text with fgets()
+
+Vi brukte tidligere `fgets(buffer, size, stdin)` til å lese fra terminalen. For å lese en tekstfil erstatter vi bare `stdin` med en stream fra `fopen()`. `fgets()` leser opptil `size - 1` tegn, stopper ved newline eller EOF og legger til `\0` ved vellykket lesing. Newline beholdes dersom det fikk plass.
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+int main(void) {
+    FILE *file = fopen("scores.txt", "r");
+    if (file == NULL) {
+        perror("fopen");
+        return EXIT_FAILURE;
+    }
+
+    char line[64];
+    int result = EXIT_SUCCESS;
+    while (fgets(line, sizeof(line), file) != NULL) {
+        if (fputs(line, stdout) == EOF) {
+            perror("fputs");
+            result = EXIT_FAILURE;
+            break;
+        }
+    }
+    if (ferror(file)) {
+        perror("read stream");
+        result = EXIT_FAILURE;
+    }
+    if (fclose(file) == EOF) {
+        perror("fclose");
+        result = EXIT_FAILURE;
+    }
+    return result;
+}
+```
+
+Kompiler som `read_scores.c` og kjør etter forrige eksempel. Output blir de tre linjene fra `scores.txt`. Lange linjer kan deles opp over flere `fgets()`-kall; koden skriver likevel delene i riktig rekkefølge for en vanlig tekstfil uten innebygde nullbytes.
+
+`fgets()` returnerer `NULL` både når det ikke er flere tegn å lese (EOF) og ved en read error. `ferror(file)` lar oss skille en feil fra normal EOF. Vi skal derfor ikke bruke `while (!feof(file))` som erstatning for å kontrollere return value fra lesefunksjonen: EOF-indikatoren settes først når en lesing oppdager slutten av filen.
+
+### Reading and Writing Raw Data
+
+`fread()` og `fwrite()` brukes når vi vil overføre bytes eller grupper av bytes i stedet for å formatere tekst. Begge finnes i `<stdio.h>`.
+
+```c
+size_t fread(void *ptr, size_t size, size_t nmemb, FILE *stream);
+size_t fwrite(const void *ptr, size_t size, size_t nmemb, FILE *stream);
+```
+
+| Parameter | Betydning |
+|---|---|
+| `ptr` | Buffer som mottar eller inneholder data |
+| `size` | Størrelsen til hvert element i bytes |
+| `nmemb` | Antall elementer vi ønsker å overføre |
+| `stream` | Åpen `FILE *` |
+
+For eksempel, gitt en gyldig lesestream `file`:
+
+```c
+unsigned char buffer[128];
+size_t n = fread(buffer, 1, sizeof(buffer), file);
+```
+
+Her ber vi om opptil 128 elementer på én byte. Return value er antall **hele elementer** som faktisk ble lest. Når `size` er 1, er det også antall bytes. `fread()` legger ikke til en nullterminator. Ved kort lesing kan `feof()` og `ferror()` brukes til å undersøke hvorfor.
+
+For å skrive `n` bytes fra bufferet til en gyldig skrivestream `out` kan vi bruke `fwrite(buffer, 1, n, out)` og sjekke om returverdien er `n`. Ikke bruk `strlen()` for å finne lengden på vilkårlige binary data: en byte med verdien 0 kan være en helt vanlig del av dataene. Å skrive rå structs direkte til fil er dessuten ikke et portabelt filformat, blant annet på grunn av padding og forskjeller i typerepresentasjon.
+
+## POSIX File Descriptors {.semantic-numbered}
+
+En **file descriptor** er et ikke-negativt heltall som kernel bruker til å finne en åpen I/O-resource i processens file descriptor table. Vi bruker filnavnet når vi åpner filen, og deretter descriptoren for videre I/O. En descriptor er ikke en memory address eller en fysisk posisjon på disk.
+
+```text
+Filename --> open() --> fd --> read() / write() --> close()
+```
+
+Standard descriptors er normalt allerede åpne når programmet starter:
+
+| POSIX constant (`<unistd.h>`) | Verdi | Standard stream |
+|---|---:|---|
+| `STDIN_FILENO` | 0 | `stdin` |
+| `STDOUT_FILENO` | 1 | `stdout` |
+| `STDERR_FILENO` | 2 | `stderr` |
+
+Dermed vil den første nye descriptoren ofte være 3, men kernel velger den laveste ledige descriptoren. Vi må bruke tallet som faktisk returneres. Når kernel lukker en descriptor, kan tallet senere bli brukt om igjen for en annen resource.
+
+### Opening Files with open()
+
+`open()` finnes i `<fcntl.h>` og returnerer en descriptor ved suksess eller `-1` ved feil. Vi sjekker derfor `fd == -1`, ikke `fd == 0`.
+
+```c
+int fd = open("scores.txt", O_RDONLY);
+```
+
+| Access mode | Betydning |
+|---|---|
+| `O_RDONLY` | Read-only |
+| `O_WRONLY` | Write-only |
+| `O_RDWR` | Read and write |
+
+Velg én av disse tre access modes. De er ikke tre uavhengige flagg som skal kombineres. I tillegg kan vi bruke følgende flags:
+
+| Flag | Betydning |
+|---|---|
+| `O_CREAT` | Opprett filen hvis den ikke finnes |
+| `O_TRUNC` | Tøm en eksisterende regular file ved åpning for skriving |
+| `O_APPEND` | Skriv på slutten ved hvert write-kall |
+| `O_EXCL` | Med `O_CREAT`: feile hvis filnavnet allerede finnes |
+
+Vi kombinerer flags med bitwise OR (`|`), ikke logical OR (`||`).
+
+```c
+int fd = open("output.txt", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+```
+
+Dette tilsvarer omtrent `fopen("output.txt", "w")`. Ved `O_CREAT` må vi oppgi et tredje argument med ønskede permissions for en ny fil. `open()` med `O_CREAT | O_EXCL` er nyttig når vi vil opprette en fil uten risiko for å overskrive en eksisterende fil; kernel sjekker og oppretter som én operasjon, i stedet for at vi først sjekker filnavnet selv.
+
+### File Permissions
+
+`0644` er et octal-tall (innledende `0` i C) og beskriver Unix permissions. Hvert siffer er summen av read (4), write (2) og execute (1).
+
+| Mode | Owner | Group | Others |
+|---|---|---|---|
+| `0600` | rw- | --- | --- |
+| `0644` | rw- | r-- | r-- |
+| `0660` | rw- | rw- | --- |
+
+Et alternativ til `0600` er `S_IRUSR | S_IWUSR` fra `<sys/stat.h>`. Processens `umask` kan fjerne permissions fra den ønskede modusen ved opprettelse; mode-argumentet endrer ikke permissions på en eksisterende fil. Skill også mellom access mode (`O_RDONLY` osv.) for den aktuelle åpningen og filens permissions, som kernel kontrollerer ved åpning.
+
+## Reading Bytes with read() {.semantic-numbered}
+
+```c
+#include <unistd.h>
+
+ssize_t read(int fd, void *buf, size_t count);
+```
+
+`read()` får en descriptor, en pointer til et skrivbart buffer og maksimalt antall bytes som skal leses. Kernel kopierer data inn i bufferet og returnerer hvor mye som faktisk ble lest. Bufferet må være stort nok for `count` bytes.
+
+| Return value | Betydning (vanlig fil, `count > 0`) |
+|---|---|
+| `n > 0` | Antall bytes lest, kan være mindre enn `count` |
+| `n == 0` | End of file |
+| `n == -1` | Feil, sjekk `errno` |
+
+Vi bruker `ssize_t` til returverdien fordi den kan være negativ. `size_t` brukes til størrelsen vi ber om og kan ikke representere `-1` som en negativ verdi. For en vanlig fil starter lesingen ved current file offset og flytter den videre med antall bytes som ble lest.
+
+### Reading a Text Buffer
+
+`read()` kjenner ikke konseptet C string. Den leser rå bytes og legger ikke til `\0`. Hvis vi vil bruke bufferet med `%s`, må vi derfor reservere én byte ekstra, og sette nullterminatoren først etter at vi har sjekket at lesingen lyktes.
+
+```c
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+int main(void) {
+    int fd = open("scores.txt", O_RDONLY);
+    if (fd == -1) {
+        perror("open");
+        return EXIT_FAILURE;
+    }
+
+    char buffer[64];
+    ssize_t n = read(fd, buffer, sizeof(buffer) - 1);
+    if (n == -1) {
+        perror("read");
+        close(fd);
+        return EXIT_FAILURE;
+    }
+    buffer[n] = '\0';
+    printf("Read %zd bytes:\n%s", n, buffer);
+
+    if (close(fd) == -1) {
+        perror("close");
+        return EXIT_FAILURE;
+    }
+    return EXIT_SUCCESS;
+}
+```
+
+Med filen fra første eksempel vil en vanlig full lesing gi:
+
+```text
+Read 36 bytes:
+Score 1: 10
+Score 2: 20
+Score 3: 30
+```
+
+Dette programmet viser én lesing, ikke en fullstendig filkopi. Hvis filen er større enn bufferet, må vi lese flere ganger. `buffer[n]` er trygg her fordi `n` er kontrollert og aldri større enn 63. For binary data (eller tekst med innebygde nullbytes) må vi bruke antallet bytes i stedet for `%s`.
+
+## Writing Bytes with write() {.semantic-numbered}
+
+```c
+#include <unistd.h>
+
+ssize_t write(int fd, const void *buf, size_t count);
+```
+
+`write()` ber kernel skrive opptil `count` bytes fra bufferet. `const void *` betyr at funksjonen leser data fra bufferet, og ikke trenger å endre det. Den returnerer antall bytes som ble akseptert, eller `-1` ved feil. Den formaterer ikke tall og stopper ikke automatisk ved `\0`.
+
+```c
+const char message[] = "Hello\n";
+ssize_t n = write(fd, message, sizeof(message) - 1);
+```
+
+Eksempelet forutsetter en gyldig skrivbar descriptor. `sizeof(message) - 1` er 6 bytes; vi skriver ikke nullterminatoren til filen. Hvis vi vil skrive et heltall som lesbar tekst med `write()`, kan vi først formatere det med `snprintf()` og deretter skrive de faktiske bytes. Kontroller at `snprintf()` ikke returnerte negativt eller et tall som er større enn eller lik bufferkapasiteten.
+
+### Partial Reads and Writes
+
+En vellykket `read()` eller `write()` kan overføre færre bytes enn vi ba om. Dette er spesielt viktig for pipes og andre I/O-resources, men vi må også ta hensyn til det for vanlige filer. Dersom `write()` returnerer 40 når vi ba om 100 bytes, må neste kall starte 40 bytes inn i bufferet og be om de resterende 60.
+
+```text
+Requested: 100 bytes
+           [-------- 40 written --------][----- 60 remaining -----]
+                                         ^
+                                 buffer + written
+```
+
+Hvis en signal handler avbryter et kall før noen bytes er overført, kan `read()` eller `write()` returnere `-1` med `errno == EINTR`. Da kan vi vanligvis prøve på nytt. Ved en positiv return value fortsetter vi fra den nye posisjonen, selv om antallet bytes er mindre enn forventet.
+
+### Complete Example: Copying a File
+
+Dette eksempelet kopierer vilkårlige bytes fra en vanlig fil til en ny fil. Det bygger videre på loops, pointers, `size_t`, `ssize_t` og feilhåndtering fra tidligere kapitler. `O_EXCL` beskytter mot overskriving av en eksisterende output-fil.
+
+```c
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+static int write_all(int fd, const unsigned char *buf, size_t count) {
+    size_t written = 0;
+    while (written < count) {
+        ssize_t n = write(fd, buf + written, count - written);
+        if (n == -1) {
+            if (errno == EINTR)
+                continue;
+            perror("write");
+            return -1;
+        }
+        if (n == 0) {
+            fprintf(stderr, "write made no progress\n");
+            return -1;
+        }
+        written += (size_t)n;
+    }
+    return 0;
+}
+
+int main(int argc, char *argv[]) {
+    if (argc != 3) {
+        fprintf(stderr, "Usage: %s source destination\n", argv[0]);
+        return EXIT_FAILURE;
+    }
+
+    int in = open(argv[1], O_RDONLY);
+    if (in == -1) {
+        perror("open source");
+        return EXIT_FAILURE;
+    }
+    int out = open(argv[2], O_WRONLY | O_CREAT | O_EXCL, 0644);
+    if (out == -1) {
+        perror("open destination");
+        close(in);
+        return EXIT_FAILURE;
+    }
+
+    unsigned char buffer[4096];
+    int result = EXIT_SUCCESS;
+    while (1) {
+        ssize_t n = read(in, buffer, sizeof(buffer));
+        if (n == 0)
+            break;
+        if (n == -1) {
+            if (errno == EINTR)
+                continue;
+            perror("read");
+            result = EXIT_FAILURE;
+            break;
+        }
+        if (write_all(out, buffer, (size_t)n) == -1) {
+            result = EXIT_FAILURE;
+            break;
+        }
+    }
+
+    if (close(out) == -1) {
+        perror("close destination");
+        result = EXIT_FAILURE;
+    }
+    if (close(in) == -1) {
+        perror("close source");
+        result = EXIT_FAILURE;
+    }
+    return result;
+}
+```
+
+```bash
+gcc -std=c11 -Wall -Wextra copy.c -o copy
+./copy scores.txt copy.txt
+cmp scores.txt copy.txt
+```
+
+`cmp` skriver normalt ingenting hvis filene er identiske. I en øvingsmappe kan du også teste en tom fil og en fil som er større enn 4096 bytes. Ved en feil kan en ufullstendig destination-fil bli liggende igjen; koden rapporterer feil, men implementerer ikke automatisk rollback. Den kopierer bare innhold, ikke originalens metadata.
+
+`write_all()` mottar antall bytes fra den vellykkede lesingen, og bruker pointer arithmetic til å flytte startadressen for hver delskriving. Den kaster først til `size_t` etter at den negative feilverdien er utelukket. Det viktigste eksamensmønsteret er `open` → `read`/`write` → `close`; robust håndtering av `EINTR` og partial writes er en praktisk utvidelse av dette.
+
+## File Offsets and Random Access {.semantic-numbered}
+
+En **file offset** angir hvor neste vanlige read eller write skal starte. Kernel holder denne posisjonen i en `open file description`. To uavhengige `open()`-kall gir normalt separate offsets; descriptors som er kopiert med `dup()` eller arvet gjennom `fork()` kan dele samme offset. Mer om dette i Process Management og Pipes and Redirection.
+
+```text
+File:       H e l l o !
+Position:   0 1 2 3 4 5 6
+
+read 2 bytes  -> "He"   offset = 2
+read 3 bytes  -> "llo"  offset = 5
+```
+
+Med `lseek()` fra `<unistd.h>` kan vi flytte posisjonen uten å lese eller skrive data:
+
+```c
+off_t lseek(int fd, off_t offset, int whence);
+```
+
+| whence | Utgangspunkt |
+|---|---|
+| `SEEK_SET` | Starten av filen |
+| `SEEK_CUR` | Nåværende offset |
+| `SEEK_END` | Slutten av filen |
+
+Funksjonen returnerer ny offset eller `(off_t)-1` ved feil. `lseek(fd, 0, SEEK_SET)` flytter tilbake til starten. `lseek()` fungerer ikke på pipes. Med standard C kan vi bruke `fseek(file, offset, SEEK_SET)` og `ftell(file)`; `fseek()` returnerer 0 ved suksess og en verdi ulik 0 ved feil. På Linux kan `fseek`-posisjoner brukes som byte-offsets for vanlige filer, men standard C har ekstra begrensninger for text streams.
+
+## Closing and Removing Files {.semantic-numbered}
+
+`close(fd)` frigjør descriptoren og returnerer 0 ved suksess eller `-1` ved feil. `fclose(file)` lukker en stream og dens underliggende descriptor (for en vanlig filstream på Linux). Ikke bruk `close()` på en `FILE *` eller kall `close()` i tillegg til `fclose()` for samme descriptor. Etter lukking skal vi ikke bruke den gamle referansen igjen.
+
+`unlink(path)` fjerner et filnavn fra filesystemet, men er ikke det samme som å lukke filen. Hvis den siste hard linken fjernes mens filen fortsatt er åpen, kan programmet fortsette å bruke sin eksisterende descriptor. Filens storage frigjøres først når ingen referanser til filen gjenstår. `unlink()` returnerer 0 ved suksess eller `-1` ved feil. Standard C tilbyr også `remove(path)` fra `<stdio.h>`.
+
+```c
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+int main(void) {
+    int fd = open("temporary-demo.txt", O_WRONLY | O_CREAT | O_EXCL, 0600);
+    if (fd == -1) {
+        perror("open");
+        return EXIT_FAILURE;
+    }
+    int result = EXIT_SUCCESS;
+    if (unlink("temporary-demo.txt") == -1) {
+        perror("unlink");
+        result = EXIT_FAILURE;
+    }
+    if (close(fd) == -1) {
+        perror("close");
+        result = EXIT_FAILURE;
+    }
+    return result;
+}
+```
+
+Her oppretter vi en ny fil og fjerner navnet før descriptoren lukkes. Dette er trygt å prøve i en egen øvingsmappe fordi `O_EXCL` gjør at programmet feiler hvis navnet finnes fra før. På Linux skal man ikke blindt gjenta `close()` hvis den rapporterer en feil; descriptoren kan allerede ha blitt frigjort.
+
+## Buffering, Flushing and Durability {.semantic-numbered}
+
+Når vi skriver data til en fil finnes det flere nivåer med buffering. Standard C kan først lagre data i et stream buffer i user space. Kernel kan deretter akseptere dataene i sin page cache uten at de er fysisk skrevet til persistent storage ennå.
+
+```text
+fprintf(file, ...)
+        |
+        v
+libc stream buffer (user space)
+        | fflush(file) / fclose(file)
+        v
+Kernel page cache
+        | fsync(fd)
+        v
+Persistent storage
+```
+
+| Function | Hva den gjør | Garanterer ikke alene |
+|---|---|---|
+| `fflush(file)` | Sender buffered output videre fra libc | Durability på storage |
+| `write(fd, ...)` | Overfører bytes til kernel ved normal file I/O | At alle bytes ble skrevet eller er durable |
+| `fclose(file)` | Flusher og lukker stream | At data er durable |
+| `close(fd)` | Frigjør descriptoren | At data er durable |
+| `fsync(fd)` | Synkroniserer filens data og nødvendig metadata til storage | At en ny directory entry er durable |
+
+Hvis programmet bruker `write()`, finnes det ikke et libc stream buffer for de byte-overføringene. Da er `fflush(NULL)` ikke en erstatning for `fsync(fd)`. `fflush(NULL)` flusher åpne output streams, ikke kernelens page cache. I storage-øvingen er det derfor `fsync()` som er riktig funksjon for den ønskede disk-flushen. Dette er en presisering av den eldre labfasiten som bruker `fflush(NULL)`.
+
+Ved standard C stream I/O på Linux kan vi kombinere `fflush(file)` og `fsync(fileno(file))` hvis det er nødvendig å sikre durability før lukking. Da må `fflush()` lykkes før `fsync()` kalles; `fileno()` er en POSIX-funksjon. For en ny fil kan det i tillegg være nødvendig å synkronisere den inneholdende directory-en hvis filnavnet også må overleve et system crash. Dette er en praktisk presisering, ikke et krav om å implementere crash-safe filsystemer i C-guiden.
+
+Et kort komplett POSIX-eksempel:
+
+```c
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+int main(void) {
+    int fd = open("saved.txt", O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd == -1) {
+        perror("open");
+        return EXIT_FAILURE;
+    }
+    int result = EXIT_SUCCESS;
+    const char message[] = "OK\n";
+    ssize_t n = write(fd, message, sizeof(message) - 1);
+    if (n == -1) {
+        perror("write");
+        result = EXIT_FAILURE;
+    } else if ((size_t)n != sizeof(message) - 1) {
+        fprintf(stderr, "Incomplete write\n");
+        result = EXIT_FAILURE;
+    } else if (fsync(fd) == -1) {
+        perror("fsync");
+        result = EXIT_FAILURE;
+    }
+    if (close(fd) == -1) {
+        perror("close");
+        result = EXIT_FAILURE;
+    }
+    return result;
+}
+```
+
+Her velger vi å rapportere en eventuell partial write som feil for å holde eksempelet kort. For større buffere kan vi gjenbruke `write_all()` fra file-copy-eksempelet. En vellykket `fsync()` gir OS-ets synkroniseringsgaranti for filen; det er ikke en garanti mot all hardware failure.
+
+## Exam Relevance {.semantic-numbered}
+
+::: {.callout-important .semantic-exam title="Viktig til eksamen"}
+C Programming Exam Study Guide nevner både `open()`, `read()`, `write()`, `close()`, `fprintf()` og `printf()` eksplisitt. Eksamen 2024, oppgave 22 (10 poeng), tester det grunnleggende mønsteret med å opprette en fil og skrive en tallsekvens til den. Eksamen 2023, oppgave 20, tester hva en file descriptor er; det samme gjør Quiz 10, spørsmål 5.
+:::
+
+**Kunne selvstendig:** velge riktig API og headers, åpne filer med ønsket access mode, skrive formatert tekst, lese inn i et buffer, sjekke return values og lukke filen. Forstå forskjellen mellom antall bytes og C-string length, og kunne forklare hvorfor `read()` ikke automatisk nullterminerer.
+
+**Kunne lese og forstå:** partial I/O-loops, bitwise flags, file offsets, `lseek()`, `unlink()` og skillet mellom buffering i libc, kernel og persistent storage. Storage-øvingen om `fops.c` kombinerer disse konseptene med dynamisk allokering og timing av operasjoner. Vi trenger ikke memorere en full robust filkopi eller implementere filsystemets interne datastrukturer.
+
+For å slå opp syntaks og return values på Linux kan du bruke `man 3 fopen`, `man 3 fprintf`, `man 3 fread`, `man 2 open`, `man 2 read`, `man 2 write`, `man 2 lseek`, `man 2 close`, `man 2 unlink` og `man 2 fsync`.
+
+## Sources
+
+- `C Programming Exam Study Guide.rtf` – eksplisitte krav til C og I/O-funksjoner.
+- `pensum-idatt2202-clean.txt`: `03-programming-interface/02-input-output.qmd`, `10-file-systems/03-file-system-api.qmd`, `10-file-systems/16-storage-and-io-practical.qmd`, `Background/03-linux-unix/04-redirection-pipes.qmd`.
+- `kernel-exercises-2-1.pdf`, §§1 og 4 – `fopen()`, argumentvalidering og file I/O.
+- `storage-systems-exercises-1 (1).pdf`, §2 – `fops.c`, file operations og durability.
+- `lab-øvinger-idatt2202.pdf`, File system operations – eldre variant av storage-oppgaven.
+- `exam-h2023-solutions.pdf.pdf`, oppgave 20; `idatt2202-exam-h2024-solutions.pdf.pdf`, oppgave 22.
+- `Operativsystemer_alle_quizer_oppdatert.pdf`, Quiz 10, spørsmål 5.
+
+Eksemplene er egenproduserte demonstrasjoner basert på fagets API-er, ikke originale eksamensbesvarelser. Returverdier, defensive I/O-mønstre og enkelte portabilitetspresiseringer er supplerende C/POSIX-kunnskap. Kodeeksemplene bruker vanlige Linux-filer; pipes, process inheritance og memory-mapped files behandles i senere kapitler.

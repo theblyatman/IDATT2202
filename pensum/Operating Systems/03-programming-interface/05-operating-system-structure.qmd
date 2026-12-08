@@ -1,0 +1,562 @@
+---
+title: "Operating System Structure"
+toc-depth: 3
+---
+
+## Operating System Structure {.semantic-numbered}
+
+Et operating system består av mange components:
+
+```text
+Process Management
+Memory Management
+File System
+Networking
+Device Drivers
+Synchronization
+...
+```
+
+Disse components må samarbeide tett.
+
+Det sentrale spørsmålet i denne delen er derfor:
+
+> **Hvor skal operating-system functionality faktisk kjøre?**
+
+Vi har allerede sett at functionality kan ligge både i kernel og i user space.
+
+```text
+OS Functionality
+      │
+      ├── Kernel
+      │
+      └── User Space
+```
+
+Hvordan vi fordeler functionality påvirker blant annet:
+
+```text
+Performance
+Isolation
+Reliability
+Flexibility
+```
+
+Dette leder til to viktige operating-system architectures `Monolithic Kernel` vs `Microkernel`
+
+---
+
+## The OS Structure Problem {.semantic-numbered}
+
+Mange OS-components er avhengige av hverandre.
+
+For eksempel:
+
+```text
+File System
+    ├── Memory Management
+    ├── Synchronization
+    └── Disk Driver
+
+Network Stack
+    └── Network Driver
+```
+
+Vi kan derfor tenke oss to hovedretninger vi kan ta ved valg av arkitektur
+
+![Process Abstraction](images/OS-structure.png){#fig-process-abstraction width=95% fig-align="center"}
+
+### Centralize Functionality
+
+Legg mye functionality inne i kernel. Dette gjør communication mellom components `enkel og rask`:
+
+```text
+Kernel Part A
+      │
+ direct call
+      ▼
+Kernel Part B
+```
+
+Men components kjører da med høye privileges enn de trenger og har mindre isolation fra hverandre.
+
+> Principle of least privilege?
+
+---
+
+### Separate functionality
+
+Flytt mer functionality til isolerte user-level processes:
+
+```text
+Service A     Service B     Service C
+    │             │             │
+    └─────────────┼─────────────┘
+                  │
+                 IPC
+                  ▼
+                Kernel
+```
+
+Dette gir bedre `isolation og modularity`. Men communication `blir treigere`.
+
+---
+
+## Monolithic Kernels {.semantic-numbered}
+
+I en **monolithic kernel** ligger mesteparten av operating-system functionality inne i kernel address space.
+
+![Process Abstraction](images/Monolithic%20Kernel.png){#fig-monolithic-kernel width=95% fig-align="center"}
+
+Kernel components `kan kommunisere direkte med hverandre`.
+
+```text
+File System
+     │
+     │ function call
+     ▼
+Disk Driver
+```
+
+Dette gir: `low overhead` og `good performance`
+
+Men alle disse components kjører med kernel privileges.
+
+```text
+Bug in Kernel Component
+          ↓
+Kernel Memory Corrupted
+          ↓
+Other Components Affected
+          ↓
+System May Fail :(
+```
+
+Dette er annerledes fra vanlige user processes:
+
+```text
+Bug in User Process
+       ↓
+Process crashes
+       ↓
+Other processes remain isolated :)
+```
+
+`Monolithic architecture` gir dermed:
+
+```text
+Performance ↑
+Integration ↑
+```
+men 
+```text
+Isolation ↓
+Failure impact ↑
+```
+
+::: {.callout-note .semantic-information}
+## Monolithic betyr ikke at alt ligger i kernel
+
+Et monolithic operating system kan fortsatt ha mye functionality i user space:
+
+```text
+Shell
+System Utilities
+Libraries
+Applications
+```
+
+Begrepet beskriver først og fremst hvordan **kernel functionality** er organisert.
+:::
+
+---
+
+### Hardware Abstraction Layer
+
+En monolithic kernel skal gjerne kunne kjøre på flere hardware platforms.
+
+Problemet er at hardware varierer (x86/ARM) som gir:
+
+* different interrupt controllers
+* different timers
+* different memory systems
+
+
+`Hardware Abstraction Layer` - Vi ønsker ikke at hardware-specific code skal være spredd gjennom hele kernel. 
+HAL gir resten av kernel et standard interface til low-level hardware operations. 
+Eksempler; interrupt handling; hardware timers; context switching; system-call / trap mechanisms.
+Kernel component trenger dermed ikke vite nøyaktig hvilken processor eller machine den kjører på.
+Hovedfordelen er **portability**:
+
+![Process Abstraction](images/HAL.png){#fig-hal width=75% fig-align="center"}
+
+---
+
+### Dynamically Loadable Device Drivers
+
+CPU architectures er relativt få. Antallet devices som kan kobles inn er derimot enormt. 
+Det er upraktisk å bygge device-specific logic direkte inn i resten av kernel.
+
+Derfor bruker operating systemet **device drivers**. Det gjør at vi trenger ikke bygge en helt ny kernel for hver hardware configuration.
+
+```text
+Kernel
+   │
+   │ standard driver interface
+   ▼
+Device Driver
+   │
+   │ device-specific commands
+   ▼
+Hardware Device
+```
+
+Ansvarsfordelingen blir:
+
+```text
+Kernel
+→ knows the driver interface
+
+Driver
+→ knows the specific hardware
+```
+
+Moderne systems kan ofte laste inn drivers etter at kernel allerede har startet.
+
+```text
+Kernel boots
+     ↓
+Detect device
+     ↓
+Find correct driver
+     ↓
+Load driver
+     ↓
+Device becomes available
+```
+
+Dette kalles en **dynamically loadable device driver**.
+
+Det gjør kernel mer extensible:
+
+```text
+Same Kernel
+   │
+   ├── Driver A → Device A
+   ├── Driver B → Device B
+   └── Driver C → Device C
+```
+
+---
+
+### Driver Reliability and Isolation
+
+Device drivers skaper samtidig et viktig problem. En traditional driver kjører ofte som kernel code, 
+dermed kan en alvorlig driver bug påvirke hele systemet.
+
+```text
+Buggy Kernel Driver
+        ↓
+corrupt kernel memory
+        ↓
+damage unrelated components
+        ↓
+system crash / data corruption
+```
+
+Vi får en tradeoff:
+
+```text
+Kernel Driver
+     ├── fast access to kernel/hardware
+     │
+     └── failure can affect whole system
+```
+
+En mulig løsning er å isolere driveren som en user-level process:
+
+```text
+USER SPACE
+
+Device Driver
+     │
+     │ controlled access
+     ▼
+────────────────────
+       KERNEL
+────────────────────
+     │
+     ▼
+ Hardware
+```
+
+Da får driveren vanlig process isolation:
+
+```text
+Buggy User-Level Driver
+          ↓
+Driver Process Crashes
+          ↓
+Kernel remains protected
+```
+
+Dette kan gi bedre reliability.
+
+Men vi må da oftere krysse grensen mellom `user mode <-> kernel mode` som kan gi mer overhead.
+
+---
+
+## Microkernels {.semantic-numbered}
+
+En **microkernel** flytter mye operating-system functionality ut av kernel.
+
+Designfilosofien er:
+
+> **What can be at user level, should be.**
+
+Istedenfor å ha en stor kernel, så outsourcer man oppgaver til user-space.
+
+![Process Abstraction](images/MicroKernel.png){#fig-micro-kernel width=95% fig-align="center"}
+
+---
+
+### OS Services as User-Level Servers
+
+I en microkernel kan file systemet være en egen user-level server.
+
+```text
+Application
+     │
+   request
+     ▼
+Microkernel
+     │
+     │ IPC
+     ▼
+File Server
+```
+
+Serveren utfører operationen og sender et reply:
+
+```text
+Application
+     │
+     │ request
+     ▼
+File Server
+     │
+     │ reply
+     ▼
+Application
+```
+`Dette er akkurat client-server-modellen fra IPC`. Forskjellen er bare at serveren nå tilbyr **operating-system functionality**.
+
+Dermed får vi:
+
+```text
+Client–Server IPC
+        ↓
+OS Service as Server
+        ↓
+Microkernel Architecture
+```
+
+---
+
+### Transparent Service Location
+
+Application trenger ikke nødvendigvis vite **hvor** service-en er implementert. Den kan bruke et stabilt interface:
+
+```text
+Application
+     │
+     ▼
+   Library
+     │
+ ┌───┴───────────────┐
+ ▼                   ▼
+System Call           IPC
+ ▼                   ▼
+Kernel Service    User-Level Server
+```
+
+Application kan dermed konseptuelt se:
+
+```text
+Application
+     ↓
+Stable Interface
+     ↓
+OS Service
+```
+
+mens implementationen under interface-et kan endres.
+
+Dette kobler tilbake til **thin waist** fra starten av Chapter 3:
+
+> Interface-et kan være stabilt selv om implementationen under endres.
+
+---
+
+### Benefits and Costs
+
+Microkernel architecture gir flere fordeler, men også en viktig kostnad.
+
+#### Isolation and Reliability
+
+I en monolithic kernel kan `én alvorlig bug påvirke resten av kernel`.
+
+I en `microkernel`:
+
+```text
+File Server     Network Server     Driver
+     │                │              │
+ separate           separate       separate
+ process            process        process
+```
+
+Hvis én service krasjer:
+
+```text
+Service Crash
+     ↓
+Service Process Fails
+     ↓
+Other services remain isolated
+```
+
+Dette kan gi bedre **reliability**.
+
+---
+
+#### Modularity
+
+User-level services kan også lettere:
+
+```text
+be developed separately
+be debugged separately
+be replaced separately
+be restarted separately
+```
+
+Dermed:
+
+```text
+Microkernel
+     │
+     ├── isolation
+     ├── modularity
+     ├── easier debugging
+     └── potentially better reliability
+```
+
+---
+
+#### Performance Cost
+
+Problemet er communication. I en monolithic kernel:
+
+```text
+Kernel Module A
+      │
+ direct function call
+      ▼
+Kernel Module B
+```
+
+Dette er relativt billig. I en microkernel:
+
+```text
+Application
+     │
+     ▼
+Microkernel
+     │
+     │ IPC
+     ▼
+Server Process
+     │
+     ▼
+Microkernel
+     │
+     ▼
+Application
+```
+
+Dette kan innebære mer overhead:
+
+```text
+IPC
++
+mode transfers
++
+context switches
++
+data copying
+```
+
+Microkernel gir altså ikke «gratis» reliability.
+
+Isolation koster communication.
+
+---
+
+## Monolithic vs. Microkernel {.semantic-numbered}
+
+De to architectures løser det samme spørsmålet på forskjellige måter:
+
+> Hvor bør operating-system functionality ligge?
+
+| | **Monolithic Kernel** | **Microkernel** |
+|---|---|---|
+| OS services | Mostly kernel space | Many in user space |
+| Communication | Direct function calls | IPC |
+| Privileged code | More | Less |
+| Isolation | Lower | Higher |
+| Modularity | More tightly integrated | More separated |
+| Failure impact | Kernel component may affect whole system | Service failures can be isolated |
+| Communication overhead | Lower | Higher |
+
+
+
+### Hybrid Systems
+
+I praksis trenger ikke operating systems velge enten helt monolithic eller helt microkernel.
+
+Mange systems bruker en **hybrid approach**.
+
+```text
+Operating System
+       │
+       ├── performance-critical functionality
+       │             ↓
+       │           Kernel
+       │
+       └── functionality that benefits from isolation
+                     ↓
+                  User Space
+```
+
+Konseptuelt:
+
+```text
+Monolithic ←──── Hybrid ────→ Microkernel
+
+more kernel                 more user-space
+functionality               services
+```
+
+En hybrid architecture forsøker å velge plassering ut fra behovet til den enkelte service.
+
+Dette bringer oss tilbake til spørsmålet fra starten av Chapter 3:
+
+```text
+Where should functionality live?
+```
+
+Svaret er:
+
+> Det avhenger av `tradeoffen` mellom blant annet `performance, flexibility, reliability og isolation`.
+
+---

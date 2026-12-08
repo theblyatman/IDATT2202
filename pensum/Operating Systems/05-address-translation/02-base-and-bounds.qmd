@@ -1,0 +1,871 @@
+---
+title: "Base and Bounds"
+---
+
+## From Address Translation to Base and Bounds {.semantic-numbered}
+
+I `Address Translation Concept` etablerte vi følgende abstraction:
+
+```text
+Virtual Address
+      │
+      ▼
+Address Translation
+      │
+      ▼
+Physical Address
+```
+
+Vi behandlet foreløpig `Address Translation` som en **black box**.
+
+Vi visste altså:
+
+```text
+Input
+  ↓
+Virtual Address
+
+[Translation]
+  
+Output
+  ↓
+Physical Address
+```
+
+men ikke hvordan selve translation-mekanismen kunne implementeres???
+
+Chapter 8 går nå fra abstraction til den **enkleste hardware-implementasjonen** av address translation: `Base and Bounds`.
+
+Hovedideen er at hver process får en `sammenhengende region i physical memory`. Processen trenger ikke vite `hvor denne regionen faktisk ligger`.Fra processens perspektiv kan address space starte på 0, mens processen i physical memory kan ligge et helt annet sted::
+
+```text
+Virtual Address 0: (Physical Address 10000)
+```
+
+Hardware kobler de to sammen.
+
+```text
+Process View                    Physical Memory
+
+Virtual Address 0      ──────→  Base
+Virtual Address 1      ──────→  Base + 1
+Virtual Address 2      ──────→  Base + 2
+       ...                         ...
+```
+
+Dette gjøres ved hjelp av to values:
+
+- `Base`
+- `Bound`
+
+---
+
+## The Base and Bound Registers {.semantic-numbered}
+
+`Base and Bounds` - bruker to registers for å beskrive memory-regionen til en process:
+
+| Register | Purpose |
+|---|---|
+| `Base` | Start-addressen til processens region i physical memory |
+| `Bound` | Hvor stor virtual memory-region processen har lov til å adressere |
+
+Konseptuelt:
+
+```text
+Virtual Address Space
+
+Base
+│ ^
+│ Process memory
+│ v
+Bound
+```
+
+kan være plassert slik i physical memory:
+
+![Process Abstraction](images/BaseAndBoundAddresses.png){#fig-process-abstraction width=75% fig-align="center"}
+
+`Base` - forteller altså hvor starter denne processen i physical memory?
+
+`Bound` - forteller altså hvor langt får processen adressere fra virtual address 0?
+
+For eksempel:
+
+```text
+Base  = 10000
+Bound = 4000
+```
+
+betyr konseptuelt:
+
+```text
+Virtual Address Space
+
+0 ─────────────────── 3999
+           │
+           │ translation
+           ▼
+
+Physical Memory
+
+10000 ─────────────── 13999
+```
+
+Processen kan fortsatt tenke at dens memory starter på `0`. 
+
+`Hardware håndterer` forskjellen mellom processens virtual addresses og de faktiske physical addresses.
+
+---
+
+## Translating a Virtual Address {.semantic-numbered}
+
+Selve translationen i base-and-bounds er svært enkel.
+
+Hvis virtual address er gyldig:
+
+```text
+Physical Address = Base + Virtual Address
+```
+
+Men før hardware gjør dette må addressen sjekkes mot `Bound`.
+
+```text
+Virtual Address < Bound ?
+```
+
+Full mekanisme:
+
+![Process Abstraction](images/BaseAndBoundMekanisme.png){#fig-base-and-bound-mekanisme width=75% fig-align="center"}
+
+Vi kan skrive mekanismen som:
+Der:
+
+```text
+VA = Virtual Address
+PA = Physical Address
+
+if VA < Bound:
+    PA = Base + VA
+else:
+    invalid memory access
+```
+
+
+
+### Example — Valid Address
+
+Anta:
+
+```text
+Base  = 4000
+Bound = 1000
+```
+
+Processen prøver å bruke:
+
+```text
+Virtual Address = 250
+```
+
+Først sjekker hardware:
+
+```text
+250 < 1000
+```
+
+`Dette er gyldig.`
+
+Deretter utføres translation:
+
+```text
+Physical Address = Base + Virtual Address
+                 = 4000 + 250
+                 = 4250
+```
+
+
+Processen bruker altså 0x250, mens memory-systemet mottar 0x4250:
+
+---
+
+### Example — Invalid Address
+
+Samme process:
+
+```text
+Base  = 4000
+Bound = 1000
+```
+
+prøver nå:
+
+```text
+Virtual Address = 1200
+```
+
+Hardware sjekker:
+
+```text
+1200 < 1000
+```
+
+`Dette er false.`
+
+Dermed skal translation **ikke** gjennomføres.
+
+Dette er protection-delen av `base and bounds`.
+
+---
+
+## Memory Protection with Bounds {.semantic-numbered}
+
+Hvis systemet bare hadde hatt `Base`, kunne processen i prinsippet generert stadig større virtual addresses:
+
+```text
+Base + 0
+Base + 100
+Base + 1000
+Base + 100000
+```
+
+og dermed potensielt nådd physical memory som tilhørte andre processes eller kernel.
+
+`Bound` setter derfor en grense på hvilke virtual addresses processen har lov til å bruke.
+
+```text
+Process Virtual Address Space
+
+0
+│
+│        VALID
+│
+Bound
+│
+│        INVALID
+│
+▼
+```
+
+Hardware kan dermed håndheve: `0 <= Virtual Address < Bound`
+
+Konseptuelt:
+
+```text
+Process A
+
+VA inside A's range
+        │
+        ▼
+     allowed
+
+VA outside A's range
+        │
+        ▼
+     exception
+```
+
+Dette betyr at base-and-bounds faktisk gir `process isolation`.
+
+```text
+Process A
+   ├── own memory         → accessible
+   │
+   └── outside its region → inaccessible
+```
+
+Processen får altså **ikke** direkte velge arbitrary physical addresses.
+
+Den får bare generere virtual addresses innenfor sitt `eget allowed range.`
+
+---
+
+## Base and Bounds per Process {.semantic-numbered}
+
+Base og bound er forskjellig for forskjellige processes.
+
+Anta at vi har:
+
+```text
+Process A
+   ├── Base  = 10000
+   └── Bound = 4000
+
+Process B
+   ├── Base  = 30000
+   └── Bound = 6000
+```
+
+Begge processes kan bruke samme virtual address 10, 100, 1000..., men `translationen` blir forskjellig.
+
+
+
+```text
+For Process A:
+
+PA = Base + VA
+   = 10000 + 100
+   = 10100
+
+
+For Process B:
+
+PA = Base + VA
+   = 30000 + 100
+   = 30100
+```
+
+Dermed får vi:
+
+```text
+Process A                         Process B
+
+VA 100                            VA 100
+  │                                 │
+  ▼                                 ▼
+Base A = 10000                    Base B = 30000
+  │                                 │
+  ▼                                 ▼
+PA 10100                          PA 30100
+```
+
+Dette kobler direkte tilbake til process abstraction:
+
+> **Samme virtual address i forskjellige processes trenger ikke representere samme physical memory.**
+
+---
+
+## Context Switching {.semantic-numbered}
+
+CPU-en kjører ikke bare én process.
+
+Når operating system gjør en `context switch`, bytter CPU-en fra én process til en annen.
+
+```text
+Process A --(context switch)--> Process B
+```
+
+Men Process A og Process B har forskjellige base/bound-values.
+
+Eksempel:
+
+```text
+Process A (Base: 10000, Bound: 4000)
+Process B (Base: 30000, Bound: 6000)
+```
+
+Når A kjører må translation hardware bruke A sine values:
+
+```text
+CPU
+
+Base  = 10000
+Bound = 4000
+```
+
+Når kernel context-switcher til B må translation state endres:
+
+```text
+Process A running
+
+Base  = A_base
+Bound = A_bound
+-----------------
+        │
+        ▼
+  Context Switch
+(Kernel saves A state)
+(Kernel restores B state)
+        │
+        ▼
+----------------
+Process B running
+
+Base  = B_base
+Bound = B_bound
+```
+
+Base og bound er derfor en del av den p`rocess-specific state` som operating system må holde styr på.
+
+Dette kobler `memory management` direkte til det vi tidligere så om context switching:
+
+```text
+Process State
+ ├── Program Counter
+ ├── CPU Registers
+ ├── Stack Pointer
+ ├── Other CPU State
+ │
+ └── Address Translation State
+       ├── Base
+       └── Bound
+```
+
+Hardware bruker values for **processen som kjører akkurat nå**.
+
+> Kernel sørger for at riktige values er installert når execution skifter process.
+
+---
+
+## Why Base and Bounds Is Useful {.semantic-numbered}
+
+Base-and-bounds er attraktivt fordi mekanismen er både `simple` og `fast`.
+
+Hvert normalt memory access trenger i prinsippet bare:
+
+```text
+1. Compare VA with Bound
+2. Add Base to VA
+```
+
+```text
+Virtual Address
+      ├── compare -> Bound
+      │
+      └── add Base -> Physical Address
+```
+
+Dette krever svært liten translation state (kun Base og Bound) og gjør translation billig.:
+
+### No Relocating Loader Required
+
+I forrige QMD så vi at tidlige systems kunne bruke en `relocating loader`.
+
+Problemet var:
+
+```text
+Program contains addresses
+        │
+        ▼
+Program loaded somewhere else
+        │
+        ▼
+Addresses need adjustment !!!
+```
+
+Med `base-and-bounds` trenger programmet ikke å endre alle addresses avhengig av hvor processen plasseres.
+
+Programmet kan alltid bruke Virtual Addresses [0,1,2,3,4...], mens hardware automatisk gjør:
+
+```text
+Physical Address = Base + Virtual Address
+```
+
+Hvis processen flyttes:
+
+```text
+Base = 10000
+     │
+     ▼
+Base = 50000
+```
+
+kan programmet fortsatt bruke de samme virtual addresses. Bare `Base` må endres.
+
+Dette er en viktig fordel med runtime hardware translation.
+
+---
+
+## Limitations of Base and Bounds {.semantic-numbered}
+
+Base-and-bounds er enkel og rask, men modellen behandler hele processens memory som **én stor region**.
+
+```text
+Process
+
+┌──────────────────────┐
+│ Code                 │
+│ Data                 │
+│ Heap                 │
+│                      │
+│ Stack                │
+└──────────────────────┘
+```
+
+Hardware kjenner i praksis bare:
+
+```text
+Start  = Base
+Length = Bound
+```
+
+Dette gir flere problemer.
+
+---
+
+### Coarse-Grained Protection
+
+Base-and-bounds kan beskytte én process fra andre processes:
+
+```text
+Process A
+   X
+Process B
+```
+
+men protection fungerer på nivået til **hele processen**.
+
+Hardware kan avgjøre:
+
+```text
+Inside process memory
+→ allowed
+
+Outside process memory
+→ denied
+```
+
+men kan ikke enkelt gi forskjellige regions i processen forskjellige permissions.
+
+Tenk på:
+
+```text
+Process Address Space
+
+┌──────────────────────┐
+│ Stack                │
+├──────────────────────┤
+│ Heap                 │
+├──────────────────────┤
+│ Data                 │
+├──────────────────────┤
+│ Code                 │
+└──────────────────────┘
+```
+
+Vi ønsker for eksempel:
+
+```text
+Code
+→ readable
+→ executable
+→ NOT writable
+
+Data
+→ readable
+→ writable
+```
+
+Men med bare ett base/bound-par har hardware ikke separate protection rules for hver region.
+
+En buggy process kan derfor være innenfor sitt lovlige overall address range, `men fortsatt skrive over sin egen code.`
+
+```text
+Valid Process Address
+        │
+        ▼
+Inside Bound
+        │
+        ▼
+Allowed by Base/Bounds
+
+even tho the address belongs to Code
+```
+
+Base-and-bounds gir altså:
+
+```text
+Process-level protection
+```
+
+men ikke:
+
+```text
+Fine-grained protection between process regions
+```
+
+Med andre ord, beskytter fra trusler fra utsiden, men ikke fra trusler fra innsiden
+
+---
+
+### Contiguous Physical Memory
+
+Et større problem er at hele processen må ligge i **én contiguous physical memory region**.
+
+```text
+Physical Memory
+
+┌──────────────────────┐
+│ Other Memory         │
+├──────────────────────┤
+│                      │ ← Base
+│ Process              │
+│                      │
+│                      │ ← Base + Bound
+├──────────────────────┤
+│ Other Memory         │
+└──────────────────────┘
+```
+
+Vi kan altså ikke enkelt plassere processens forskjellige regions separat:
+
+```text
+Code  ─────────→ Physical Region A
+
+Heap  ─────────→ Physical Region F
+
+Stack ─────────→ Physical Region C
+```
+
+Med base-and-bounds må modellen i stedet være:
+
+```text
+Code
+Data
+Heap
+Stack
+  │
+  │ all together
+  ▼
+One Contiguous Physical Region
+```
+
+Dette reduserer operating systemets `fleksibilitet` betydelig.
+
+---
+
+### Dynamic Memory Regions
+
+Process memory er ikke nødvendigvis statisk.
+
+Spesielt:
+
+```text
+Heap
+Thread Stacks
+Memory-Mapped Files
+```
+
+kan vokse eller endre størrelse mens programmet kjører.
+
+Tenk på to processes som ligger ved siden av hverandre:
+
+```text
+Physical Memory
+
+┌──────────────────────┐
+│ Process A            │
+│                      │
+│ Heap ↓ wants growth  │
+├──────────────────────┤
+│ Process B            │
+│                      │
+└──────────────────────┘
+```
+
+Hvis Process A trenger mer memory:
+
+```text
+Process A
+   │
+   │ wants to grow
+   ▼
+Process B
+```
+
+ligger Process B allerede i veien.
+
+Operating system kan dermed ikke bare utvide A sin contiguous region.
+
+Dette gjør dynamically growing regions vanskelige å håndtere.
+
+En moderne process kan i tillegg ha flere independent thread stacks:
+
+```text
+Process
+ ├── Heap
+ ├── Thread 1 Stack
+ ├── Thread 2 Stack
+ ├── Thread 3 Stack
+ └── Memory-Mapped Regions
+```
+
+Å kreve at alt dette alltid skal passe inn i én enkel contiguous physical region er svært begrensende og urealistisk.
+
+---
+
+### Memory Sharing
+
+I `01-address-translation-concept` så vi at vi ofte ønsker:
+
+```text
+Process A                         Process B
+
+Private Memory                   Private Memory
+       │                              │
+       └────────┐          ┌──────────┘
+                ▼          ▼
+                  Shared
+                  Memory
+```
+
+Et vanlig eksempel er shared code:
+
+```text
+Process A             Process B
+
+Private Data A        Private Data B
+Private Stack A       Private Stack B
+       │                    │
+       └──── Shared Code ────┘
+```
+
+Med ett base/bound-par per process er dette vanskelig.
+
+Base/bounds beskriver hele process memory som én contiguous region:
+
+```text
+Process A
+Base A → [ entire A region ]
+
+Process B
+Base B → [ entire B region ]
+```
+
+Det finnes ikke en separat translation entry som kan si:
+
+```text
+A's Code
+      \
+       → same physical region
+      /
+B's Code
+```
+
+> Vi trenger derfor en mer fine-grained translation mechanism dersom **noen** memory regions skal deles mens andre holdes private.
+
+---
+
+### Memory Fragmentation
+
+Kravet om contiguous memory skaper også problemer med `fragmentation`.
+
+Etter at processes har blitt startet og avsluttet kan physical memory for eksempel se slik ut:
+
+```text
+Physical Memory
+
+┌──────────────────────┐
+│ Process A            │
+├──────────────────────┤
+│ Free                 │
+├──────────────────────┤
+│ Process C            │
+├──────────────────────┤
+│ Free                 │
+├──────────────────────┤
+│ Process E            │
+├──────────────────────┤
+│ Free                 │
+└──────────────────────┘
+```
+
+Det kan totalt finnes mye free memory:
+
+```text
+Free + Free + Free
+→ enough memory in total
+```
+
+men de ledige områdene er separert.
+
+Hvis en ny process krever én stor contiguous region:
+
+```text
+New Process
+────────────
+requires 8 MB contiguous
+```
+
+kan allocation feile selv om:
+
+```text
+Total Free Memory > 8 MB
+```
+
+fordi `ingen enkelt free region er stor nok`.
+
+```text
+Enough total memory ≠ Enough contiguous memory
+```
+
+Dette er `external fragmentation`. Fragmentation er derfor en direkte konsekvens av at base-and-bounds krever store contiguous physical regions.
+
+---
+
+## From Base and Bounds to Segmentation {.semantic-numbered}
+
+Base-and-bounds løser flere viktige problemer:
+
+```text
+Virtual to Physical - Translation
+Process Isolation - From the outside
+Flexible Process Starting Address - Base
+Fast Runtime Translation - Low overhead + change Base
+```
+
+men hele process memory behandles fortsatt som `én enhet`. 
+Problemet er at processens memory egentlig består av flere **logisk forskjellige regions**:
+Disse regions har forskjellige `behov`.
+
+For eksempel:
+
+```text
+Code
+→ should not normally be writable
+
+Heap
+→ must be writable
+→ may grow
+
+Stack
+→ must be writable
+→ may grow
+
+Shared Code
+→ could be mapped into multiple processes
+```
+
+Dette leder til et naturlig spørsmål:
+
+> **Hva om hver memory region hadde sitt eget base/bound-par?**
+
+I stedet for:
+
+```text
+Process
+
+1 × Base
+1 × Bound
+```
+
+kan vi ha:
+
+```text
+Process
+
+Code
+ ├── Base
+ └── Bound
+
+Data
+ ├── Base
+ └── Bound
+
+Heap
+ ├── Base
+ └── Bound
+
+Stack
+ ├── Base
+ └── Bound
+```
+
+Da trenger ikke hele processen lenger beskrives av én enkelt contiguous mapping.
+
+Dette er grunnideen bak:
+
+```text
+Segmentation
+```
+
+---

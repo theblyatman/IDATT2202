@@ -1,0 +1,276 @@
+---
+title: "Memory Hierarchy"
+toc-depth: 3
+---
+
+## From Cache Concept to Memory Hierarchy {.semantic-numbered}
+
+I `Cache Concept` lærte vi hvordan en `cache` kan redusere memory-access latency ved å lagre **kopier av data som sannsynligvis brukes igjen**. 
+
+En `cache hit` er raskere enn å hente data fra et tregere nivå, mens en `cache miss` krever at requesten sendes videre.
+
+Men det leder til et nytt spørsmål:
+
+> **Hvorfor bygger vi ikke bare én enorm og ekstremt rask cache som kan lagre all data?**
+
+Problemet er at **hastighet, kapasitet og kostnad må balanseres**.
+
+- En liten cache svært nær CPU kan være rask, men den kan ikke romme all data et program trenger. 
+- Større memory og storage gir mer kapasitet, men har vanligvis høyere access latency.
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+Løsningen er en `Memory Hierarchy` — flere nivåer der raske, små caches beholder kopier av data fra større og tregere nivåer.
+:::
+
+![Address Translation](images/MemoryHierarchy.png){#fig-process-abstraction width=95% fig-align="center"}
+
+Et miss i CPU-cache betyr `normalt at data må søkes på et lavere nivå`, ikke `automatisk at kernel må hente noe fra disk`.
+
+---
+
+## The Speed, Size and Cost Tradeoff {.semantic-numbered}
+
+### Speed vs. Capacity vs. Cost
+
+Det finnes en grunnleggende `tradeoff` mellom:
+
+- `speed`
+- `size`
+- `cost per byte`
+
+```text
+Higher Levels
+─────────────
+Faster
+Smaller
+More expensive per byte
+
+
+Lower Levels
+─────────────
+Slower
+Larger
+Cheaper per byte
+```
+
+`L1 Cache` - ligger tett på CPU og kan levere data med svært lav latency, men har begrenset kapasitet. 
+
+`DRAM` - kan romme langt mer data, men krever mer tid per access. 
+
+`Storage` - gir enda større kapasitet, på bekostning av høyere latency.
+
+---
+
+### Understanding Hit Cost and Cache Size
+
+`Hit Cost` — Tiden det tar å få tilgang til data når de finnes på det aktuelle cache-/storage-nivået.
+
+`Size` — Hvor stor datamengde nivået kan lagre.
+
+Følgende er **illustrative størrelser og tilgangstider** fra hierarchy-modellen:
+
+---
+
+| Cache / Storage Level | Hit Cost | Size |
+|---|---:|---:|
+| 1st level cache / 1st level TLB | 1 ns | 64 KB |
+| 2nd level cache / 2nd level TLB | 4 ns | 256 KB |
+| 3rd level cache | 12 ns | 2 MB |
+| Main memory (DRAM) | 100 ns | 10 GB |
+| Data center memory (DRAM) | 100 µs | 100 TB |
+| Local non-volatile memory | 100 µs | 100 GB |
+| Local disk | 10 ms | 1 TB |
+| Data center disk | 10 ms | 100 PB |
+| Remote data center disk | 200 ms | 1 XB |
+
+---
+
+Tabellen viser et kraftig sprang i både **latency** og **capacity** når vi beveger oss nedover i hierarkiet. 
+
+Merk at L1/L2 cache og L1/L2 TLB er gruppert på samme rad for å vise tilsvarende hastighetsnivåer. (`En TLB lagrer translations, ikke vanlige cache blocks, og størrelsen i raden må ikke tolkes som en faktisk TLB-kapasitet.`)
+
+> **Viktig:** En `cache miss` ved ett nivå gjør at vi må bruke et tregere nivå, og kostnaden kan derfor bli betydelig større enn ved en hit. Tabellen er en sammenligning av nivåene, ikke en nøyaktig oppskrift for å summere latency i alle systemer.
+
+---
+
+## Levels of the Memory Hierarchy {.semantic-numbered}
+
+### Processor Caches — L1, L2 and L3
+
+CPU bruker vanligvis flere nivåer med hardware caches for å redusere tiden det tar å hente `instructions` og `data` fra RAM.
+
+`L1 Cache` — Den minste og raskeste av de vanlige data-/instruction-cache-nivåene, plassert svært nær CPU core. L1 er ofte delt i `instruction cache` og `data cache`.
+
+`L2 Cache` — Større og normalt langsommere enn L1. Den kan levere blocks som mangler i L1 uten at CPU trenger å gå helt til RAM.
+
+`L3 Cache` — Enda større og langsommere enn L2. På mange multi-core processors er L3 **shared mellom flere cores**.
+
+![Address Translation](images/ProcessorCaches.png){#fig-processor-caches width=95% fig-align="center"}
+
+Dette er en **representativ organisering**, ikke et krav til alle CPU-er. For eksempel en Intel i7 har `per-core L2 Cache`, mens `L3 Cache` er shared.
+
+Ved en read kan CPU oppleve følgende:
+
+```text
+L1 HIT  → Return Data
+L1 MISS → Check L2
+L2 MISS → Check L3
+L3 MISS → Fetch from DRAM
+```
+
+Målet er at `flest mulig accesses fullføres på de raske nivåene`, slik at CPU sjelden må vente på de tregere nivåene.
+
+### Multi-Level TLBs
+
+`TLB (Translation Lookaside Buffer)` er en annen type cache enn de vanlige processor caches.
+
+```text
+TLB Cache       → Virtual-to-Physical Translations
+L1 / L2 / L3    → Instructions and Data
+```
+
+TLB kan også organiseres i flere nivåer:
+
+```text
+Virtual Page Number (VPN)
+           │
+           ▼
+         L1 TLB
+           │ miss
+           ▼
+         L2 TLB
+           │ miss
+           ▼
+      Page Table Walk
+```
+
+En liten `L1 TLB` gir svært rask tilgang til nylige translations. En større `L2 TLB` kan redusere antallet kostbare `page table walks` når en translation mangler i L1.
+
+**TLB-nivåene er ikke ekstra datalagringsnivåer mellom L1 Cache og RAM.** De støtter address translation, mens vanlige CPU caches reduserer kostnaden ved å hente selve dataen.
+
+### Main Memory (DRAM)
+
+`Main Memory (DRAM)` — Det store arbeidsminnet som holder programkode og data som er tilgjengelige for kjørende prosesser.
+
+Fra CPU-ens perspektiv er DRAM `nivået som hardware caches forsøker å unngå unødvendig tilgang til` (CPU → L1 / L2 / L3 → DRAM)
+
+Fra operativsystemets perspektiv kan `DRAM selv fungere som en cache for data som finnes på disk`. 
+Når en fil leses inn, kan relevante deler beholdes i RAM slik at senere accesses slipper å hente dem fra storage på nytt.
+
+```text
+CPU Cache → caches data from DRAM
+DRAM      → can cache data from Disk
+```
+
+Dermed er `cache` ikke nødvendigvis en bestemt hardware-komponent. 
+
+### Data Center Memory and Cooperative Caching
+
+Cache-prinsippet kan også brukes **mellom forskjellige maskiner**.
+
+`Data Center Memory` — DRAM på andre servere i samme datasenter, tilgjengelig over et raskt lokalt nettverk.
+
+Hvis data mangler lokalt, kan det i enkelte systemer være raskere å hente dem fra en annen servers RAM enn å hente dem fra disk.
+
+`Cooperative Caching` — Flere maskiner samarbeider om å lagre og finne cached data, slik at de kan utnytte den samlede minnekapasiteten i datasenteret.
+
+```text
+       Server A
+          │
+          │ (Data not available locally)
+          ▼
+   Data Center Network
+          │
+          ▼
+    Server B — DRAM
+          │
+          ▼
+       Return Data
+
+Potentially avoid slower disk access
+```
+
+Slik kan **samlet DRAM på mange maskiner** fungere som et større cache-nivå. Dette er en *distribuert caching-strategi*, ikke en obligatorisk del av memory pathen for hver vanlig CPU-load.
+
+### Local and Remote Storage
+
+Under RAM finner vi større og mer varige storage-nivåer.
+
+`Local Non-Volatile Memory / Disk` — Lokal lagring som beholder data uten strøm. Dette kan fungere som backing store for minne, og lokale filer kan også fungere som cache for data som ellers må hentes over nettverket.
+
+Et konkret eksempel er en nettleser som beholder tidligere hentet webinnhold lokalt:
+
+```text
+First Request
+     ↓
+Remote Web Server
+     ↓
+Download Content
+     ↓
+Local Cache
+
+Later Request
+     ↓
+Reuse Local Copy (if valid)
+```
+
+Ved senere forespørsler kan nettleseren bruke en gyldig cached kopi eller kontrollere med serveren om innholdet er endret, i stedet for å laste ned alt på nytt.
+
+`Data Center Disk` — Mange disker i et datasenter gir en svært stor samlet lagringskapasitet.
+
+`Remote Data Center Disk` — Lagring i et geografisk fjernt datasenter. Nettverksavstanden kan gi betydelig høyere latency enn tilgang innenfor ett datasenter.
+
+
+> `Viktig skille:` L1, L2, L3 og lokal DRAM beskriver en typisk hardware data-access path. Data center DRAM og remote storage er **mulige ekstra caching-/storage-nivåer for distribuerte systemer**, ikke faste trinn hver process må gå gjennom.
+
+---
+
+## The Promise and Limits of Memory Hierarchy {.semantic-numbered}
+
+### The Illusion of Fast, Large Memory
+
+En godt fungerende memory hierarchy kan gi et program inntrykk av å ha tilgang til `store mengder data med lav gjennomsnittlig latency`.
+
+Idealet er å kombinere:
+
+```text
+Speed of a Small, Fast Cache
+             +
+Capacity of Large, Slow Storage
+             ↓
+Fast Average Access to Large Amounts of Data
+```
+
+Dette betyr ikke at alle data faktisk finnes i L1, eller at disk blir like rask som cache. Det betyr at `de dataene programmet oftest trenger, bør finnes på et raskt nivå akkurat når de brukes`.
+
+> Jo flere accesses som håndteres av raske nivåer, desto sjeldnere merker programmet hvor mye tregere de øvrige nivåene er.
+
+### Capacity Gaps and Expensive Cache Misses
+
+Denne modellen har to grunnleggende utfordringer.
+
+**1. Capacity Gap:** En L1 Cache er ekstremt liten sammenlignet med RAM, disker og samlet storage i datasentre. En cache kan bare beholde en liten del av den totale datamengden.
+
+**2. Expensive Cache Misses:** Tilgang til data på et lavere nivå kan være mange størrelsesordener tregere enn en L1 hit. Dette gjelder særlig når data må hentes over nettverk fra et fjernt datasenter.
+
+```text
+Small, Fast Cache
+       │
+       ├── HIT  → Low Access Latency
+       │
+       └── MISS → Access Slower Level
+                        │
+                        ▼
+                  Higher Latency
+```
+
+Derfor er det ikke nok å bygge raske caches. Systemet er også avhengig av:
+
+1. `hvilke data som lagres i dem`
+2. `hvordan programmer faktisk bruker memory`
+
+Det leder til et sentralt spørsmål:
+
+> **Hvordan kan en liten cache gi høy hit rate når programmene arbeider med langt større datamengder?**
+
+---

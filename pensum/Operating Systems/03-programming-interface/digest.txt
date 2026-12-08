@@ -1,0 +1,7108 @@
+Directory structure:
+└── 03-programming-interface/
+    ├── 00-programming-interface.qmd
+    ├── 01-process-managment.qmd
+    ├── 02-input-output.qmd
+    ├── 03-implementing-a-shell.qmd
+    ├── 04-interprocess-communication.qmd
+    ├── 05-operating-system-structure.qmd
+    └── 06-practical.qmd
+
+================================================
+FILE: 00-programming-interface.qmd
+================================================
+---
+title: "The Programming Interface"
+---
+
+## From Process Abstraction to Programming Interface
+
+I forrige kapittel så vi hvordan operating system kernel implementerer en **protected process abstraction**.
+
+Et program på disk blir gjort om til en process som kan kjøre direkte på CPU-en, men med begrensede rettigheter:
+
+```text
+Program
+   ↓
+Process
+   ↓
+Protected Execution
+   ↓
+CPU / Memory / Devices
+```
+
+Kernel bruker blant annet:
+
+```text
+user mode / kernel mode
+memory protection
+interrupts
+system calls
+process isolation
+```
+
+for å sørge for at application code kan kjøre effektivt uten å få ukontrollert tilgang til resten av systemet.
+
+Chapter 3 stiller et nytt spørsmål:
+
+> Nå som vi har en trygg process abstraction — **hvordan skal programmer faktisk bruke operating systemet?**
+
+Vi går altså fra:
+
+```text
+Chapter 2
+How can a program run safely?
+        │
+        ▼
+Protected Process Abstraction
+```
+
+til:
+
+```text
+Chapter 3
+What services should a process be able to request?
+        │
+        ▼
+Programming Interface
+```
+
+Dette **programming interface-et** er grensen mellom application code og funksjonaliteten operating systemet tilbyr.
+
+```text
+Application
+     │
+     │ requests OS functionality, syscall
+     ▼
+Programming Interface
+     │
+     ▼
+Operating System
+     │
+     ▼
+Hardware / Resources
+```
+
+En stor del av dette interface-et består av **system calls**.
+
+Men ikke all operating-system functionality må nødvendigvis ligge inne i kernel.
+
+Det leder til de to hovedspørsmålene i starten av Chapter 3:
+
+```text
+1. WHAT?
+   What functionality should the OS provide?
+
+2. WHERE?
+   Where should that functionality be implemented?
+```
+
+---
+
+## What Should an Operating System Provide?
+
+Applications trenger en rekke tjenester fra operating systemet.
+
+Boka deler disse inn i flere hovedområder.
+
+### Process Management
+
+Et program kan ha behov for å kontrollere andre processes.
+
+Eksempler på spørsmål operating systemet må kunne håndtere:
+
+```text
+Can a program create another process?
+
+Can it wait for that process?
+
+Can it stop or resume another process?
+
+Can it send an asynchronous notification?
+```
+
+Dette er området vi møter i **3.1 Process Management**.
+
+---
+
+### Input / Output
+
+Processes må kunne kommunisere med verden utenfor sitt eget address space.
+
+```text
+Process
+   ├── File
+   ├── Terminal
+   ├── Disk
+   ├── Network
+   ├── Device
+   └── Another Process
+```
+
+Operating systemet trenger derfor et interface for I/O.
+
+I UNIX møter vi blant annet:
+
+```c
+open();
+read();
+write();
+close();
+```
+
+Dette behandles i **3.2 Input/Output**.
+
+---
+
+### Other Operating System Services
+
+Et moderne operating system tilbyr langt mer enn bare process management og I/O.
+
+Boka nevner også:
+
+```text
+Thread Management
+Memory Management
+File Systems and Storage
+Networking and Distributed Systems
+Graphics and Window Management
+Authentication and Security
+```
+
+For eksempel:
+
+**Thread management**
+
+Operating systemet må kunne håndtere flere execution flows som deler resources.
+
+```text
+Process
+ ├── Thread 1
+ ├── Thread 2
+ └── Thread 3
+```
+
+**Memory management**
+
+Processes trenger mekanismer for å allokere, frigjøre og eventuelt dele memory.
+
+```text
+Process
+   │
+   └── Virtual Address Space
+            │
+            ▼
+        Physical Memory
+```
+
+**File systems and storage**
+
+Data må kunne overleve at process-en eller hele maskinen stopper.
+
+```text
+Process
+   ↓
+File System
+   ↓
+Persistent Storage
+```
+
+**Networking**
+
+Processes på forskjellige maskiner må kunne kommunisere.
+
+```text
+Process A
+    │
+ Network
+    │
+Process B
+```
+
+
+
+**Security**
+
+Operating systemet må kunne avgjøre:
+
+```text
+Who is the user?
+
+What is the program allowed to do?
+
+Which resources may it access?
+```
+
+Det bemerkelsesverdige er at UNIX kan tilby svært mye functionality gjennom et relativt lite sett med system calls.
+
+Mange av de grunnleggende UNIX-interface-ene ble designet tidlig i UNIX-historien, men de samme ideene brukes fortsatt i moderne UNIX-lignende operating systems.
+
+Det viser verdien av et **lite, stabilt og kraftig interface**.
+
+---
+
+## Where Should OS Functionality Live?
+
+Når vi har bestemt **hva** operating systemet skal tilby, kommer neste spørsmål:
+
+> Hvor skal funksjonaliteten faktisk implementeres?
+
+Det finnes flere muligheter.
+
+Boka viser fire hovedalternativer:
+
+
+![Process Abstraction](images/WhereFunctionality.png){#fig-process-abstraction width=90% fig-align="center"}
+
+Mer presist kan functionality ligge:
+
+```text
+1. In a user-level program
+
+2. In a user-level library
+
+3. Inside the kernel
+
+4. In a user-level server accessed through the kernel
+```
+
+Valget er ikke nødvendigvis synlig for application programmer.
+
+Så lenge programmet får et godt interface:
+
+```text
+Application
+    ↓
+Interface
+    ↓
+???
+```
+
+kan implementationen under interface-et i prinsippet endres.
+
+---
+
+### User-Level Program
+
+Noe operating-system functionality kan implementeres som et vanlig user program.
+
+```text
+User Space
+┌─────────────────────┐
+│ Application         │
+├─────────────────────┤
+│ OS Utility Program  │
+└─────────────────────┘
+
+Kernel
+┌─────────────────────┐
+│ Basic Mechanisms    │
+└─────────────────────┘
+```
+
+Boka bruker blant annet management av:
+
+```text
+user login
+user processes
+```
+
+som eksempler på functionality som kan implementeres gjennom user-level programs.
+
+Fordelen er at programmet kjører med samme type isolation som andre processes.
+
+En feil i programmet trenger derfor ikke nødvendigvis å skade kernel.
+
+---
+
+### User-Level Library
+
+Functionality kan også implementeres i et library som application linker mot.
+
+```text
+Application Process
+┌─────────────────────────────┐
+│ Application Code            │
+│                             │
+│ User-Level Library          │
+└─────────────────────────────┘
+```
+
+Application kan da bruke funksjonaliteten som vanlige function calls:
+
+```c
+some_library_function();
+```
+
+uten å måtte gå inn i kernel for hver operation.
+
+Dette kan være både fleksibelt og effektivt.
+
+Men library-et kjører fortsatt i **user mode**.
+
+Det betyr at det ikke kan håndheve security-regler mot application code som selv er malicious.
+
+---
+
+### Kernel
+
+Functionality kan implementeres direkte i kernel og gjøres tilgjengelig gjennom en **system call**.
+
+```text
+User Space
+┌─────────────────────┐
+│ Application         │
+└──────────┬──────────┘
+           │
+           │ system call
+           ▼
+Kernel Space
+┌─────────────────────┐
+│ Kernel Function     │
+└─────────────────────┘
+```
+
+Eksempler som boka trekker frem er:
+
+```text
+low-level process management
+file system
+network stack
+```
+
+Kernel har privileges som user-level programmer ikke har.
+
+Den kan derfor blant annet:
+
+```text
+access hardware
+modify protected kernel structures
+enforce permissions
+control process execution
+manage physical resources
+```
+
+Men dette gjør også kernel code spesielt sensitiv.
+
+En bug i kernel kan få konsekvenser for hele systemet.
+
+---
+
+### User-Level Server
+
+Et fjerde alternativ er å ha functionality i en egen **server process**.
+
+Application kontakter functionality gjennom operating systemet, men selve implementationen kjører i user space.
+
+```text
+Application
+     │
+     │ request
+     ▼
+   Kernel
+     │
+     │ communication
+     ▼
+Server Process
+```
+
+Boka bruker en **window manager** som eksempel på functionality som kan implementeres på denne måten.
+
+Dette mønsteret blir svært viktig når vi senere ser på **microkernels**.
+
+Da kan mye functionality flyttes ut av kernel:
+
+```text
+User Space
+┌────────────┐  ┌────────────┐  ┌────────────┐
+│ File       │  │ Network    │  │ Device     │
+│ Server     │  │ Server     │  │ Server     │
+└────────────┘  └────────────┘  └────────────┘
+         \          |          /
+          \         |         /
+           ────── Kernel ──────
+```
+
+---
+
+## Choosing Where Functionality Belongs
+
+Det finnes altså ikke én åpenbar plass hvor operating-system functionality alltid bør ligge.
+
+Boka beskriver valget som en tradeoff mellom fire egenskaper:
+
+
+![Process Abstraction](images/FunctionalityTradeoffs.png){#fig-process-abstraction width=75% fig-align="center"}
+
+### Flexibility
+
+Det er generelt enklere å endre functionality som ligger utenfor kernel.
+
+Anta at functionality ligger i et user-level library:
+
+```text
+Application
+    ↓
+Library v1
+```
+
+Vi kan lage:
+
+```text
+Library v2
+```
+
+og gradvis la nye applications begynne å bruke den.
+
+```text
+Old Application → Library v1
+
+New Application → Library v2
+```
+
+Dette er relativt enkelt fordi kernel-interface-et ikke trenger å endres.
+
+System call interface-et er derimot mye vanskeligere å endre.
+
+```text
+Thousands of Applications
+           │
+           ▼
+┌───────────────────────────┐
+│ System Call Interface     │
+└───────────────────────────┘
+           │
+           ▼
+         Kernel
+```
+
+Hvis system call interface-et endres kan eksisterende applications plutselig slutte å fungere.
+
+Da har operating systemet i praksis to valg:
+
+```text
+Change applications and kernel together
+```
+
+eller:
+
+```text
+Keep supporting the old interface
++
+introduce the new interface
+```
+
+Dette blir ekstra vanskelig fordi mange applications utvikles av tredjepartsutviklere som operating-system vendor ikke kontrollerer.
+
+Derfor er et **stabilt system call interface** svært verdifullt.
+
+---
+
+### The System Call Interface as a Thin Waist
+
+En av de viktigste designidéene i UNIX er at system call interface-et skal være:
+
+```text
+small
+simple
+powerful
+stable
+```
+
+Boka beskriver dette interface-et som en **thin waist**.
+
+```text
+          Many Applications
+
+      Compilers   Browsers
+      Databases   Servers
+      Shells      Editors
+             \     /
+              \   /
+               ▼
+       User-Level Libraries
+               │
+               ▼
+      ┌───────────────────┐
+      │ SYSTEM CALL       │
+      │ INTERFACE         │
+      └───────────────────┘
+               │
+               ▼
+              Kernel
+               │
+               ▼
+       Many Hardware Types
+
+        x86   ARM   ...
+        Disk  NIC   GPU
+```
+
+Den smale delen i midten er et stabilt interface som begge sider kan bygge mot.
+
+```text
+Applications
+     │
+     │
+     ▼
+═══════════════════════
+ System Call Interface    ← thin waist
+═══════════════════════
+     │
+     │
+     ▼
+Kernel + Hardware
+```
+
+Dette gjør at application software og hardware kan utvikles relativt uavhengig.
+
+For eksempel kan operating systemet porteres fra én processor architecture til en annen:
+
+```text
+          Application
+               │
+       same programming API
+               │
+               ▼
+       System Call Interface
+          /             \
+         ▼               ▼
+      Kernel A         Kernel B
+         │               │
+         ▼               ▼
+        x86             ARM
+```
+
+Application trenger ikke nødvendigvis skrives om fordi implementationen under interface-et endres.
+
+Dette er **portability**.
+
+Samtidig kan application developers lage nye typer programmer uten å kreve nye system calls for hver idé:
+
+```text
+Stable OS Interface
+        │
+        ├── old applications
+        ├── new applications
+        ├── new libraries
+        └── new abstractions
+```
+
+Mye innovation kan dermed skje i user space.
+
+::: {.callout-note}
+## Thin Waist
+
+Poenget med **thin waist** er ikke at system call interface-et skal kunne gjøre minst mulig.
+
+Det skal tilby et **lite sett med generelle og kraftige mechanisms** som mange forskjellige applications kan bygge videre på.
+
+```text
+Few stable primitives
+        ↓
+Many possible applications
+```
+
+Dette er en sentral del av UNIX-designfilosofien.
+:::
+
+---
+
+### Safety
+
+Flexibility er ikke det eneste hensynet.
+
+Noen operations må beskyttes mot malicious eller buggy application code.
+
+Anta at en permission check bare lå i et user-level library:
+
+```text
+Application
+     │
+     ├────→ Library
+     │        │
+     │        └── permission check
+     │
+     └────→ skip library
+```
+
+Application code kontrollerer sin egen user-level execution.
+
+Programmet kunne derfor bare unngå library-et.
+
+Dette betyr at security-critical protection ikke kan stole på user-level code.
+
+```text
+Untrusted Application
+        │
+        │ system call
+        ▼
+┌─────────────────────────┐
+│ Kernel                  │
+│                         │
+│ Validate request        │
+│ Check permissions       │
+│ Check arguments         │
+└────────────┬────────────┘
+             │
+             ▼
+      Protected Resource
+```
+
+Dette kobler direkte tilbake til Chapter 2:
+
+```text
+Application
+     │
+     │ limited rights
+     ▼
+User Mode
+     │
+     │ controlled mode transfer
+     ▼
+Kernel Mode
+     │
+     ▼
+Protected Operation
+```
+
+**Protection must be enforced somewhere the application cannot bypass it.**
+
+Derfor ligger resource management og protection i kernel.
+
+---
+
+### Reliability
+
+Kernel trenger store privileges for å kunne beskytte og administrere systemet.
+
+Men disse privilegiene gjør også bugs i kernel mer alvorlige.
+
+```text
+Bug in User Process
+        │
+        ▼
+Process may crash
+        │
+        ▼
+Other processes remain isolated
+```
+
+mot:
+
+```text
+Bug in Kernel
+        │
+        ▼
+Kernel data may be corrupted
+        │
+        ▼
+Entire system may fail
+```
+
+Kernel modules er vanligvis ikke isolert fra hverandre på samme måte som user processes.
+
+En bug i én del av kernel kan derfor påvirke:
+
+```text
+other kernel components
+other processes
+system resources
+the entire machine
+```
+
+Dette gir en viktig designfilosofi:
+
+> **What can be at user level, should be.**
+
+Tanken er å redusere mengden privileged code.
+
+```text
+Large Kernel
+┌─────────────────────────────┐
+│ File System                 │
+│ Networking                  │
+│ Drivers                     │
+│ Process Management          │
+│ Other Services              │
+└─────────────────────────────┘
+```
+
+kan i prinsippet erstattes med en modell der mer functionality isoleres:
+
+```text
+User Space
+┌─────────────┐   ┌─────────────┐
+│ File Server │   │ Other Server│
+└─────────────┘   └─────────────┘
+        │               │
+        └───────┬───────┘
+                ▼
+Kernel Space
+┌─────────────────────────────┐
+│ Small Core Kernel           │
+└─────────────────────────────┘
+```
+
+Den ekstreme varianten av dette kalles en **microkernel**.
+
+Vi går mye grundigere inn i dette i **Operating System Structure** senere i kapittelet.
+
+---
+
+### Performance
+
+Hvis user-level code gir bedre flexibility og isolation, hvorfor ikke flytte nesten alt ut av kernel?
+
+Fordi boundary crossings koster.
+
+En vanlig function call skjer inne i samme process:
+
+```text
+Application
+    │
+    │ function()
+    ▼
+Library
+    │
+    ▼
+Application continues
+```
+
+Dette er relativt billig.
+
+En system call krever derimot en kontrollert transfer mellom user mode og kernel mode:
+
+```text
+User Mode
+    │
+    │ system call
+    ▼
+Kernel Mode
+    │
+    │ kernel work
+    ▼
+User Mode
+```
+
+Dette innebærer mer arbeid.
+
+En user-level server kan kreve enda flere transfers:
+
+```text
+Application
+     │
+     ▼
+Kernel
+     │
+     ▼
+Server Process
+     │
+     ▼
+Kernel
+     │
+     ▼
+Application
+```
+
+Dermed får vi et generelt mønster:
+
+```text
+Procedure Call
+      ↓
+lowest boundary-crossing overhead
+
+System Call
+      ↓
+more overhead
+
+User-Level Server
+      ↓
+potentially even more communication
+```
+
+Hardware designers har redusert kostnaden ved slike boundary crossings, men kostnaden forsvinner ikke.
+
+Dette skaper en tradeoff:
+
+```text
+Move functionality OUT of kernel
+              │
+              ├── flexibility ↑
+              ├── isolation ↑
+              ├── reliability ↑
+              │
+              └── communication overhead ↑
+```
+
+mens:
+
+```text
+Move functionality INTO kernel
+              │
+              ├── boundary crossings ↓
+              ├── communication overhead ↓
+              │
+              └── impact of kernel bugs ↑
+```
+
+Derfor finnes det ingen universelt riktig plassering.
+
+Operating-system design handler ofte om å balansere:
+
+```text
+Flexibility
+     ↕
+Safety
+     ↕
+Reliability
+     ↕
+Performance
+```
+
+---
+
+## Application-Level Sandboxing
+
+De samme designproblemene finnes ikke bare i operating systems.
+
+Applications som selv kjører **untrusted third-party code** trenger også en beskyttet abstraction.
+
+Et web browser kan for eksempel kjøre script code som kommer fra en nettside.
+
+```text
+Operating System                 Browser
+
+Application                      Script
+     │                              │
+     ▼                              ▼
+System Call Interface           Sandbox API
+     │                              │
+     ▼                              ▼
+Kernel                         Browser Runtime
+     │                              │
+     ▼                              ▼
+System Resources               Browser Resources
+```
+
+I denne situasjonen spiller browser sandbox-en omtrent samme rolle som kernel gjør for ordinary processes.
+
+Sandbox-designet må avgjøre hvilke operations untrusted code får lov til å utføre.
+
+Eksempel:
+
+```text
+Can the code create another activity?
+
+Can it perform I/O?
+
+Can it run in the background?
+
+Can it store persistent data?
+
+Can it access the network?
+
+How are actions authenticated?
+```
+
+Dette ligner direkte på spørsmålene operating systemet må svare på.
+
+```text
+OS Process Interface
+        │
+        └── What may an application do?
+
+
+Application Sandbox
+        │
+        └── What may untrusted script code do?
+```
+
+Det oppstår også samme type tradeoff.
+
+Et svært begrenset interface:
+
+```text
+Small API
+   ↓
+Less functionality
+   ↓
+Smaller attack surface
+```
+
+Et kraftigere interface:
+
+```text
+Large API
+   ↓
+More functionality
+   ↓
+More opportunities for misuse
+```
+
+Dermed får vi:
+
+```text
+Developer Convenience
+         ↕
+Security / Attack Surface
+```
+
+Jo flere capabilities untrusted code får, desto viktigere blir det at interface-et er designet slik at det ikke kan misbrukes.
+
+::: {.callout-note}
+## Samme prinsipp på forskjellige nivåer
+
+Operating systems er ikke de eneste systemene som lager protected abstractions.
+
+Det samme mønsteret kan finnes inne i applications:
+
+```text
+Untrusted Code
+      ↓
+Restricted Interface
+      ↓
+Trusted Component
+      ↓
+Resources
+```
+
+Det grunnleggende designproblemet er det samme:
+
+> Hvordan gir vi code nyttige capabilities uten å gi den ukontrollert tilgang til systemet?
+:::
+
+---
+
+
+================================================
+FILE: 01-process-managment.qmd
+================================================
+---
+title: "Process Management"
+---
+
+## Process Management
+
+Et operativsystem må gi user-level programmer en kontrollert måte å **opprette og administrere processes** på. Dette gjør at programmer kan bygge større oppgaver ved å starte og kombinere andre programmer, uten at denne logikken må implementeres direkte i kernel.
+
+Et viktig eksempel er et **shell**. Shell-et kjører selv som en vanlig user-level process, men kan bruke operating systemets `process-management interface` til å starte andre programmer.
+
+```text
+User
+  ↓
+Shell / Application
+  ↓
+Process Management Interface
+  ↓
+System Calls
+  ↓
+Kernel
+  ↓
+Processes
+```
+
+Dette er et viktig designprinsipp i operativsystemer:
+
+> Kernel tilbyr **mechanisms**, mens user-level programmer kan bruke disse mekanismene til å implementere sin egen **policy og funksjonalitet**.
+
+For eksempel kan en compiler bestå av flere separate programmer som utfører preprocessing, compilation, assembly og linking. Et shell kan starte disse programmene i riktig rekkefølge.
+
+```text
+Shell
+  │
+  ├── Compiler Process
+  │
+  ├── Assembler Process
+  │
+  └── Linker Process
+```
+
+Process management handler derfor ikke bare om å "starte et program", men om hvordan programmer kan:
+
+- opprette nye processes
+- bestemme hvilket program en process skal kjøre
+- vente på andre processes
+- motta informasjon når processes terminerer
+- sende notifications mellom processes
+
+Windows og UNIX løser dette på forskjellige måter.
+
+---
+
+## Windows Process Management
+
+Windows bruker hovedsakelig `CreateProcess()` for å opprette en ny process og starte et program i den.
+
+En forenklet modell er:
+
+```c
+CreateProcess(program, arguments);
+```
+
+Process-en som oppretter den nye process-en kalles **parent**, mens den nye process-en kalles **child**.
+
+```text
+Parent Process
+      │
+      │ CreateProcess(...)
+      ▼
+     Kernel
+      │
+      ▼
+Child Process
+      │
+      ▼
+New Program
+```
+
+`CreateProcess()` kombinerer i hovedsak to operasjoner:
+
+```text
+Create Process + Load Program
+```
+
+### Hva må kernel gjøre?
+
+Når `CreateProcess()` blir kalt, må kernel bygge execution environmentet til den nye process-en.
+
+Kernel må blant annet:
+
+1. **Create and initialize the Process Control Block (PCB)**  
+   Kernel trenger en datastruktur som representerer den nye process-en.
+
+2. **Create a new address space**  
+   Process-en må få sitt eget virtuelle address space.
+
+3. **Load the program**  
+   Programmets code og data må gjøres tilgjengelig i address space.
+
+4. **Copy program arguments into memory**  
+   Argumentene programmet trenger må plasseres i processens memory.
+
+5. **Initialize the hardware context**  
+   Registers, stack pointer og program counter må settes slik at execution kan begynne ved programmets startpunkt.
+
+6. **Inform the scheduler**  
+   Process-en markeres som `READY`, slik at scheduler senere kan gi den CPU-tid.
+
+```text
+Executable on Disk
+       │
+       ▼
+     Kernel
+       │
+       ├── PCB
+       ├── Address Space
+       ├── Program Code
+       ├── Arguments
+       └── CPU Context
+                │
+                ▼
+          READY Process
+```
+
+Den virkelige Windows `CreateProcess()`-API-en er mye større enn den forenklede modellen.
+
+Parent kan blant annet måtte spesifisere:
+
+```text
+Program
+Arguments
+Privileges
+Handle inheritance
+Environment
+Working directory
+Input / Output
+Creation flags
+Startup information
+```
+
+Dette er nødvendig fordi kernel ikke kan stole på at en ny process selv skal få velge ting som privileges eller scheduling priority etter at den har startet.
+
+Windows lar derfor parent konfigurere mye av childens runtime environment som en del av `CreateProcess()`.
+
+---
+
+## UNIX Process Management
+
+UNIX bruker en annen filosofi.
+
+I stedet for én stor operation deles process management opp i flere små operations:
+
+```text
+fork()    → create a process
+exec()    → change the program being executed
+wait()    → wait for a child process
+signals   → asynchronous notifications
+```
+
+De tre viktigste er:
+
+```text
+fork() → exec() → wait()
+```
+
+Dette skillet er sentralt:
+
+```text
+fork()
+→ oppretter en ny process
+
+exec()
+→ bytter hvilket ./executable en process kjører
+
+wait()
+→ lar parent vente på child
+```
+
+![Process](images/Process-Managment.png){#fig-process-abstraction width=100% fig-align="center"}
+
+---
+
+### `fork()` — Create a New Process
+
+`fork()` oppretter en ny **child process** som starter som en logisk kopi av process-en som kalte `fork()`.
+
+```c
+pid_t pid = fork();
+```
+
+Før `fork()` finnes én process:
+
+```text
+Process P
+   │
+   │ fork()
+   ▼
+```
+
+Etter `fork()` finnes to separate processes:
+
+```text
+             fork()
+               │
+        ┌──────┴──────┐
+        ▼             ▼
+     Parent         Child
+```
+
+Child får sitt eget:
+
+```text
+Process Control Block
+Address Space
+Execution State
+```
+
+men det initialiseres fra parentens state.
+
+Konseptuelt gjør kernel omtrent dette:
+
+```text
+fork()
+  │
+  ├── Create child PCB
+  ├── Create child address space
+  ├── Initialize it from parent's address space
+  ├── Inherit relevant execution context
+  └── Mark child READY
+```
+
+Boka beskriver dette som at child får en kopi av parentens address space.
+
+```text
+Before fork()
+
+Parent
+┌──────────────┐
+│ Code         │
+│ Data         │
+│ Heap         │
+│ Stack        │
+└──────────────┘
+
+
+After fork()
+
+Parent                  Child
+┌──────────────┐       ┌──────────────┐
+│ Code         │       │ Code         │
+│ Data         │       │ Data         │
+│ Heap         │       │ Heap         │
+│ Stack        │       │ Stack        │
+└──────────────┘       └──────────────┘
+```
+
+De starter med samme innhold, men er nå **separate processes med separate address spaces**.
+
+---
+
+### `fork()` Returns Twice
+
+Det spesielle med `fork()` er at **én system call fører til to execution flows**.
+
+Begge processene fortsetter fra instruksjonen rett etter `fork()`.
+
+```c
+printf("Before fork\n");
+
+pid_t pid = fork();
+
+printf("After fork\n");
+```
+
+Flyten blir:
+
+```text
+                    printf("Before fork")
+                            │
+                          fork()
+                            │
+                 ┌──────────┴──────────┐
+                 ▼                     ▼
+              Parent                 Child
+                 │                     │
+       printf("After fork")   printf("After fork")
+```
+
+Dermed kjøres:
+
+```text
+Before fork
+```
+
+én gang, mens:
+
+```text
+After fork
+```
+
+kan kjøres to ganger.
+
+Det er viktig å forstå at det **ikke** er én process som kjører samme linje to ganger.
+
+Det finnes nå faktisk to forskjellige processes.
+
+---
+
+### Return Value from `fork()`
+
+Parent og child må ha en måte å vite hvilken process de er.
+
+Derfor får de forskjellig return value fra `fork()`.
+
+```c
+pid_t pid = fork();
+
+if (pid == 0) {
+    // Child
+} else {
+    // Parent
+}
+```
+
+Return value betyr:
+
+```text
+pid < 0
+→ fork() failed
+→ no child was created
+
+pid == 0
+→ this is the child process
+
+pid > 0
+→ this is the parent process
+→ pid is the child's Process ID
+```
+
+Et konkret eksempel:
+
+```c
+#include <stdio.h>
+#include <unistd.h>
+
+int main(void) {
+
+    pid_t child_pid = fork();
+
+    if (child_pid == 0) {
+        printf("Child: my PID is %d\n", getpid());
+    } else if (child_pid > 0) {
+        printf("Parent: my child's PID is %d\n", child_pid);
+    } else {
+        perror("fork");
+    }
+
+    return 0;
+}
+```
+
+Anta at child får PID `495`.
+
+Parent kan da få:
+
+```text
+child_pid = 495
+```
+
+mens child får:
+
+```text
+child_pid = 0
+```
+
+Dette gjør at de to processene kan kjøre forskjellig kode selv om de startet som kopier av det samme programmet.
+
+---
+
+### Parent og Child Execution Order
+
+Etter `fork()` er både parent og child selvstendige schedulable processes.
+
+```text
+Parent ──┐
+         ├── Scheduler → CPU
+Child  ──┘
+```
+
+`fork()` garanterer **ikke** hvilken process som kjører først.
+
+```c
+pid_t pid = fork();
+
+if (pid == 0) {
+    printf("Child\n");
+} else {
+    printf("Parent\n");
+}
+```
+
+Programmet kan derfor skrive:
+
+```text
+Parent
+Child
+```
+
+men det kan også skrive:
+
+```text
+Child
+Parent
+```
+
+Hvorfor?
+
+På én CPU kan eksempelvis en timer interrupt gjøre at parent blir preempted før den rekker å skrive:
+
+```text
+Parent
+  │
+fork()
+  │
+  │ timer interrupt
+  ▼
+Scheduler
+  │
+  ▼
+Child runs
+```
+
+På et multicore-system kan parent og child til og med kjøre samtidig:
+
+```text
+CPU Core 1             CPU Core 2
+    │                       │
+ Parent                   Child
+    │                       │
+ running                  running
+```
+
+**Viktig:** med mindre programmet eksplisitt synkroniserer processene, skal vi ikke anta hvilken av dem som kjører først.
+
+Dette er den første smaken av **concurrency**, som blir et hovedtema senere i pensum.
+
+---
+
+### Hva arver Child fra Parent?
+
+Når UNIX `fork()` oppretter child, starter child med mye av execution contexten til parent.
+
+Blant annet arves åpne resources som files.
+
+Konseptuelt:
+
+```text
+Parent
+  │
+  ├── Address Space
+  ├── CPU State
+  ├── Open Files
+  └── Process Context
+          │
+        fork()
+          ▼
+Child
+  │
+  ├── Copied Address Space
+  ├── Copied CPU State
+  ├── Inherited Open Files
+  └── Related Process Context
+```
+
+Dette blir spesielt viktig senere når vi bruker `fork()` sammen med:
+
+```c
+open();
+close();
+pipe();
+dup2();
+exec();
+```
+
+Da kan child konfigurere sitt eget environment **etter `fork()` men før `exec()`**.
+
+Dette er en av de viktigste grunnene til at UNIX deler process creation og program loading i to operations.
+
+---
+
+### Why Separate `fork()` and `exec()`?
+
+Ved første øyekast kan UNIX-modellen virke merkelig.
+
+Hvorfor gjøre:
+
+```text
+Parent
+  ↓
+fork()
+  ↓
+Copy Parent
+  ↓
+exec()
+  ↓
+Replace Copy
+```
+
+i stedet for å bare opprette den riktige process-en med en gang?
+
+Fordelen er at child får en periode mellom `fork()` og `exec()` hvor den fortsatt kjører parentens kode og kan konfigurere sitt environment.
+
+```text
+Parent
+  │
+  │ fork()
+  ▼
+Child
+  │
+  ├── configure I/O
+  ├── close files
+  ├── open files
+  ├── change privileges
+  ├── change priority
+  │
+  └── exec()
+          │
+          ▼
+      New Program
+```
+
+Dermed kan det samme enkle interface-et brukes til svært mange forskjellige situasjoner.
+
+Et shell kan for eksempel gjøre:
+
+```text
+fork()
+  ↓
+Child
+  ↓
+redirect stdout
+  ↓
+exec(program)
+```
+
+Dette er grunnlaget for shell-funksjoner som:
+
+```bash
+program > output.txt
+```
+
+Vi kommer tilbake til dette i **Implementing a Shell**.
+
+---
+
+### `exec()` — Replace the Current Program
+
+Etter `fork()` kjører child fremdeles det samme programmet som parent.
+
+Hvis child skal kjøre et annet program, bruker den `exec`.
+
+```text
+Process
+running Program A
+       │
+       │ exec()
+       ▼
+Same Process
+running Program B
+```
+
+Den viktigste regelen er:
+
+> **`exec()` oppretter ikke en ny process.**
+
+Process-en eksisterer allerede.
+
+`exec()` erstatter programmet process-en kjører.
+
+```text
+Before exec()
+
+Process PID 495
+┌──────────────────┐
+│ Program A        │
+│ Code             │
+│ Data             │
+│ Heap             │
+│ Stack            │
+└──────────────────┘
+        │
+        │ exec()
+        ▼
+
+After exec()
+
+Process PID 495
+┌──────────────────┐
+│ Program B        │
+│ New Code         │
+│ New Data         │
+│ New Heap         │
+│ New Stack        │
+└──────────────────┘
+```
+
+Det er fortsatt **samme process identity**, men process image er erstattet.
+
+---
+
+### Hva gjør Kernel under `exec()`?
+
+Konseptuelt utfører kernel tre hovedoppgaver:
+
+```text
+exec(program, args)
+        │
+        ├── Load Program
+        ├── Copy Arguments
+        └── Initialize Hardware Context
+                    │
+                    ▼
+             Start New Program
+```
+
+Mer konkret:
+
+1. programmet lastes inn i processens address space
+2. arguments legges inn i memory
+3. CPU context initialiseres slik at execution begynner ved det nye programmets startpunkt
+
+Når dette er ferdig fortsetter process-en **ikke** der den var før `exec()`.
+
+Execution starter i det nye programmet.
+
+---
+
+### `exec()` Does Not Return on Success
+
+Dette er svært viktig i C.
+
+Eksempel:
+
+```c
+char *args[] = {"ls", "-l", NULL};
+
+execvp(args[0], args);
+
+printf("After exec\n");
+```
+
+Hvis `execvp()` lykkes:
+
+```text
+Current Program
+      │
+      │ execvp()
+      ▼
+     ls
+```
+
+Det gamle programmet er erstattet.
+
+Dermed blir:
+
+```c
+printf("After exec\n");
+```
+
+aldri kjørt.
+
+Hvis `exec()` **returnerer**, betyr det normalt at den feilet.
+
+Derfor ser man ofte:
+
+```c
+execvp(args[0], args);
+
+perror("execvp");
+```
+
+```text
+exec succeeds
+→ program replaced
+→ function never returns
+
+exec fails
+→ old program still exists
+→ exec returns -1
+→ error handling runs
+```
+
+Vanlige grunner til at `exec()` kan feile er blant annet:
+
+```text
+program does not exist
+permission denied
+invalid executable
+invalid path
+```
+
+---
+
+### The `exec` Family
+
+I UNIX/POSIX finnes det flere `exec`-functions:
+
+```text
+execl()
+execv()
+execle()
+execve()
+execlp()
+execvp()
+```
+
+De gjør samme grunnleggende ting:
+
+> erstatter programmet i den nåværende process-en.
+
+Forskjellen handler hovedsakelig om hvordan arguments, environment og program path spesifiseres.
+
+Et vanlig eksempel er:
+
+```c
+char *args[] = {"ls", "-l", NULL};
+
+execvp(args[0], args);
+```
+
+Her:
+
+```text
+args[0] → "ls"
+args[1] → "-l"
+args[2] → NULL
+```
+
+`execvp()` bruker `PATH` til å finne executable-filen for `ls`.
+
+På lavere nivå er `execve()` den sentrale POSIX/Linux-operasjonen:
+
+```c
+execve(path, argv, envp);
+```
+
+Men til eksamen er det viktigste å forstå **hva `exec` gjør**, ikke å memorere alle variantene.
+
+---
+
+### `fork()` + `exec()`
+
+Nå kan vi koble operasjonene sammen.
+
+```text
+             Parent
+                │
+              fork()
+                │
+        ┌───────┴───────┐
+        ▼               ▼
+     Parent           Child
+                        │
+                      exec()
+                        │
+                        ▼
+                   New Program
+```
+
+Eksempel:
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+int main(void) {
+
+    pid_t pid = fork();
+
+    if (pid == 0) {
+
+        char *args[] = {"ls", "-l", NULL};
+
+        execvp(args[0], args);
+
+        perror("execvp");
+        exit(1);
+    }
+
+    return 0;
+}
+```
+
+Flyten er:
+
+```text
+Program
+  │
+  │ fork()
+  ▼
+Parent + Child
+          │
+          │ execvp("ls")
+          ▼
+        ls
+```
+
+Parent fortsetter å kjøre det originale programmet.
+
+Child blir erstattet av `ls`.
+
+---
+
+### `wait()` — Wait for a Child
+
+Etter at parent har opprettet child, trenger parent ofte å vente på at child blir ferdig.
+
+Dette gjøres med `wait()` eller `waitpid()`.
+
+En enkel variant er:
+
+```c
+wait(NULL);
+```
+
+Når parent kaller `wait()`:
+
+```text
+Parent                         Child
+  │                              │
+  │ wait()                       │ running
+  ▼                              │
+BLOCKED                          │
+                                 │
+                                 │ exit()
+                                 ▼
+  ◄──────────────────────────────┘
+  │
+  ▼
+READY
+  │
+  ▼
+continues
+```
+
+Parent bruker altså ikke CPU mens den venter.
+
+Kernel kan schedule andre processes i mellomtiden.
+
+```text
+Parent calls wait()
+        │
+        ▼
+Parent BLOCKED
+        │
+        ▼
+Scheduler runs something else
+        │
+        ▼
+Child terminates
+        │
+        ▼
+Parent becomes READY
+```
+
+Dette er forskjellig fra **busy waiting**, hvor parent aktivt hadde brukt CPU på å sjekke child om og om igjen.
+
+---
+
+### `wait()` vs `waitpid()`
+
+Det er nyttig å skille den generelle pensumideen fra den faktiske POSIX C-API-en.
+
+```c
+wait(NULL);
+```
+
+venter på at **en child process** terminerer.
+
+Hvis parent har flere children og ønsker å vente på én bestemt process, kan vi bruke:
+
+```c
+waitpid(pid, NULL, 0);
+```
+
+Eksempel:
+
+```c
+pid_t pid = fork();
+
+if (pid == 0) {
+    // child
+    return 0;
+}
+
+waitpid(pid, NULL, 0);
+```
+
+```text
+Parent
+  │
+  │ fork()
+  ├─────────────► Child PID 495
+  │
+  │ waitpid(495)
+  ▼
+BLOCKED
+                  │
+                  │ exit()
+                  ▼
+Parent continues
+```
+
+Boka omtaler dette konseptuelt som UNIX `wait`; i faktisk POSIX C brukes `wait()` og `waitpid()` avhengig av hva vi ønsker å vente på.
+
+---
+
+### When Can `wait()` Return Immediately?
+
+`wait()` trenger ikke alltid å blocke.
+
+Hvis child allerede har terminert før parent kaller `wait()`, finnes termination-informationen allerede hos kernel.
+
+```text
+Child
+  │
+  │ exit()
+  ▼
+Kernel stores termination status
+
+        later...
+
+Parent
+  │
+  │ wait()
+  ▼
+status already available
+  │
+  ▼
+returns immediately
+```
+
+Dermed betyr ikke `wait()` nødvendigvis:
+
+```text
+"sleep for a while"
+```
+
+Det betyr:
+
+```text
+"do not continue until a child has terminated"
+```
+
+Hvis dette allerede har skjedd, kan `wait()` returnere med en gang.
+
+---
+
+### `wait()` Is Optional
+
+Parent er ikke tvunget til å vente på child.
+
+Dette gjør blant annet background processes mulig.
+
+I et shell:
+
+```bash
+program
+```
+
+betyr vanligvis at shell-et venter:
+
+```text
+Shell
+  │
+  │ fork()
+  ├──────────────► Child
+  │                 │
+wait()             program
+  │                 │
+BLOCKED            exit()
+  │                 │
+  ◄─────────────────┘
+  │
+new prompt
+```
+
+Men:
+
+```bash
+program &
+```
+
+ber shell-et starte programmet i background.
+
+```text
+Shell
+  │
+  │ fork()
+  ├──────────────► Child
+  │                 │
+continues          program
+  │
+new prompt
+```
+
+Shell-et kan altså fortsette uten å vente på at child avsluttes.
+
+---
+
+## `fork()` + `exec()` + `wait()`
+
+Dette er den viktigste process-management-sekvensen i UNIX.
+
+```text
+                         fork()
+                           │
+                 ┌─────────┴─────────┐
+                 ▼                   ▼
+              Parent               Child
+                 │                   │
+                 │                 exec()
+                 │                   │
+               wait()                ▼
+                 │               New Program
+                 │                   │
+              BLOCKED              running
+                 │                   │
+                 │                 exit()
+                 │                   │
+                 ◄───────────────────┘
+                 │
+                 ▼
+              continues
+```
+
+Et kort C-eksempel:
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <sys/wait.h>
+
+int main(void) {
+
+    pid_t pid = fork();
+
+    if (pid < 0) {
+        perror("fork");
+        return 1;
+    }
+
+    if (pid == 0) {
+
+        char *args[] = {"ls", "-l", NULL};
+
+        execvp(args[0], args);
+
+        // Only reached if exec fails
+        perror("execvp");
+        exit(1);
+    }
+
+    waitpid(pid, NULL, 0);
+
+    printf("Child finished\n");
+
+    return 0;
+}
+```
+
+Hele flyten:
+
+```text
+main()
+  │
+  │ fork()
+  │
+  ├────────────────────────────┐
+  │                            │
+  ▼                            ▼
+Parent                        Child
+  │                            │
+waitpid()                    execvp()
+  │                            │
+BLOCKED                        ▼
+  │                           ls
+  │                            │
+  │                          exit()
+  │                            │
+  ◄────────────────────────────┘
+  │
+printf("Child finished")
+```
+
+Dette er kjernen i hvordan et UNIX-shell kan starte programmer uten å erstatte seg selv.
+
+---
+
+### Why Doesn't the Shell Just Call `exec()`?
+
+Anta at shell-et gjorde dette:
+
+```text
+Shell
+  │
+  │ exec("ls")
+  ▼
+ ls
+```
+
+`exec()` erstatter programmet i den samme process-en.
+
+Dermed ville shell-programmet forsvinne.
+
+Når `ls` avsluttes finnes det ikke lenger noe shell som kan gi brukeren en ny prompt.
+
+Ved å bruke `fork()` først:
+
+```text
+Shell
+  │
+  │ fork()
+  │
+  ├─────────────────────┐
+  ▼                     ▼
+Shell                  Child
+  │                     │
+wait()                exec("ls")
+  │                     │
+  │                     ▼
+  │                    ls
+  │                     │
+  │                   exit()
+  │                     │
+  ◄─────────────────────┘
+  │
+new prompt
+```
+
+beholder parent sitt shell-program, mens child kan bli erstattet av programmet brukeren ønsker å kjøre.
+
+Dette er et av de viktigste eksemplene på **hvorfor UNIX skiller `fork()` og `exec()`**.
+
+---
+
+## Process Termination and Kernel Handles
+
+Når en process terminerer kan operating system frigjøre store deler av ressursene dens.
+
+```text
+Process exits
+   │
+   ├── Address Space
+   ├── Stack
+   ├── Heap
+   └── Other resources
+```
+
+Men kernel kan ikke nødvendigvis slette **all informasjon om process-en umiddelbart**.
+
+Parent kan fortsatt komme til å spørre:
+
+```text
+Did my child finish?
+How did it finish?
+What was its exit status?
+```
+
+gjennom `wait()` eller `waitpid()`.
+
+```text
+Child exits
+    │
+    ▼
+Kernel retains termination information
+    │
+    ▼
+Parent calls wait()
+    │
+    ▼
+Parent receives status
+    │
+    ▼
+Remaining process metadata can be reclaimed
+```
+
+Dette er en viktig del av **resource management**.
+
+---
+
+### Process IDs as Handles
+
+Når `fork()` returnerer til parent får parent childens **Process ID — PID**.
+
+```c
+pid_t child_pid = fork();
+```
+
+PID-en fungerer som en **handle** som user-level code kan bruke for å referere til en process kontrollert av kernel.
+
+```text
+User Process
+     │
+     │ PID
+     ▼
+Kernel
+     │
+     ▼
+Process Information / PCB
+```
+
+En handle er **ikke en pointer direkte inn i kernel memory**.
+
+Dette ville vært farlig:
+
+```text
+User Program
+    │
+    │ arbitrary pointer
+    ▼
+Kernel Memory
+```
+
+Et buggy eller malicious program kunne da pekt på vilkårlig kernel data.
+
+I stedet:
+
+```text
+User Program
+    │
+    │ handle / ID
+    ▼
+Kernel
+    │
+    ├── validate handle
+    └── find kernel object
+```
+
+Dette mønsteret kommer igjen gjennom hele operativsystemet.
+
+```text
+Process          → PID
+Open File        → File Descriptor
+Other Resources  → Kernel Handle
+```
+
+User program får altså et **kontrollert navn på ressursen**, ikke direkte tilgang til kernelens interne data structures.
+
+---
+
+### Reference Counting and Cleanup
+
+Boka bruker **reference counting** som modell for å forklare hvordan kernel vet når et kernel object kan slettes.
+
+Ideen er:
+
+```text
+Kernel Object
+     │
+     └── reference count
+```
+
+Når en ny reference opprettes:
+
+```text
+count++
+```
+
+Når en reference forsvinner:
+
+```text
+count--
+```
+
+Når:
+
+```text
+count == 0
+```
+
+kan kernel reclaim objectet.
+
+For en child process må kernel blant annet ta hensyn til at parent kan trenge childens termination-information senere.
+
+Det viktige prinsippet er derfor:
+
+> Et kernel object kan ikke slettes så lenge noen fortsatt kan ha en gyldig reference til informasjonen.
+
+I POSIX-systemer omtales en terminert child som ennå ikke er **reaped** av parent ofte som en **zombie process**.
+
+```text
+Child running
+     │
+     │ exit()
+     ▼
+Child terminated
+but status retained
+     │
+     │ parent wait()
+     ▼
+Status collected
+     │
+     ▼
+Process entry reclaimed
+```
+
+En zombie kjører altså **ikke** og bruker ikke CPU.
+
+Det som gjenstår er hovedsakelig metadata som parent fortsatt kan hente.
+
+---
+
+## Signals
+
+UNIX tilbyr også en mekanisme for **asynchronous notifications** mellom processes.
+
+Disse notificationene kalles **signals**.
+
+```text
+Process A
+    │
+    │ send signal
+    ▼
+Kernel
+    │
+    ▼
+Process B
+```
+
+Signals kan blant annet brukes ved:
+
+```text
+process termination
+suspension
+resume
+timer expiration
+user interrupts
+```
+
+Et kjent eksempel fra terminalen er:
+
+```text
+Ctrl+C
+  │
+  ▼
+SIGINT
+  │
+  ▼
+Running Process
+```
+
+Signalet leveres gjennom kernel.
+
+Hvis process-en har installert en signal handler kan denne kjøres når signalet blir levert.
+
+```text
+Process
+   │
+normal execution
+   │
+   │ signal arrives
+   ▼
+Signal Handler
+   │
+   ▼
+normal execution
+```
+
+Hvis programmet ikke har definert sin egen handler, bruker operating system signalets default behavior.
+
+::: {.callout-note}
+### `signal()` vs sending a signal
+
+Pensummaterialet omtaler **signals** som UNIX-mekanismen for notifications mellom processes.
+
+I POSIX C brukes vanligvis:
+
+```c
+signal(...)
+```
+
+eller `sigaction()` for å konfigurere hvordan en process **håndterer** et signal, mens:
+
+```c
+kill(pid, signal);
+```
+
+kan brukes for å **sende** et signal til en annen process.
+
+Det viktige her er selve mekanismen: kernel leverer en asynchronous notification til process-en.
+:::
+
+---
+
+
+
+================================================
+FILE: 02-input-output.qmd
+================================================
+---
+title: "Input / Output"
+---
+
+## Input / Output
+
+Et operating system må håndtere mange forskjellige typer **input og output devices**:
+
+* Keyboard
+* Mouse
+* Disk
+* USB
+* Network
+* Display
+* Camera
+
+Problemet er at disse device-ene fungerer veldig forskjellig. En disk arbeider med blocks, et keyboard produserer characters, mens et network kan motta data på tidspunkter application ikke selv kontrollerer.En mulig løsning hadde vært å lage et eget interface for hver type device:
+
+```text
+Disk      → disk_read()
+Keyboard  → keyboard_read()
+Network   → network_receive()
+Printer   → printer_write()
+```
+
+Men da måtte programming interface-et utvides hver gang en ny type hardware ble introdusert.
+
+UNIX løser dette med en **felles I/O-abstraction**.
+
+---
+
+## The UNIX I/O Abstraction
+
+UNIX I/O bygger på noen få grunnprinsipper:
+
+```text
+Uniformity
+Open before use
+Byte-oriented
+Kernel-buffered I/O
+Explicit close
+```
+
+Disse prinsippene gjør at applications kan bruke samme interface uten å kjenne detaljene til den underliggende resource-en. Kernel skjuler forskjellene bak et uniformt interface.
+
+![UNIX I/O Model](images/IO-Modell.png){width=75% fig-align="center"}
+
+---
+
+### Uniformity
+
+UNIX lager ikke egne calls som:
+
+```text
+read_keyboard()
+read_disk()
+read_network()
+```
+
+I stedet:
+
+> **Files, devices og communication channels bruker det samme grunnleggende I/O-interface-et.**
+
+```c
+read();
+write();
+```
+
+Dette kalles `uniformity`.
+
+Application trenger dermed ikke vite **hvordan resource-en fysisk fungerer**.
+
+---
+
+### Byte-Oriented I/O
+
+UNIX presenterer I/O som **bytes**, selv om den underliggende devicen egentlig arbeider med noe annet.
+
+```text
+Disk Blocks
+Network Data
+Keyboard Characters
+        │
+        ▼
+      Bytes
+        │
+        ▼
+ read() / write()
+```
+
+Dermed kan:
+
+```c
+read(fd, buffer, size);
+```
+
+konseptuelt brukes mot:
+
+```text
+File
+Terminal
+Device
+Pipe
+Communication Channel
+```
+
+Dette er en viktig del av `uniformity`.
+
+---
+
+## Opening and Representing Resources
+
+Før vi kan lese eller skrive må kernel først vite **hvilken resource process-en ønsker å bruke**.
+
+UNIX følger derfor denne modellen:
+
+```text
+Resource Name
+     │
+   open()
+     ▼
+File Descriptor
+     │
+read() / write()
+     │
+   close()
+```
+
+### Open Before Use
+
+Før en process kan bruke en resource må den vanligvis først bruke open(). For eksempel:
+
+```c
+int fd = open("file.txt", O_RDONLY);
+```
+
+`open()` gir kernel mulighet til å kontrollere og gjøre noe grunnlegende validering på resource-en før application får bruke den.
+
+```text
+Application
+     │
+     │ open(name)
+     ▼
+Kernel
+     │
+     ├── Find resource
+     ├── Check permissions
+     ├── Check availability
+     └── Create bookkeeping
+             │
+             ▼
+      File Descriptor
+```
+
+Application får altså ikke direkte tilgang til resource-en.
+
+Kernel kontrollerer først om access skal tillates.
+
+---
+
+### File Descriptors
+
+`File Descriptor` — Et lite integer som en process bruker som **handle til en åpen resource i kernel**. Denne brukes som en intern session ID mot ressursen innad user level applikasjonen
+
+```text
+"path/to/file"
+      │
+    open()
+      ▼
+    fd = 3
+```
+
+`fd = 3` betyr ikke:
+
+> "File nummer 3 på disken."
+
+Det betyr omtrent:
+
+> "Kernel, bruk resource-en denne jeg kjenner som descriptor 3."
+
+```text
+Process
+┌──────────────┐
+│ fd = 3       │
+└──────┬───────┘
+       │
+       ▼
+Kernel
+┌──────────────┐
+│ Open Resource│
+└──────┬───────┘
+       │
+       ▼
+ File / Device
+```
+
+File descriptor-en er **ikke en pointer direkte inn i kernel memory**.
+
+Den fungerer som en handle/index som kernel bruker til å finne processens åpne resource.
+
+---
+
+### File Descriptor Table
+
+Hver process har sitt eget sett med file descriptors.
+
+Konseptuelt kan vi tenke oss en table:
+
+```text
+Process
+
+┌──────┬─────────────────────┐
+│ FD   │ Resource            │
+├──────┼─────────────────────┤
+│ 0    │ Standard Input      │
+│ 1    │ Standard Output     │
+│ 2    │ Standard Error      │
+│ 3    │ file.txt            │
+│ 4    │ another resource    │
+└──────┴─────────────────────┘
+```
+
+UNIX-programmer starter normalt med tre descriptors allerede åpne:
+
+```text
+0 → stdin
+1 → stdout
+2 → stderr
+```
+
+Vanligvis:
+
+```text
+Keyboard
+    │
+    ▼
+stdin (fd 0)
+    │
+    ▼
+Process
+    │
+    ├── stdout (fd 1) ──→ Terminal
+    │
+    └── stderr (fd 2) ──→ Terminal
+```
+
+Dette blir spesielt viktig når vi senere skal forstå **shell redirection**.
+
+---
+
+### Atomic `open()`
+
+UNIX har flere operations relatert til files.
+
+Konseptuelt:
+
+```text
+stat()
+→ inspect information about a file
+
+creat()
+→ create a file
+
+open()
+→ open a resource
+   and optionally create it
+```
+
+Ved første øyekast kunne vi tenkt oss:
+
+```c
+if (!exists(file)) { //Steg 1
+    create(file);    //Steg 2
+}  
+
+open(file);          //Steg 3
+```
+
+`Problemet` er at en annen process kan endre state mellom operations:
+
+```text
+Process A                     Process B
+
+1.check file
+→ does not exist
+
+                             2.create(file)
+
+3.create(file)
+→ state has changed (2.)
+```
+
+Dette er en **race condition**. UNIX lar derfor `open()` kombinere nødvendige operations atomisk:
+
+```text
+        open()
+          │
+   ┌──────┼──────┐
+   ▼      ▼      ▼
+ check  create  open
+   └──────┬──────┘
+          ▼
+     one operation
+```
+
+For eksempel:
+
+```c
+open(path, O_CREAT | ...);
+```
+
+Hovedideen er:
+
+> Operations som må være konsistente bør ikke deles opp slik at andre processes kan endre relevant state mellom dem.
+
+Dette blir viktig senere når vi studerer concurrency.
+
+---
+
+### Closing Resources
+
+Når process-en er ferdig med en resource:
+
+```c
+close(fd);
+```
+
+forteller den kernel at `descriptor-en ikke lenger skal referere til resource-en`.
+
+```text
+Process
+   │
+ close(fd)
+   ▼
+Kernel
+   │
+remove reference
+   │
+   ▼
+resource may be reclaimed
+```
+
+Når ingen nødvendige references til resource-en finnes igjen kan kernel rydde opp interne data structures. Dette er **explicit close**.
+
+---
+
+## Transferring Data
+
+Når resource-en først er åpnet og process-en har en file descriptor, brukes hovedsakelig:
+
+```c
+read();
+write();
+```
+
+for å flytte bytes.
+
+```text
+Application
+    │
+read / write
+    │
+    ▼
+File Descriptor
+    │
+    ▼
+Kernel Resource
+```
+
+### `read()` — Reading Data
+
+`read()` brukes til å hente bytes fra resource-en en file descriptor refererer til.
+
+```c
+//hvor i process memory skal data legges?
+char buffer[100];
+
+ssize_t n = read(fd, buffer, 100);
+```
+
+Argumentene:
+
+```text
+fd
+→ hvilken resource?
+
+buffer
+→ hvor i process memory skal data legges?
+
+100
+→ maksimalt antall bytes
+```
+
+Flyten:
+
+```text
+C Program
+   │
+   │ read(fd, buffer, 100)
+   ▼
+System Call
+   ▼
+Kernel
+   │
+   │ use fd
+   ▼
+Resource / Kernel Buffer
+   │
+   │ copy bytes
+   ▼
+Process Buffer
+```
+
+Det er viktig at:
+
+```text
+requested bytes
+      ≠
+returned bytes
+```
+
+Hvis vi ber om `100` bytes betyr det **opptil 100 bytes**.
+
+Return value forteller hvor mange bytes som faktisk ble lest.
+
+```c
+ssize_t n = read(fd, buffer, 100);
+```
+
+```text
+n = actual number of bytes read
+```
+
+---
+
+### `write()` — Writing Data
+
+`write()` gjør det motsatte.
+
+```c
+char message[] = "Hello\n";
+
+write(fd, message, 6);
+```
+
+Application sender bytes til resource-en descriptor-en refererer til.
+
+```text
+Application Buffer
+        │
+      write()
+        ▼
+Kernel
+        ▼
+File / Device / Channel
+```
+
+---
+
+### Kernel-Buffered I/O
+
+Kernel bruker ofte buffers mellom application og resource.
+
+For `reads`:
+
+```text
+Keyboard / Network
+        │
+        ▼
+┌──────────────────┐
+│  Kernel Buffer   │
+└────────┬─────────┘
+         │
+       read()
+         ▼
+Application Buffer
+```
+
+Hvis data allerede finnes:
+
+```text
+read()
+  ↓
+copy bytes
+  ↓
+return
+```
+
+Hvis ingen data finnes:
+
+```text
+read()
+  ↓
+no data
+  ↓
+Process BLOCKED
+```
+
+Når data senere ankommer:
+
+```text
+Device
+   ↓
+Kernel Buffer
+   ↓
+Process A READY
+   ↓
+read() completes
+```
+
+---
+
+For writes fungerer buffering motsatt vei:
+
+```text
+Application
+     │
+   write()
+     ▼
+┌──────────────────┐
+│  Kernel Buffer   │
+└────────┬─────────┘
+         │
+         ▼
+       Device
+```
+
+Kernel kan kopiere data inn i bufferet og la application fortsette.
+
+```text
+Fast Application
+      ↓
+Kernel Buffer
+      ↓
+Slow Device
+```
+
+Dette **decoupler application og device**.
+
+Hvis bufferet blir fullt:
+
+```text
+write()
+  ↓
+buffer full
+  ↓
+Process BLOCKED
+```
+
+Dermed kan både `read()` og `write()` **blocke**:
+
+---
+
+### Complete I/O Example
+
+```c
+#include <fcntl.h>
+#include <unistd.h>
+
+int main(void) {
+
+    int fd = open("file.txt", O_RDONLY);
+
+    if (fd < 0) {
+        return 1;
+    }
+
+    char buffer[100];
+
+    ssize_t n = read(fd, buffer, sizeof(buffer));
+
+    if (n > 0) {
+        write(STDOUT_FILENO, buffer, n);
+    }
+
+    close(fd);
+
+    return 0;
+}
+```
+
+Flyten:
+
+```text
+file.txt
+   ↓
+open()
+   ↓
+fd = 3
+   ↓
+read()
+   ↓
+buffer
+   ↓
+write()
+   ↓
+stdout
+   ↓
+terminal
+   ↓
+close()
+```
+
+---
+
+## Composing I/O
+
+Det kraftige med UNIX I/O er at file descriptors ikke bare brukes til vanlige files.
+
+Når resources representeres på samme måte kan de samme mechanisms kombineres til mer avansert functionality.
+
+```text
+File Descriptor
+      │
+      ├── pipe()
+      │     connect processes
+      │
+      ├── dup2()
+      │     redirect I/O
+      │
+      └── select()
+            wait for several resources
+```
+
+---
+
+### Pipes
+
+UNIX bruker den samme I/O-abstractionen til **interprocess communication**.
+
+`Pipe` — Et kernel buffer som **kobler output fra én process til input på en annen**.
+
+```text
+Producer
+echo "hei"
+   │
+ write()
+   ▼
+┌───────────────┐
+│  Kernel Pipe  │
+│    Buffer     │
+└───────┬───────┘
+        │
+      read()
+        ▼
+    Consumer
+    cat "file.tx"
+```
+
+En pipe opprettes med:
+
+```c
+int pipefd[2];
+
+pipe(pipefd);
+```
+
+Kernel gir to file descriptors:
+
+```text
+pipefd[0] → read end
+pipefd[1] → write end
+```
+
+```text
+             PIPE
+
+fd[1] ──→ [ Kernel Buffer ] ──→ fd[0]
+ write                            read
+```
+
+En pipe er ikke en file på disk.
+
+Likevel bruker vi:
+
+```c
+read();
+write();
+close();
+```
+
+på den.
+
+```text
+File
+Device
+Pipe
+  │
+  ▼
+File Descriptor
+  │
+  ▼
+read() / write()
+```
+
+Dette er **uniformity i praksis**.
+
+Pipe-bufferet gjør også at producer og consumer ikke trenger å kjøre i nøyaktig samme tempo:
+
+```text
+Producer
+   │
+   ▼
+Kernel Buffer
+██████████
+   │
+   ▼
+Consumer
+```
+
+---
+
+### Redirecting with `dup2()`
+
+File descriptors er handles (session IDs) til åpne resources.
+
+Vi kan derfor endre **hvilken resource en descriptor refererer til**.
+
+```c
+dup2(from_fd, to_fd);
+```
+
+Eksempel:
+
+```text
+Before:
+
+fd 1 ─────────→ Terminal
+fd 4 ─────────→ output.txt
+```
+
+Deretter:
+
+```c
+dup2(4, 1);
+```
+
+Etter:
+
+```text
+fd 1 ──┐
+       ├────────→ output.txt
+fd 4 ──┘
+```
+
+Siden:
+
+```text
+fd 1 = stdout
+```
+
+kan programmet fortsatt gjøre:
+
+```c
+write(STDOUT_FILENO, buffer, size);
+```
+
+men output går nå til file-en. Programmet trenger ikke endres. Bare environmentet rundt programmet er konfigurert annerledes. Dette gjør shell redirection mulig:
+
+```bash
+program > output.txt
+```
+
+---
+
+### Waiting with `select()`
+
+Vanlig `read()` kan blocke på én descriptor.
+
+Dette blir et problem dersom en process venter på flere resources:
+
+```text
+             Server
+          /     |     \
+       fd 3    fd 4    fd 5
+        │       │       │
+     Client A Client B Client C
+```
+
+Hvis server gjør:
+
+```c
+read(3, ...);
+```
+
+kan den blocke på `fd 3` selv om `fd 4` allerede har data.
+
+Polling:
+
+```text
+check fd 3
+check fd 4
+check fd 5
+repeat
+```
+
+kan bruke CPU unødvendig.
+
+UNIX tilbyr derfor:
+
+```c
+select();
+```
+
+Konseptuelt:
+
+```text
+fd 3 ─┐
+fd 4 ─┼──→ select() ──→ ready fd
+fd 5 ─┘
+```
+
+Process-en sier i praksis:
+
+> Block meg til minst én av disse file descriptorene er klar.
+
+```text
+Process
+   │
+ select()
+   ▼
+BLOCKED
+   │
+data arrives
+   ▼
+READY
+   │
+   ▼
+select() returns
+```
+
+`select()` leser ikke selve dataen.
+
+Den forteller bare hvilken descriptor som er klar.
+
+Application kan deretter bruke:
+
+```c
+read();
+```
+
+på den descriptor-en.
+
+---
+
+
+
+================================================
+FILE: 03-implementing-a-shell.qmd
+================================================
+---
+title: "Implementing a Shell"
+toc-depth: 3
+---
+
+## Implementing a Shell
+
+`Shell` - er et user-level program som lar brukeren starte og kombinere andre programs.
+
+For eksempel:
+
+```bash
+ls
+ls > files.txt
+cat file.txt | grep hello
+```
+
+Det interessante er at shell-et ikke trenger egne privileged mechanisms. Det kombinerer mechanisms fra **Process Management** og **Input / Output**.
+
+- fork()
+- exec()
+- wait()
+- file descriptors
+- open()
+- close()
+- pipe()
+- dup2()
+
+Dette illustrerer en viktig UNIX-idé:
+
+```text
+Process Management + I/O = Shell
+```
+
+> Et lite sett med generelle mechanisms kan kombineres til kompleks user-level functionality.
+
+---
+
+## Composition of Mechanisms
+
+Et shell gjør hovedsakelig tre ting:
+
+```text
+1. Read and understand a command
+              ↓
+2. Create/configure processes
+              ↓
+3. Run programs and connect their I/O in a chain
+```
+
+Eksempel:
+
+```bash
+cat input.txt | grep hello > output.txt
+```
+
+Shell-et må tolke dette som:
+
+```text
+run cat ] give cat input ] connect cat → grep ] send grep output to file ] done
+
+```
+
+Shell-et flytter ikke nødvendigvis dataen selv.
+
+Det **setter opp processene og deres file descriptors**, mens kernel håndterer execution og I/O.
+
+---
+
+## Running a Command
+
+Den enkleste oppgaven et shell har er å starte ett program.
+
+For eksempel:
+
+```bash
+ls
+```
+
+### The Basic Shell Loop
+
+Et enkelt shell følger denne loopen:
+
+```text
+Read command ls
+     ↓
+Parse command
+     ↓
+fork()
+     ↓
+┌───────────────┐
+│               │
+▼               ▼
+Parent        Child
+Shell           |
+│               │
+wait()         exec(ls)
+│               │
+│             Program ls
+│               │
+│             exit()
+│               │
+└──────◄────────┘
+     ↓
+Read next command
+```
+
+I pseudocode:
+
+```c
+while (readAndParseCommand(&program, &args)) {
+
+    pid_t pid = fork();
+
+    if (pid == 0) {
+        exec(program, args);
+    } else {
+        wait(NULL);
+    }
+}
+```
+
+Rollene er:
+
+```text
+read / parse
+→ what should be executed?
+
+fork()
+→ create child process
+
+exec()
+→ replace child with requested program
+
+wait()
+→ parent waits for foreground command
+```
+
+Shell-et forblir altså **parent process**.
+
+Programmet brukeren starter kjører i child.
+
+---
+
+### Why `fork()` Before `exec()`?
+
+Shell-et kan ikke bare gjøre:
+
+```c
+exec(...);
+```
+
+direkte.
+
+`exec()` erstatter programmet i den eksisterende process-en.
+
+```text
+Shell
+  │
+ exec(ls)
+  ▼
+ ls
+```
+
+Da ville shell-programmet forsvinne.
+
+I stedet:
+
+```text
+             Shell
+               │
+             fork()
+               │
+      ┌────────┴────────┐
+      ▼                 ▼
+ Parent Shell         Child
+      │                 │
+    wait()            exec()
+                        │
+                        ▼
+                        ls
+```
+
+Parent beholder shell-et. Child kan erstattes av programmet brukeren ønsker å kjøre, for eksempel ls/grep/echo....
+
+Dette er den grunnleggende shell-modellen:
+
+```text
+fork()
+  ↓
+child exists
+  ↓
+exec()
+  ↓
+program runs
+```
+
+mens parent:
+
+```text
+fork()
+  ↓
+wait()
+  ↓
+next command
+```
+
+---
+
+## Configuring the Child Before `exec()`
+
+Det viktigste tidspunktet i et UNIX-shell er perioden:
+
+```text
+fork()
+  ↓
+        ← configure child here
+  ↓
+exec()
+```
+
+Etter `fork()` finnes en separat child process.
+
+Før `exec()` kan child konfigurere sitt eget **execution environment**:
+
+```text
+Child
+  │
+  ├── stdin
+  ├── stdout
+  ├── stderr
+  ├── files
+  └── pipes
+  │
+  ▼
+exec()
+```
+
+Det nye programmet trenger ikke vite hvordan shell-et satte dette opp.
+
+Dette er grunnlaget for både **redirection** og **pipelines**.
+
+---
+
+### File Descriptor Inheritance
+
+Når shell-et kaller `fork()`, arver child parentens åpne file descriptors.
+
+Shell-et har normalt:
+
+```text
+fd 0 → stdin
+fd 1 → stdout
+fd 2 → stderr
+```
+
+Vanligvis peker disse mot terminalen:
+
+```text
+Keyboard
+   │
+   ▼
+stdin (fd 0)
+   │
+   ▼
+Shell
+   │
+   ├── stdout (fd 1) ──→ Terminal
+   │
+   └── stderr (fd 2) ──→ Terminal
+```
+
+Etter `fork()`:
+
+```text
+Parent Shell                  Child
+
+fd 0 → stdin                  fd 0 → stdin
+fd 1 → stdout                 fd 1 → stdout
+fd 2 → stderr                 fd 2 → stderr
+```
+
+Dermed fungerer et vanlig command automatisk:
+
+```bash
+ls
+```
+
+```text
+Shell
+  │
+fork()
+  ▼
+Child
+  │
+exec(ls)
+  ▼
+ ls
+  │
+stdout
+  ▼
+Terminal
+```
+
+`ls` trenger ikke selv å åpne terminalen ved å opprette sine egne fd's. Child har allerede arvet descriptor-oppsettet.
+
+---
+
+### What `exec()` Preserves
+
+Før `exec()` kan child endre descriptorene sine.
+
+```text
+fork()
+  ↓
+Child
+  ↓
+change file descriptors
+  ↓
+exec()
+  ↓
+New Program
+```
+
+Det nye programmet bruker descriptor-oppsettet process-en allerede hadde.
+
+```text
+Child before exec()
+
+fd 0 → input.txt
+fd 1 → output.txt
+        │
+        ▼
+      exec()
+        │
+        ▼
+New Program
+
+fd 0 → input.txt
+fd 1 → output.txt
+```
+
+Dermed kan shell-et konfigurere programmet **uten at programmet trenger å vite at det har skjedd**.
+
+---
+
+## Redirection
+
+Redirection betyr at shell-et endrer hvor et programs standard input eller output peker.
+
+```text
+Normal:
+
+stdin  ← Keyboard
+stdout → Terminal
+```
+
+Shell-et kan i stedet konfigurere:
+
+```text
+stdin  ← File
+stdout → File
+```
+
+Dette gjøres **etter `fork()` og før `exec()`**.
+
+---
+
+### Output Redirection `>`
+
+Anta:
+
+```bash
+ls > output.txt
+```
+
+Vi ønsker:
+
+```text
+ls
+ │
+stdout
+ │
+ ▼
+output.txt
+```
+
+Child åpner først file-en:
+
+```c
+int fd = open("output.txt", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+```
+
+Da kan Child descriptorene være:
+
+```text
+fd 1 → Terminal
+fd 3 → output.txt
+```
+
+Men `ls` kommer til å skrive til:
+
+```text
+fd 1 = stdout
+```
+
+Shell-et endrer derfor `stdout`:
+
+```c
+dup2(fd, STDOUT_FILENO);
+```
+
+Før:
+
+```text
+fd 1 ─────────→ Terminal
+fd 3 ─────────→ output.txt
+```
+
+Etter:
+
+```text
+fd 1 ──┐
+       ├────────→ output.txt
+fd 3 ──┘
+```
+
+Den ekstra descriptor-en kan så lukkes:
+
+```c
+close(fd);
+```
+
+Til slutt:
+
+```c
+execvp(args[0], args);
+```
+
+Hele mekanismen:
+
+```text
+fork()
+  ↓
+Child
+  ↓
+open("output.txt")
+  ↓
+dup2(file_fd, stdout)
+  ↓
+close(extra fd)
+  ↓
+exec(ls)
+```
+
+`ls` gjør fortsatt vanlig output til:
+
+```text
+stdout
+```
+
+men shell-et har bestemt at:
+
+```text
+stdout → output.txt
+```
+
+`Programmet ls trenger ikke vite at output er redirected.`
+
+---
+
+### Input Redirection `<`
+
+Input redirection bruker samme mekanisme i motsatt retning.
+
+```bash
+program < input.txt
+```
+
+Normalt:
+
+```text
+Keyboard
+   │
+   ▼
+stdin
+   │
+   ▼
+Program
+```
+
+Med redirection:
+
+```text
+input.txt
+   │
+   ▼
+stdin
+   │
+   ▼
+Program
+```
+
+Child kan gjøre:
+
+```c
+int fd = open("input.txt", O_RDONLY);
+
+dup2(fd, STDIN_FILENO);
+close(fd);
+
+execvp(args[0], args);
+```
+
+Altså:
+
+```text
+open(input.txt)
+      ↓
+dup2(fd, stdin)
+      ↓
+exec(program)
+```
+
+Programmet fortsetter å lese fra:
+
+```c
+read(STDIN_FILENO, ...);
+```
+
+men `stdin` peker nå mot file-en.
+
+Dermed:
+
+```text
+> changes stdout
+
+< changes stdin
+```
+
+---
+
+## Pipelines
+
+Et shell kan koble **output fra ett program direkte til input på et annet program**.
+
+Eksempel:
+
+```bash
+ls | grep txt
+```
+
+Her betyr `|`:
+
+```text
+ls
+ │
+ │ stdout
+ ▼
+Pipe []
+ │
+ │ stdin
+ ▼
+grep
+```
+
+`ls` skriver altså ikke lenger til terminalen.
+
+I stedet går `stdout` fra `ls` inn i en **pipe**, og `grep` leser denne pipe-en gjennom sin vanlige `stdin`.
+
+Det viktige er:
+
+> `ls` og `grep` vet ikke at de er koblet sammen. Shell-et setter opp file descriptorene før programmene starter.
+
+---
+
+### Creating and Connecting a Pipe
+
+For å forstå dette må vi først se på hva `pipe()` faktisk gjør.
+
+```c
+int pipefd[2]; //Array av fd
+
+pipe(pipefd);
+```
+
+Kernel oppretter en **unidirectional byte stream** med et buffer og gir process-en to file descriptors:
+
+```text
+pipefd[0] → read end
+pipefd[1] → write end
+```
+
+Konseptuelt:
+
+```text
+pipefd[1]
+    │
+    │ write()
+    ▼
+┌──────────────────┐
+│ Kernel Pipe      │
+│ Buffer           │
+└────────┬─────────┘
+         │
+         │ read()
+         ▼
+     pipefd[0]
+```
+
+Data skrives altså **inn gjennom write end** og leses **ut gjennom read end**.
+
+---
+
+### Why Does the Shell Create the Pipe First?
+
+Shell-et oppretter pipe-en **før** det kaller `fork()`.
+
+```text
+Shell
+  │
+pipe()
+  ▼
+pipefd[0] = read end
+pipefd[1] = write end
+```
+
+Deretter gjør shell-et:
+
+```text
+fork()
+fork()
+```
+
+Siden file descriptors arves gjennom `fork()`, får begge child processes tilgang til pipe-endene.
+
+Konseptuelt:
+
+```text
+                  Shell
+
+        pipefd[0] → read end
+        pipefd[1] → write end
+                  │
+             ┌────┴────┐
+             │         │
+           fork()    fork()
+             │         │
+             ▼         ▼
+          Child 1    Child 2
+
+        fd[0] pipe   fd[0] pipe
+        fd[1] pipe   fd[1] pipe
+```
+
+Nå finnes pipe-en allerede.
+
+Jobben til shell-et er å konfigurere hvilken side hvert child faktisk skal bruke.
+
+---
+
+### Connecting `ls` to the Pipe
+
+Første child skal bli:
+
+```bash
+ls
+```
+
+Normalt peker `stdout` til terminalen:
+
+```text
+Child 1
+
+fd 1 → Terminal
+```
+
+Men vi vil ha:
+
+```text
+Child 1
+
+fd 1 → Pipe Write End
+```
+
+Derfor gjør child:
+
+```c
+dup2(pipefd[1], STDOUT_FILENO);
+```
+
+hvor:
+
+```text
+STDOUT_FILENO = 1
+```
+
+`dup2()` flytter ikke data. Den endrer bare **hva file descriptor 1 refererer til**.
+
+Før:
+
+```text
+Child 1
+
+fd 1          → Terminal
+pipefd[1]     → Pipe Write End
+```
+
+Etter:
+
+```text
+Child 1
+
+fd 1 ───────────────┐
+                    ▼
+               Pipe Write End
+                    ▲
+pipefd[1] ──────────┘
+```
+
+Nå peker både `fd 1` og `pipefd[1]` til samme pipe-end.
+
+Dermed betyr:
+
+```c
+write(STDOUT_FILENO, ...);
+```
+
+nå i praksis:
+
+```text
+ls output: write bytes into pipe
+```
+
+---
+
+### Connecting the Pipe to `grep`
+
+Andre child skal bli:
+
+```bash
+grep txt
+```
+
+Normalt peker `stdin` til terminalen:
+
+```text
+Child 2
+
+fd 0 → Keyboard / Terminal
+```
+
+Men vi vil ha:
+
+```text
+Child 2
+
+fd 0 → Pipe Read End
+```
+
+Derfor:
+
+```c
+dup2(pipefd[0], STDIN_FILENO);
+```
+
+hvor:
+
+```text
+STDIN_FILENO = 0
+```
+
+Før:
+
+```text
+Child 2
+
+fd 0          → Terminal
+pipefd[0]     → Pipe Read End
+```
+
+Etter:
+
+```text
+Child 2
+
+fd 0 ───────────────┐
+                    ▼
+                Pipe Read End
+                    ▲
+pipefd[0] ──────────┘
+```
+
+Når `grep` senere gjør:
+
+```c
+read(STDIN_FILENO, ...);
+```
+
+leser det derfor bytes fra pipe-en.
+
+---
+
+### What `dup2()` Achieves
+
+Nå har shell-et laget følgende I/O-oppsett:
+
+```text
+Child 1                           Child 2
+
+stdout                            stdin
+ fd 1                              fd 0
+   │                                ▲
+   ▼                                │
+Pipe Write End                Pipe Read End
+       │                           ▲
+       │                           │
+       └──── Kernel Buffer ────────┘
+```
+
+Det er dette `dup2()` gjør mulig:
+
+```text
+Child 1:
+stdout → pipe
+
+Child 2:
+stdin ← pipe
+```
+
+Ingen av programmene trenger å vite dette.
+
+`ls` skriver fortsatt bare til:
+
+```text
+stdout
+```
+
+og `grep` leser fortsatt bare fra:
+
+```text
+stdin
+```
+
+Shell-et har endret **hva stdout og stdin peker på**.
+
+---
+
+### Then `exec()` Replaces the Children
+
+Når descriptorene er konfigurert gjør første child:
+
+```c
+execvp("ls", ...);
+```
+
+og andre child:
+
+```c
+execvp("grep", ...);
+```
+
+`exec()` erstatter programmet i process-en, men det ferdige file-descriptor-oppsettet beholdes.
+
+Dermed får vi:
+
+```text
+Before exec:
+
+Child 1
+stdout → pipe
+
+
+After exec:
+
+ls
+stdout → pipe
+```
+
+og:
+
+```text
+Before exec:
+
+Child 2
+stdin ← pipe
+
+
+After exec:
+
+grep
+stdin ← pipe
+```
+
+Dette er grunnen til at shell-et gjør konfigureringen **mellom `fork()` og `exec()`**.
+
+---
+
+### The Complete Pipeline
+
+Hele mekanismen for:
+
+```bash
+ls | grep txt
+```
+
+kan nå beskrives slik:
+
+```text
+                       Shell
+                         │
+                       pipe()
+                         │
+          creates read end + write end
+                         │
+               ┌─────────┴─────────┐
+               │                   │
+             fork()              fork()
+               │                   │
+               ▼                   ▼
+            Child 1             Child 2
+               │                   │
+dup2(write end, stdout)   dup2(read end, stdin)
+               │                   │
+               ▼                   ▼
+            exec(ls)           exec(grep)
+               │                   │
+               ▼                   ▼
+          stdout (fd 1)       stdin (fd 0)
+               │                   ▲
+               ▼                   │
+          Pipe Write End      Pipe Read End
+               │                   ▲
+               └── Kernel Pipe ────┘
+                    byte stream
+```
+
+Når programmene kjører:
+
+```text
+ls
+ │
+ │ write(stdout)
+ ▼
+Kernel Pipe Buffer
+ │
+ │ read(stdin)
+ ▼
+grep
+```
+
+`ls` produserer bytes.
+
+Kernel lagrer dem midlertidig i pipe-bufferet.
+
+`grep` leser disse bytes gjennom sin vanlige `stdin`.
+
+---
+
+### Closing Unused Pipe Ends
+
+Etter `fork()` har både shell-et og children arvet pipe descriptors.
+
+Det betyr at det finnes flere references til:
+
+```text
+pipe read end
+pipe write end
+```
+
+Hver process bør derfor lukke endene den ikke trenger.
+
+For `ls`:
+
+```text
+needs:
+write end
+
+does not need:
+read end
+```
+
+så:
+
+```c
+close(pipefd[0]);
+```
+
+Etter `dup2()` trenger den heller ikke lenger den originale write descriptor-en:
+
+```c
+dup2(pipefd[1], STDOUT_FILENO);
+close(pipefd[1]);
+```
+
+Dette fungerer fordi:
+
+```text
+stdout (fd 1)
+```
+
+nå allerede refererer til pipe write end.
+
+---
+
+For `grep`:
+
+```text
+needs:
+read end
+
+does not need:
+write end
+```
+
+så:
+
+```c
+close(pipefd[1]);
+```
+
+Etter:
+
+```c
+dup2(pipefd[0], STDIN_FILENO);
+```
+
+kan den også lukke den originale read descriptor-en:
+
+```c
+close(pipefd[0]);
+```
+
+Dermed blir descriptor-oppsettet mye renere:
+
+```text
+ls
+
+fd 0 → terminal
+fd 1 → pipe write end
+fd 2 → terminal
+```
+
+og:
+
+```text
+grep
+
+fd 0 → pipe read end
+fd 1 → terminal
+fd 2 → terminal
+```
+
+---
+
+### Why Must the Parent Close the Pipe Ends?
+
+Parent shell trenger normalt ikke selv å lese eller skrive data gjennom pipe-en.
+
+Derfor bør parent lukke:
+
+```c
+close(pipefd[0]);
+close(pipefd[1]);
+```
+
+Dette er spesielt viktig for **EOF**.
+
+`grep` vet at input-streamen er ferdig først når:
+
+```text
+pipe buffer is empty
+        +
+no write descriptors remain open
+```
+
+Anta at `ls` terminerer, men shell-et fortsatt holder pipe write end åpen:
+
+```text
+ls exits
+   ↓
+its write descriptor closes
+   ↓
+BUT
+   ↓
+shell still owns write end
+   ↓
+kernel thinks more data may arrive
+   ↓
+grep waits
+```
+
+Selv om shell-et aldri skal skrive noe, ser kernel fortsatt en åpen writer.
+
+Derfor kan `grep` vente på data som aldri kommer.
+
+Når alle write references er lukket:
+
+```text
+ls exits
+   ↓
+no writers remain
+   ↓
+pipe buffer becomes empty
+   ↓
+read() returns EOF
+   ↓
+grep knows input is finished
+```
+
+---
+
+### Pipeline Setup — C Pattern
+
+Konseptuelt kan shell-et gjøre:
+
+```c
+int pipefd[2];
+pipe(pipefd);
+
+pid_t first = fork();
+
+if (first == 0) {
+    // Child 1: stdout → pipe
+    dup2(pipefd[1], STDOUT_FILENO);
+
+    close(pipefd[0]);
+    close(pipefd[1]);
+
+    execvp(...);
+}
+
+pid_t second = fork();
+
+if (second == 0) {
+    // Child 2: stdin ← pipe
+    dup2(pipefd[0], STDIN_FILENO);
+
+    close(pipefd[0]);
+    close(pipefd[1]);
+
+    execvp(...);
+}
+
+// Parent does not use the pipe
+close(pipefd[0]);
+close(pipefd[1]);
+
+waitpid(first, NULL, 0);
+waitpid(second, NULL, 0);
+```
+
+Det viktige er ikke å memorere hele koden.
+
+Det viktige er rekkefølgen:
+
+```text
+pipe()
+   ↓
+fork children
+   ↓
+dup2()
+   ↓
+close unused descriptors
+   ↓
+exec()
+```
+
+---
+
+### Multi-Stage Pipelines
+
+Samme idé kan utvides til flere programs:
+
+```bash
+program1 | program2 | program3
+```
+
+Da trenger vi to pipes:
+
+```text
+Program 1
+   │
+ stdout
+   ▼
+ Pipe 1
+   │
+ stdin
+   ▼
+Program 2
+   │
+ stdout
+   ▼
+ Pipe 2
+   │
+ stdin
+   ▼
+Program 3
+```
+
+Generelt:
+
+```text
+N programs
+    ↓
+N - 1 pipes
+```
+
+For tre programs:
+
+```text
+A | B | C
+
+A stdout → Pipe 1 → B stdin
+B stdout → Pipe 2 → C stdin
+```
+
+Shell-et konfigurerer file descriptorene til hvert child før `exec()`.
+
+Hvert program trenger bare å forholde seg til:
+
+```text
+stdin
+stdout
+```
+
+Program A trenger ikke vite at B finnes.
+
+Program B trenger ikke vite at input kommer fra A eller output går til C.
+
+Dette er en viktig styrke ved UNIX I/O-abstractionen.
+
+---
+
+### Compiler Pipeline Example
+
+Boka bruker et compiler-eksempel:
+
+```bash
+cpp file.c | cparse | cgen | as > file.o
+```
+
+Konseptuelt:
+
+```text
+cpp
+ │ stdout
+ ▼
+Pipe 1
+ │ stdin
+ ▼
+cparse
+ │ stdout
+ ▼
+Pipe 2
+ │ stdin
+ ▼
+cgen
+ │ stdout
+ ▼
+Pipe 3
+ │ stdin
+ ▼
+as
+ │ stdout
+ ▼
+file.o
+```
+
+Shell-et oppretter processes og pipes og setter opp descriptorene.
+
+Programmene kjører deretter uavhengig av shell-et.
+
+---
+
+### The Main Idea
+
+En pipeline fungerer fordi UNIX kombinerer tre mechanisms:
+
+```text
+pipe()
+→ create communication channel
+
+fork()
+→ create processes that inherit descriptors
+
+dup2()
+→ make stdin/stdout point to the pipe
+```
+
+Deretter:
+
+```text
+exec()
+→ replace children with the requested programs
+```
+
+Hele modellen:
+
+```text
+Shell
+  │
+  ├── pipe()
+  │
+  ├── fork()
+  │      ↓
+  │    Child 1
+  │    stdout → pipe
+  │
+  ├── fork()
+  │      ↓
+  │    Child 2
+  │    stdin ← pipe
+  │
+  ├── close unused descriptors
+  │
+  └── wait()
+
+           ↓
+
+      exec() in children
+
+           ↓
+
+Program A → Pipe → Program B
+```
+
+> **Shell-et flytter ikke dataen mellom programmene. Shell-et setter opp file descriptors. Kernel pipe-en flytter dataen.**
+
+
+## Shell Scripts and Interpreters
+
+Et shell trenger ikke bare lese commands fra keyboard.
+
+Commands kan også ligge i en file.
+
+```bash
+#!/bin/sh
+
+echo "Hello"
+ls
+```
+
+Dette er et **shell script**.
+
+Første linje:
+
+```text
+#!/bin/sh
+```
+
+kalles en **shebang**.
+
+Den angir hvilken interpreter som skal brukes.
+
+```text
+Script
+   │
+   │ #!/bin/sh
+   ▼
+/bin/sh
+   │
+   ▼
+read commands
+   │
+   ▼
+execute programs
+```
+
+Dermed trenger ikke en executable file nødvendigvis bestå av native machine instructions.
+
+Den kan også angi at innholdet skal kjøres gjennom en interpreter.
+
+Konseptuelt:
+
+```text
+Executable File
+      │
+      ├── Machine Code
+      │
+      └── #! Interpreter
+               │
+               ▼
+          Interpreter
+```
+
+Dette passer godt med UNIX I/O-modellen:
+
+```text
+Keyboard ─┐
+          ├──→ Shell reads commands
+File ─────┘
+```
+
+Shell-et trenger i prinsippet bare en input stream med commands.
+
+---
+
+
+
+================================================
+FILE: 04-interprocess-communication.qmd
+================================================
+---
+title: "Interprocess Communication"
+toc-depth: 3
+---
+
+## Interprocess Communication
+
+Processes er med vilje **isolert fra hverandre**.
+
+Hver process har sitt eget address space og kan normalt `ikke lese eller skrive direkte i memory til en annen process`.
+
+```text
+Process A                       Process B
+┌───────────────┐             ┌───────────────┐
+│ Address Space │      ✕      │ Address Space │
+└───────────────┘             └───────────────┘
+```
+
+Dette gir `protection og reliability`.
+
+Men samtidig trenger processes ofte å **samarbeide**.
+
+`Interprocess Communication` — **IPC** er mechanisms som lar separate processes kommunisere på en kontrollert måte.
+
+---
+
+## Why Processes Need IPC
+
+Større systems bygges ofte av flere spesialiserte processes.
+
+Et eksempel er en **printer server**.
+
+I stedet for at alle applications selv må håndtere printer queue og printer access:
+
+```text
+Application A ─┐
+Application B ─┼──→ Printer Server ──→ Printer
+Application C ─┘
+```
+
+kan én process implementere den spesialiserte funksjonaliteten. Applications trenger da en måte å sende requests til serveren.
+
+```text
+Application
+     │
+     │ request
+     ▼
+Communication Channel
+     │
+     ▼
+Printer Server
+```
+
+IPC løser derfor et grunnleggende problem:
+
+> Hvordan kan vi beholde process isolation, men samtidig la processes samarbeide?
+
+```text
+IPC = Isolation + Controlled Communication 
+```
+
+---
+
+## IPC Models
+
+Boka beskriver tre vanlige communication patterns:
+
+![Process Abstraction](images/IPS-models.png){#fig-process-abstraction width=75% fig-align="center"}
+
+De skiller seg hovedsakelig i **hvordan data flyter mellom programmene**.
+
+### Producer–Consumer
+
+Én process produserer data. En annen process konsumerer dataen.
+
+```text
+Producer ───────────────→ Consumer
+              data
+```
+
+Communication går **én vei**. Dette kjenner vi allerede fra pipelines og Java:
+
+```bash
+ls | grep txt
+```
+
+```text
+ls
+ │
+ │ produces bytes
+ ▼
+Pipe
+ │
+ │ consumes bytes
+ ▼
+grep
+```
+
+**En consumer kan selv være producer for neste process:** Dette gjør det mulig å chain-e mange små programs sammen.
+
+```text
+A -> B -> c
+```
+
+---
+
+### Client–Server
+
+Client-server bruker communication i **begge retninger**.
+
+```text
+Client ──────────────→ Server
+          Request
+
+Client ←────────────── Server
+           Reply
+```
+
+Serveren tilbyr en bestemt service. Eksempler kan være:
+
+* Printer Management
+* Display Management
+* Other Shared Services
+
+Client ber serveren utføre en operation, og serveren sender resultatet tilbake.
+
+---
+
+### Communication Through Files
+
+Programs kan også kommunisere gjennom files.
+
+```text
+Process A
+    │
+  write()
+    ▼
+   File
+
+  [time]
+
+   File
+    │
+   read()
+    ▼
+Process B
+```
+
+Den viktige forskjellen er **time**. Producer–consumer og client-server i denne delen bruker processes som kjører samtidig.
+
+File-based communication trenger ikke gjøre det:
+
+```text
+Producer–Consumer / Client–Server
+→ processes communicate while running
+
+File System
+→ writer and reader can run at different times
+```
+
+Data må derfor lagres **persistently** og ha et navn slik at det kan finnes igjen senere. Persistent storage behandles senere i pensum.
+
+Her fokuserer vi på processes som kjører samtidig på samme machine.
+
+---
+
+## Producer–Consumer Communication
+
+Producer–consumer er en **one-way communication channel**.
+
+`Producer skriver data:`
+
+```c
+write(fd, buffer, size);
+```
+
+`Consumer leser data:`
+
+```c
+read(fd, buffer, size);
+```
+
+Kernel står mellom processene og tilbyr operasjonen gjennom systemcalls.
+
+```text
+Producer
+   │
+ write()
+   ▼
+Kernel Buffer
+   │
+ read()
+   ▼
+Consumer
+```
+
+Processene trenger dermed `ikke direkte tilgang til hverandres address spaces`.
+
+---
+
+### Byte Stream and Kernel Buffering
+
+En pipe representerer data som en **stream of bytes**.
+
+Det betyr at:
+
+```text
+one write()
+     ≠
+necessarily one read()
+```
+
+Producer kan for eksempel skrive:
+
+```text
+4 KB
+4 KB
+4 KB
+```
+
+mens consumer leser:
+
+```text
+1 KB
+1 KB
+1 KB
+1 KB
+...
+```
+
+Consumer får bare de neste tilgjengelige bytes i streamen.
+
+```text
+Producer
+
+AAAA BBBB CCCC
+      │
+      ▼
+────────────────────────
+ continuous byte stream
+────────────────────────
+      │
+      ▼
+
+Consumer
+
+AA
+AAB
+BBB
+CC
+CC
+```
+
+`write()`-grensene er altså ikke nødvendigvis synlige for reader.
+
+---
+
+Mellom processene ligger et **kernel buffer**.
+
+```text
+Producer
+    │
+  write()
+    ▼
+┌────────────────────┐
+│   Kernel Buffer    │
+└─────────┬──────────┘
+          │
+        read()
+          ▼
+      Consumer
+```
+
+Bufferet gjør at producer og consumer kan kjøre i forskjellig tempo.
+
+Producer trenger ikke vente på at consumer leser etter hver eneste `write()`.
+
+```text
+Producer
+   │
+   ├── write()
+   ├── write()
+   └── write()
+        │
+        ▼
+Kernel Buffer
+████████████
+        │
+        ▼
+Consumer
+```
+
+Kernel bufferet **decoupler execution** mellom processene.
+
+---
+
+### Blocking and Flow Control
+
+Kernel bufferet har begrenset kapasitet.
+
+Det gir automatisk **flow control** mellom producer og consumer.
+
+#### Producer is faster
+
+Hvis producer skriver raskere enn consumer leser:
+
+```text
+Producer
+↓↓↓↓↓↓↓↓↓
+
+Kernel Buffer
+████████████████ FULL
+
+Consumer
+↓↓
+```
+
+kan bufferet bli fullt.
+
+Neste:
+
+```c
+write();
+```
+
+kan da blocke:
+
+```text
+write()
+   ↓
+buffer full
+   ↓
+Producer BLOCKED
+```
+
+Når consumer leser:
+
+```text
+Consumer read()
+      ↓
+space becomes available
+      ↓
+Producer READY
+```
+
+---
+
+#### Consumer is faster
+
+Hvis consumer leser raskere enn producer skriver:
+
+```text
+Producer
+   ↓
+
+Kernel Buffer
+[ EMPTY ]
+
+   ↓↓↓↓↓
+Consumer
+```
+
+kan:
+
+```c
+read();
+```
+
+blocke.
+
+```text
+read()
+   ↓
+buffer empty
+   ↓
+Consumer BLOCKED
+```
+
+Når producer skriver nye bytes:
+
+```text
+Producer write()
+      ↓
+data available
+      ↓
+Consumer READY
+```
+
+Dermed:
+
+```text
+Producer too fast
+→ write() blocks
+
+Consumer too fast
+→ read() blocks
+```
+
+Kernel sørger for at processene automatisk tilpasses hverandres tempo.
+
+::: {.callout-note}
+
+## Why Buffering Helps
+
+Kernel buffering betyr også at operating systemet ikke trenger å context-switche (bytte kjørende process) mellom producer og consumer for hver lille I/O-operation.
+
+På en multicore-machine kan de dessuten kjøre parallelt.
+
+```text
+Core 1                 Core 2
+
+Producer               Consumer
+   │                       ▲
+   └── Kernel Buffer ──────┘
+```
+
+Hovedpoenget er likevel at bufferet lar processene kjøre relativt uavhengig.
+:::
+
+---
+
+### Closing the Channel and EOF
+
+Producer må til slutt signalisere at det ikke kommer mer data. I UNIX skjer dette ved å lukke write side av pipe-en:
+
+```c
+close(write_fd);
+```
+
+
+Hele sekvensen:
+
+```text
+Producer finishes
+      ↓
+close(write end)
+      ↓
+Consumer reads remaining bytes
+      ↓
+Buffer becomes empty
+      ↓
+No writers remain
+      ↓
+read() → EOF
+```
+
+Dette er hvorfor det var viktig å lukke unused pipe descriptors i shell-et.
+
+Hvis en annen process fortsatt holder write end åpen:
+
+```text
+Producer exits
+      ↓
+another write descriptor still exists
+      ↓
+Kernel thinks more data may arrive
+      ↓
+Consumer does NOT get EOF (stuck)
+```
+
+Fra consumerens perspektiv fungerer pipe-end omtrent som en file:
+
+```text
+File
+ │
+ ├── bytes
+ └── EOF
+
+
+Pipe
+ │
+ ├── bytes
+ └── EOF
+```
+
+Dette er igjen UNIX **uniformity**.
+
+---
+
+## Client–Server Communication
+
+Client-server trenger communication begge veier:
+
+```text
+Client ─────────→ Server
+       request
+
+Client ←───────── Server
+        reply
+```
+
+Dette kan ses som **to communication channels**:
+
+```text
+                 REQUEST
+
+Client ─────────────────────► Server
+
+
+                  REPLY
+
+Client ◄───────────────────── Server
+```
+
+En channel brukes til requests.
+
+Den andre brukes til replies.
+
+---
+
+### Request–Reply
+
+En typisk client gjør:
+
+```text
+compute request
+      ↓
+write(request)
+      ↓
+read(reply)
+      ↓
+continue
+```
+
+Forenklet C:
+
+```c
+char request[REQUEST_SIZE];
+char reply[REPLY_SIZE];
+
+// Build request
+
+write(output, request, REQUEST_SIZE);
+
+// Wait for server reply
+read(input, reply, REPLY_SIZE);
+```
+
+Serveren gjør motsatt:
+
+```text
+wait for request
+      ↓
+read(request)
+      ↓
+perform operation
+      ↓
+write(reply)
+      ↓
+wait for next request
+```
+
+Forenklet:
+
+```c
+char request[REQUEST_SIZE];
+char reply[REPLY_SIZE];
+
+while (1) {
+
+    read(input, request, REQUEST_SIZE);
+
+    // Perform operation
+
+    write(output, reply, REPLY_SIZE);
+}
+```
+
+Hele request/reply-sekvensen:
+
+![Process Abstraction](images/RequestReplyInterProcess.png){#fig-process-abstraction width=95% fig-align="center"}
+
+Client kan blocke mens den venter på reply:
+
+```text
+Client
+  │
+write(request)
+  │
+read(reply)
+  │
+  ▼
+BLOCKED
+```
+
+Serveren kan på samme måte blocke mens den venter på en ny request:
+
+```text
+Server
+  │
+read(request)
+  │
+no request
+  ▼
+BLOCKED
+```
+
+Blocking I/O fungerer dermed også som en enkel synchronization mechanism.
+
+---
+
+### Multiple Clients with `select()`
+
+Én server skal ofte betjene mange clients.
+
+```text
+Client A ─┐
+Client B ─┼────→ Server
+Client C ─┘
+```
+
+Anta at serveren har én file descriptor per client:
+
+```text
+Client A → fd 3
+Client B → fd 4
+Client C → fd 5
+```
+
+Problemet er:
+
+```c
+read(3, ...);
+```
+
+Hvis Client A ikke har sendt noe:
+
+```text
+read(fd 3)
+    ↓
+BLOCKED
+```
+
+selv om Client B allerede har en request klar. Serveren trenger derfor å kunne spørre:
+
+> Hvilken av disse descriptorene har data tilgjengelig?
+
+UNIX tilbyr:
+
+```c
+select();
+```
+
+Konseptuelt:
+
+```text
+fd 3 ─┐
+fd 4 ─┼──→ select() ──→ ready descriptor
+fd 5 ─┘
+```
+
+Hvis Client B sender en request:
+
+```text
+fd 3 ─┐
+fd 4 ─┼──→ select() ──→ fd 4 READY
+fd 5 ─┘
+```
+
+Serveren kan så:
+
+```text
+select()
+   ↓
+find ready fd
+   ↓
+read(request)
+   ↓
+perform operation
+   ↓
+write(reply)
+   ↓
+repeat
+```
+
+`select()` gjør dermed at serveren kan vente på mange communication channels uten busy waiting.
+
+---
+
+### Performance Considerations
+
+Client-server communication krever vanligvis flere transitions mellom processes og kernel.
+
+```text
+Client
+  │
+write()
+  ▼
+Kernel
+  ▼
+Server
+  │
+write()
+  ▼
+Kernel
+  ▼
+Client
+```
+
+Dette gir overhead.
+
+Boka diskuterer derfor noen mulige optimizations.
+
+#### Combining Operations
+
+Client gjør ofte:
+
+```c
+write(request);
+read(reply);
+```
+
+og server:
+
+```c
+read(request);
+write(reply);
+```
+
+Hvis slike operations kan kombineres kan systemet redusere antall kernel crossings.
+
+---
+
+#### Processor Donation
+
+Etter at client har sendt request må den ofte uansett vente.
+
+I stedet for:
+
+```text
+Client
+  ↓
+Kernel
+  ↓
+Scheduler
+  ↓
+eventually Server
+```
+
+kan CPU-en raskere gis videre til serveren:
+
+```text
+Client sends request
+       ↓
+Server gets CPU
+       ↓
+Server handles request
+```
+
+Målet er lavere latency.
+
+---
+
+#### Shared Memory
+
+På en multicore-machine kan client og server kjøre samtidig.
+
+Kernel kan da sette opp et **shared memory region** som begge får tilgang til:
+
+```text
+Client                 Server
+   │                      │
+   └──────┐        ┌──────┘
+          ▼        ▼
+      ┌──────────────┐
+      │ Shared Memory│
+      └──────────────┘
+```
+
+Da kan data overføres uten at hver request må kopieres gjennom et kernel buffer.
+
+```text
+Buffered IPC:
+
+Client → Kernel → Server
+
+
+Shared Memory:
+
+Client ↔ Shared Memory ↔ Server
+```
+
+Kernel er fortsatt nødvendig for å opprette og beskytte shared memory regionen.
+
+
+
+================================================
+FILE: 05-operating-system-structure.qmd
+================================================
+[Binary file]
+
+
+================================================
+FILE: 06-practical.qmd
+================================================
+---
+title: "The Programming Interface - Practical"
+---
+
+## Overview
+
+Denne øvingen samler de viktigste mechanisms fra Chapter 3:
+
+```text
+Process Management
+    │
+    ├── fork()
+    ├── exec()
+    └── wait()
+    │
+    ▼
+Minimal Shell
+    │
+    ├── command parsing
+    ├── redirection
+    ├── pipes
+    ├── background processes
+    └── signals
+```
+
+Målet er ikke bare å få programmene til å kjøre, men å observere:
+
+```text
+C program
+   ↓
+system call
+   ↓
+kernel
+   ↓
+process creation / program replacement / blocking
+```
+
+---
+
+# Part 1 — `fork()`, `exec()` and `wait()`
+
+Vi starter med et lite program som viser den vanligste UNIX-modellen for å starte et nytt program:
+
+```text
+Parent
+  │
+fork()
+  │
+  ├───────────────┐
+  ▼               ▼
+Parent           Child
+  │               │
+wait()          exec()
+  │               │
+  │          new program
+  │               │
+  └──── waits ─────┘
+```
+
+---
+
+## 1.1 Create `forkexec.c`
+
+Opprett filen:
+
+```bash
+nano forkexec.c
+```
+
+eller med VS Code:
+
+```bash
+code forkexec.c
+```
+
+Legg inn:
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <sys/wait.h>
+
+int main(void)
+{
+    printf("before fork: pid=%d\n", getpid());
+
+    pid_t pid = fork();
+
+    if (pid == 0) {
+        printf("child: about to exec ls\n");
+
+        char *args[] = { "ls", "-l", NULL };
+
+        execvp(args[0], args);
+
+        // Only reached if execvp() fails
+        perror(args[0]);
+        exit(1);
+    }
+
+    printf("parent: waiting for child %d\n", pid);
+
+    wait(NULL);
+
+    printf("parent: child finished\n");
+
+    return 0;
+}
+```
+
+---
+
+## 1.2 Compile and Run
+
+Compile:
+
+```bash
+gcc -Wall -Wextra forkexec.c -o forkexec
+```
+
+Run:
+
+```bash
+./forkexec
+```
+
+Kjør programmet flere ganger.
+
+Du vil få noe i denne retningen:
+
+```text
+before fork: pid=1234
+parent: waiting for child 1235
+child: about to exec ls
+
+... output from ls -l ...
+
+parent: child finished
+```
+
+Rekkefølgen mellom:
+
+```text
+parent: waiting...
+```
+
+og:
+
+```text
+child: about to exec...
+```
+
+er ikke garantert.
+
+Begge processes eksisterer etter `fork()`, og scheduler bestemmer hvilken som kjører først.
+
+---
+
+## What Happens at `fork()`?
+
+Før `fork()` finnes bare én process:
+
+```text
+Process
+PID = 1234
+
+printf("before fork")
+        │
+        ▼
+      fork()
+```
+
+Etter `fork()`:
+
+```text
+              fork()
+                │
+       ┌────────┴────────┐
+       ▼                 ▼
+    Parent             Child
+  PID = 1234         PID = 1235
+
+    pid = 1235          pid = 0
+```
+
+Begge fortsetter execution **rett etter samme `fork()` call**.
+
+Forskjellen er return value.
+
+```c
+pid_t pid = fork();
+```
+
+Parent får:
+
+```text
+pid > 0
+```
+
+og verdien er PID-en til child.
+
+Child får:
+
+```text
+pid == 0
+```
+
+Dette lar samme program finne ut hvilken process det kjører i.
+
+---
+
+## Why Is `"before fork"` Printed Only Once?
+
+Denne linjen:
+
+```c
+printf("before fork: pid=%d\n", getpid());
+```
+
+kjøres **før**:
+
+```c
+fork();
+```
+
+På dette tidspunktet finnes bare én process.
+
+```text
+printf()
+   ↓
+fork()
+   ↓
+two processes
+```
+
+Derfor blir meldingen normalt skrevet én gang.
+
+Koden etter `fork()` kan derimot kjøres av både parent og child.
+
+---
+
+## What Happens at `execvp()`?
+
+Child gjør:
+
+```c
+execvp(args[0], args);
+```
+
+hvor:
+
+```c
+char *args[] = { "ls", "-l", NULL };
+```
+
+Child process blir da ikke til en **ny process**.
+
+I stedet erstattes programmet som child kjører:
+
+```text
+Child Process
+PID = 1235
+
+forkexec program
+      │
+      │ execvp("ls", ...)
+      ▼
+ls program
+
+PID = 1235
+```
+
+Process identity beholdes, men processens program image erstattes.
+
+Konseptuelt gjør kernel:
+
+```text
+exec()
+  ↓
+load new program
+  ↓
+replace address space contents
+  ↓
+set up arguments
+  ↓
+initialize CPU context
+  ↓
+start new program
+```
+
+Hvis `execvp()` lykkes:
+
+```text
+execvp()
+   ↓
+new program starts
+```
+
+og den gamle koden fortsetter **ikke**.
+
+Derfor ligger:
+
+```c
+perror(args[0]);
+```
+
+etter `execvp()`.
+
+Den kan bare nås dersom `execvp()` feiler.
+
+---
+
+## What Happens at `wait()`?
+
+Parent gjør:
+
+```c
+wait(NULL);
+```
+
+Hvis child fortsatt kjører:
+
+```text
+Parent
+  │
+wait()
+  ▼
+BLOCKED
+```
+
+Scheduler kan da kjøre child eller andre processes.
+
+Når child terminerer:
+
+```text
+Child
+  │
+ exit
+  ▼
+Kernel records exit status
+  │
+  ▼
+Parent becomes READY
+  │
+  ▼
+wait() returns
+```
+
+Parent fortsetter så med:
+
+```c
+printf("parent: child finished\n");
+```
+
+Dermed får vi:
+
+```text
+Parent                      Child
+
+fork()
+ │                            │
+ ├───────────────────────────►│
+ │                            │
+wait()                      exec(ls)
+ │                            │
+BLOCKED                      ls runs
+ │                            │
+ │                           exit()
+ │◄───────────────────────────┘
+ │
+wait returns
+ │
+continue
+```
+
+---
+
+## What If We Remove `wait()`?
+
+Prøv å kommentere ut:
+
+```c
+wait(NULL);
+```
+
+Compile og kjør igjen.
+
+```bash
+gcc -Wall -Wextra forkexec.c -o forkexec
+./forkexec
+```
+
+Nå trenger ikke parent vente på child.
+
+```text
+Parent                    Child
+
+fork()
+ │                         │
+ │                         │
+continue                  exec()
+ │                         │
+exit                      program runs
+```
+
+Output kan derfor komme i en annen rekkefølge.
+
+Et shell som ikke venter på et foreground program kan for eksempel vise neste prompt mens child fortsatt skriver til terminalen.
+
+---
+
+## Why `fork()` + `exec()`?
+
+Hvorfor gjør ikke shell-et bare:
+
+```c
+execvp(...);
+```
+
+direkte?
+
+Fordi `exec()` erstatter programmet i **samme process**.
+
+```text
+Shell
+  │
+exec(ls)
+  ▼
+ ls
+```
+
+Shell-et ville dermed forsvinne.
+
+Med:
+
+```text
+fork()
+   +
+exec()
+```
+
+får vi:
+
+```text
+              Shell
+                │
+              fork()
+                │
+       ┌────────┴────────┐
+       ▼                 ▼
+     Parent            Child
+     Shell              │
+       │              exec()
+     wait()              │
+       │                 ▼
+       │                 ls
+       │                 │
+       └──── waits ──────┘
+```
+
+Parent fortsetter å være shell.
+
+Child kan erstattes av programmet brukeren ønsket å starte.
+
+---
+
+# 1.3 Watch the Kernel with `strace`
+
+Vi kan observere system calls direkte med:
+
+```bash
+strace -e trace=clone,execve,wait4 ./forkexec 2>&1 | grep -E "clone|execve|wait4"
+```
+
+På Linux implementeres process creation ofte gjennom en underliggende `clone()`-variant.
+
+Se spesielt etter:
+
+```text
+clone(...)
+```
+
+som er relatert til process creation,
+
+```text
+execve(...)
+```
+
+som laster et nytt program,
+
+og:
+
+```text
+wait4(...)
+```
+
+som brukes når parent venter på child.
+
+Modellen er:
+
+```text
+C Program
+   │
+   ├── fork()
+   │      ↓
+   │    clone-like kernel operation
+   │
+   ├── execvp()
+   │      ↓
+   │    execve()
+   │
+   └── wait()
+          ↓
+        wait4()
+```
+
+::: {.callout-note}
+## Follow the Child Too
+
+Hvis du ønsker å følge child process eksplisitt med `strace`, er dette nyttig:
+
+```bash
+strace -f -e trace=clone,execve,wait4 ./forkexec
+```
+
+`-f` gjør at `strace` følger processes som blir opprettet.
+:::
+
+---
+
+## Checkpoint — Process Management
+
+Du bør nå kunne forklare denne kjeden uten å se på notatene:
+
+```text
+fork()
+  ↓
+create child process
+  ↓
+parent + child continue
+
+child:
+exec()
+  ↓
+replace program
+
+parent:
+wait()
+  ↓
+block until child terminates
+```
+
+Og viktig:
+
+```text
+fork()
+→ creates process
+
+exec()
+→ does NOT create process
+→ replaces current program
+
+wait()
+→ synchronizes parent with child
+```
+
+---
+
+## 1.4 Challenge — `vfork()`
+
+Oppgaven foreslår å bytte:
+
+```c
+fork();
+```
+
+med:
+
+```c
+vfork();
+```
+
+`vfork()` er en variant designet for situasjonen:
+
+```text
+create child
+      ↓
+immediately exec()
+```
+
+I stedet for å lage en fullstendig separat copy av parentens address space med én gang, deler child midlertidig parentens address space.
+
+```text
+fork():
+
+Parent Address Space
+        ↓ copy / COW
+Child Address Space
+```
+
+mot konseptuelt:
+
+```text
+vfork():
+
+Parent
+  │
+  └──── temporarily shared ──── Child
+                                  │
+                                exec()
+                                  │
+                                  ▼
+                         new address space
+```
+
+Dette gjør `vfork()` mer restriktiv.
+
+Child må være svært forsiktig med å endre memory før `exec()`.
+
+For moderne code bør du normalt bruke:
+
+```c
+fork();
+```
+
+med mindre du har en konkret grunn til noe annet.
+
+---
+
+# Part 2 — A Minimal Shell
+
+Nå bruker vi de samme mechanisms til å lage et svært enkelt shell.
+
+Et shell følger i hovedsak:
+
+```text
+print prompt
+    ↓
+read command
+    ↓
+fork()
+    ↓
+child → exec()
+parent → wait()
+    ↓
+print new prompt
+```
+
+Dette demonstrerer hvordan programming interface-et kommer sammen i et ekte user-level program.
+
+---
+
+## 2.1 Create `myshell.c`
+
+Opprett:
+
+```bash
+nano myshell.c
+```
+
+Legg inn:
+
+```c
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+#include <sys/wait.h>
+
+extern char **environ;
+
+int main(void)
+{
+    char line[1024];
+
+    while (1) {
+
+        printf("$ ");
+        fflush(stdout);
+
+        if (fgets(line, sizeof(line), stdin) == NULL) {
+            break;
+        }
+
+        line[strcspn(line, "\n")] = '\0';
+
+        if (strlen(line) == 0) {
+            continue;
+        }
+
+        if (strcmp(line, "exit") == 0) {
+            break;
+        }
+
+        pid_t pid = fork();
+
+        if (pid == 0) {
+
+            char *args[] = { line, NULL };
+
+            execve(line, args, environ);
+
+            perror(line);
+            return 1;
+        }
+
+        wait(NULL);
+    }
+
+    return 0;
+}
+```
+
+---
+
+## Understanding the Shell Loop
+
+### Read Input
+
+```c
+fgets(line, sizeof(line), stdin);
+```
+
+leser command fra:
+
+```text
+Keyboard
+   ↓
+stdin
+   ↓
+fgets()
+   ↓
+line[]
+```
+
+For eksempel:
+
+```text
+/bin/ls
+```
+
+---
+
+### Remove the Newline
+
+`fgets()` beholder normalt newline-character:
+
+```text
+"/bin/ls\n"
+```
+
+Denne linjen:
+
+```c
+line[strcspn(line, "\n")] = '\0';
+```
+
+erstatter newline med null terminator:
+
+```text
+"/bin/ls\0"
+```
+
+slik at vi får en vanlig C string.
+
+---
+
+### Built-In `exit`
+
+```c
+if (strcmp(line, "exit") == 0) {
+    break;
+}
+```
+
+`exit` kjøres ikke gjennom `exec()`.
+
+Det håndteres direkte av shell-et.
+
+Dette er et eksempel på en **shell built-in**.
+
+Shell må selv avslutte sin egen loop:
+
+```text
+$ exit
+   ↓
+break
+   ↓
+shell terminates
+```
+
+---
+
+### Create the Child
+
+```c
+pid_t pid = fork();
+```
+
+Vi får:
+
+```text
+              myshell
+                 │
+               fork()
+                 │
+        ┌────────┴────────┐
+        ▼                 ▼
+     Parent             Child
+```
+
+---
+
+### Child Runs the Command
+
+Child gjør:
+
+```c
+execve(line, args, environ);
+```
+
+Eksempel:
+
+```text
+line = "/bin/ls"
+```
+
+gir:
+
+```text
+Child
+  │
+execve("/bin/ls")
+  ▼
+ ls
+```
+
+---
+
+### Parent Waits
+
+Parent gjør:
+
+```c
+wait(NULL);
+```
+
+```text
+Parent Shell
+    │
+  wait()
+    │
+    ▼
+ BLOCKED
+
+Child runs command
+
+    ↓
+
+Child exits
+
+    ↓
+
+Parent continues
+    │
+    ▼
+prints "$ " again
+```
+
+---
+
+## 2.2 Compile and Run
+
+Compile:
+
+```bash
+gcc -Wall -Wextra myshell.c -o myshell
+```
+
+Run:
+
+```bash
+./myshell
+```
+
+Du får:
+
+```text
+$
+```
+
+Prøv:
+
+```text
+$ ls
+```
+
+Hva skjer?
+
+Du vil sannsynligvis få:
+
+```text
+ls: No such file or directory
+```
+
+eller tilsvarende.
+
+---
+
+## Why Doesn't `ls` Work?
+
+Problemet er denne callen:
+
+```c
+execve(line, args, environ);
+```
+
+`execve()` forventer en **path til executable file**.
+
+Hvis du skriver:
+
+```text
+ls
+```
+
+prøver programmet konseptuelt:
+
+```text
+execve("ls", ...)
+```
+
+Kernel vet ikke automatisk at den skal lete etter:
+
+```text
+/bin/ls
+```
+
+eller:
+
+```text
+/usr/bin/ls
+```
+
+Prøv derfor:
+
+```text
+$ /bin/ls
+```
+
+eller finn den faktiske path-en:
+
+```bash
+which ls
+```
+
+Typisk:
+
+```text
+/usr/bin/ls
+```
+
+og kjør:
+
+```text
+$ /usr/bin/ls
+```
+
+Dette bør fungere.
+
+---
+
+## `execve()` vs. `execvp()`
+
+Dette er en viktig forskjell.
+
+### `execve()`
+
+```c
+execve("/usr/bin/ls", args, environ);
+```
+
+krever en eksplisitt path.
+
+```text
+program gives full path
+        ↓
+execve()
+        ↓
+kernel loads file
+```
+
+---
+
+### `execvp()`
+
+```c
+execvp("ls", args);
+```
+
+kan søke gjennom directories i environment variable:
+
+```text
+PATH
+```
+
+Eksempel:
+
+```bash
+echo $PATH
+```
+
+kan gi:
+
+```text
+/usr/local/bin:/usr/bin:/bin
+```
+
+`execvp("ls", ...)` søker konseptuelt:
+
+```text
+/usr/local/bin/ls
+        ↓ not found
+
+/usr/bin/ls
+        ↓ found
+
+execve("/usr/bin/ls", ...)
+```
+
+Dermed fungerer:
+
+```text
+ls
+```
+
+slik vi forventer fra et vanlig shell.
+
+---
+
+## Check the Manual
+
+Se documentation:
+
+```bash
+man 2 execve
+```
+
+og:
+
+```bash
+man 3 exec
+```
+
+Se spesielt forskjellen mellom:
+
+```text
+execve
+execv
+execvp
+execl
+execlp
+```
+
+`p` i:
+
+```text
+execvp
+execlp
+```
+
+betyr at function-en søker gjennom `PATH`.
+
+---
+
+## Limitation: No Command Parsing
+
+Det minimale shell-et behandler hele input-linjen som én string.
+
+Hvis du skriver:
+
+```text
+ls -l
+```
+
+blir:
+
+```text
+line = "ls -l"
+```
+
+Shell-et tolker dermed dette som navnet på én executable:
+
+```text
+"ls -l"
+```
+
+i stedet for:
+
+```text
+program = "ls"
+
+argument = "-l"
+```
+
+Et ekte shell må derfor **tokenize** command line.
+
+---
+
+# 2.3 Extension — Tokenising Commands
+
+Vi ønsker å transformere:
+
+```text
+ls -l /tmp
+```
+
+til:
+
+```text
+args[0] = "ls"
+args[1] = "-l"
+args[2] = "/tmp"
+args[3] = NULL
+```
+
+slik at:
+
+```c
+execvp(args[0], args);
+```
+
+kan brukes.
+
+En enkel start er `strtok()`:
+
+```c
+char *args[64];
+int i = 0;
+
+char *token = strtok(line, " \t");
+
+while (token != NULL && i < 63) {
+    args[i++] = token;
+    token = strtok(NULL, " \t");
+}
+
+args[i] = NULL;
+```
+
+Deretter:
+
+```c
+execvp(args[0], args);
+```
+
+Dataflow:
+
+```text
+"ls -l /tmp"
+      │
+    strtok()
+      ▼
+┌──────────────┐
+│ args[0] "ls" │
+│ args[1] "-l" │
+│ args[2] "/tmp"│
+│ args[3] NULL │
+└──────────────┘
+      │
+      ▼
+   execvp()
+```
+
+::: {.callout-note}
+## Limitation
+
+Enkel `strtok()` parsing håndterer ikke automatisk ting som:
+
+```bash
+echo "hello world"
+```
+
+riktig.
+
+Et ekte shell trenger en mer avansert parser.
+
+For denne øvingen er målet først å forstå mekanismen.
+:::
+
+---
+
+# 2.4 Extension — Background Processes
+
+Vanlig:
+
+```bash
+sleep 5
+```
+
+kjøres som foreground job.
+
+Shell gjør:
+
+```text
+fork()
+  ↓
+parent wait()
+```
+
+og prompt kommer først tilbake når command er ferdig.
+
+Med:
+
+```bash
+sleep 5 &
+```
+
+skal shell **ikke vente**.
+
+```text
+Shell
+  │
+fork()
+  │
+  ├───────────────┐
+  ▼               ▼
+Parent           Child
+  │               │
+NO wait()       exec(sleep)
+  │
+new prompt
+```
+
+Konseptuelt:
+
+```c
+if (!background) {
+    waitpid(pid, NULL, 0);
+}
+```
+
+Shell-et bør senere holde oversikt over background process PIDs slik at det kan samle exit status når de terminerer.
+
+---
+
+# 2.5 Extension — Output Redirection
+
+Vi ønsker:
+
+```bash
+ls > output.txt
+```
+
+Dataflow:
+
+```text
+ls
+ │
+stdout
+ │
+ ▼
+output.txt
+```
+
+I child **før `execvp()`**:
+
+```c
+int fd = open(
+    "output.txt",
+    O_WRONLY | O_CREAT | O_TRUNC,
+    0644
+);
+
+dup2(fd, STDOUT_FILENO);
+
+close(fd);
+
+execvp(args[0], args);
+```
+
+Før:
+
+```text
+stdout (fd 1)
+     ↓
+Terminal
+```
+
+etter `dup2()`:
+
+```text
+stdout (fd 1)
+     ↓
+output.txt
+```
+
+Programmet trenger ikke vite at output er redirectet.
+
+---
+
+# 2.6 Extension — Input Redirection
+
+For:
+
+```bash
+sort < input.txt
+```
+
+ønsker vi:
+
+```text
+input.txt
+   │
+   ▼
+stdin
+   │
+   ▼
+sort
+```
+
+Child kan gjøre:
+
+```c
+int fd = open("input.txt", O_RDONLY);
+
+dup2(fd, STDIN_FILENO);
+
+close(fd);
+
+execvp(args[0], args);
+```
+
+---
+
+# 2.7 Extension — Pipes
+
+Vi ønsker:
+
+```bash
+ls | grep txt
+```
+
+Dataflow:
+
+```text
+ls
+ │
+stdout
+ ▼
+┌───────────────┐
+│  Kernel Pipe  │
+└───────┬───────┘
+        │
+       stdin
+        ▼
+      grep
+```
+
+Opprett pipe:
+
+```c
+int pipefd[2];
+
+pipe(pipefd);
+```
+
+Dette gir:
+
+```text
+pipefd[0] → read end
+pipefd[1] → write end
+```
+
+### First Child
+
+```text
+ls
+ │
+stdout
+ ▼
+pipe write end
+```
+
+med:
+
+```c
+dup2(pipefd[1], STDOUT_FILENO);
+```
+
+### Second Child
+
+```text
+pipe read end
+ │
+ ▼
+stdin
+ │
+ ▼
+grep
+```
+
+med:
+
+```c
+dup2(pipefd[0], STDIN_FILENO);
+```
+
+Deretter brukes:
+
+```c
+execvp();
+```
+
+i begge children.
+
+Den komplette modellen:
+
+```text
+             Shell
+               │
+             pipe()
+               │
+      ┌────────┴────────┐
+      │                 │
+    fork()            fork()
+      │                 │
+      ▼                 ▼
+   Child 1           Child 2
+      │                 │
+stdout → pipe       stdin ← pipe
+      │                 │
+   exec(ls)          exec(grep)
+      │                 │
+      └───── data ─────►│
+```
+
+Unused pipe ends må lukkes med:
+
+```c
+close();
+```
+
+ellers kan EOF-handling bli feil.
+
+---
+
+# 2.8 Extension — Signal Handling
+
+Når brukeren trykker:
+
+```text
+Ctrl+C
+```
+
+sender terminalen vanligvis:
+
+```text
+SIGINT
+```
+
+til foreground process group.
+
+Et shell ønsker ofte:
+
+```text
+Shell
+→ survive Ctrl+C
+
+Foreground child
+→ receive Ctrl+C
+```
+
+Shell-et kan konfigurere signal handling med:
+
+```c
+sigaction();
+```
+
+Oppgaven peker også på:
+
+```text
+SA_RESTART
+```
+
+som kan gjøre at enkelte interrupted system calls automatisk restartes etter at signal handler er ferdig.
+
+Konseptuelt:
+
+```text
+Ctrl+C
+   │
+   ▼
+SIGINT
+   │
+   ├── Shell → handles / ignores appropriately
+   │
+   └── Foreground Child → default action
+                           ↓
+                         terminate
+```
+
+Signal handling er fort et større tema i seg selv.
+
+Her er hovedideen:
+
+> Shell-et og programs det starter trenger ikke nødvendigvis ha samme signal behavior.
+
+---
+
+# Putting the Exercise Together
+
+Vi startet med:
+
+```text
+fork()
+exec()
+wait()
+```
+
+og observerte direkte hvordan UNIX starter programs.
+
+Deretter brukte vi de samme mechanisms til å bygge:
+
+```text
+Minimal Shell
+```
+
+Så kan shell-et gradvis utvides:
+
+```text
+Basic Shell
+    │
+    ├── tokenize arguments
+    │
+    ├── PATH lookup with execvp()
+    │
+    ├── background jobs &
+    │
+    ├── input redirection <
+    │
+    ├── output redirection >
+    │
+    ├── pipelines |
+    │
+    └── signal handling
+```
+
+Alle disse features bygges på mechanisms fra Chapter 3:
+
+```text
+Process Management
+──────────────────
+fork()
+exec()
+wait()
+
+        +
+
+Input / Output
+──────────────
+file descriptors
+open()
+close()
+dup2()
+pipe()
+
+        +
+
+Signals
+──────────────
+sigaction()
+
+        ↓
+
+      SHELL
+```
+
+---
+
+## Practical Commands to Remember
+
+```bash
+# Compile
+gcc -Wall -Wextra program.c -o program
+
+# Run
+./program
+
+# Find executable
+which ls
+
+# Inspect PATH
+echo $PATH
+
+# System call documentation
+man 2 fork
+man 2 execve
+man 2 wait
+man 2 pipe
+man 2 dup2
+
+# libc exec-family documentation
+man 3 exec
+
+# Observe relevant system calls
+strace -f -e trace=clone,execve,wait4 ./forkexec
+```
+
+---
+
+::: {.callout-important}
+## Important to Understand
+
+Etter øvingen bør du kunne forklare denne execution flowen:
+
+```text
+Shell
+  │
+  │ fork()
+  ▼
+┌──────────────────────┐
+│ Parent      Child    │
+│   │           │      │
+│ wait()      exec()   │
+│   │           │      │
+│ blocked      program │
+│   │           │      │
+│   │         exit()   │
+│   │◄──────────┘      │
+│   ▼                  │
+│ continue             │
+└──────────────────────┘
+```
+
+Du bør også forstå hvorfor:
+
+```text
+fork()
+→ creates a new process
+
+exec()
+→ replaces the program in a process
+
+wait()
+→ blocks parent until child terminates
+```
+
+og hvordan et shell bygger videre på dette:
+
+```text
+fork()
+   ↓
+configure child
+   │
+   ├── file descriptors
+   ├── redirection
+   ├── pipes
+   └── signals
+   ↓
+exec()
+```
+
+Det viktigste konseptet i hele øvingen er:
+
+> **Shell functionality ligger i user space. Kernel tilbyr bare de generelle mechanisms shell-et kombinerer.**
+
+```text
+Simple Kernel Mechanisms
+          ↓
+fork / exec / wait
+open / dup2 / pipe
+          ↓
+Complex User-Level Functionality
+          ↓
+        Shell
+```
+:::
+

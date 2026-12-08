@@ -1,0 +1,442 @@
+---
+title: "What Is an Operating System?"
+---
+
+## Operating System {.semantic-numbered}
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+[Operating system (OS)]{.term} — Et lag med software som administrerer en computers resources for dens users og applications.
+:::
+
+Operating systems finnes både i **embedded systems** og i **general-purpose systems** som smartphones, desktop computers og servers.
+
+Boka fokuserer hovedsakelig på general-purpose operating systems fordi de må støtte mange forskjellige applications og håndtere flere users og hardware resources samtidig.
+
+Forenklet ligger OS-et mellom applications og hardware:
+
+```{.text .code-model}
+Application
+     ↕
+Operating System
+     ↕
+Hardware
+```
+
+Applications kjører i et **execution environment som tilbys av operating system**, mens OS-et kontrollerer tilgangen til den underliggende hardware-en.
+
+Dette environmentet er på tre viktige måter forskjellig fra raw hardware:
+
+```text
+More constrained
+→ hindrer applications i å skade systemet
+
+More powerful
+→ skjuler hardware-begrensninger
+
+More useful
+→ tilbyr common services
+```
+
+Disse tre egenskapene leder til tre sentrale OS-roller:
+
+| Rolle | Hovedoppgave |
+|---|---|
+| **Referee** | Fordeler shared resources, gir isolation og muliggjør controlled communication |
+| **Illusionist** | Skjuler hardware limitations gjennom abstractions og virtualization |
+| **Glue** | Tilbyr common services og standard interfaces |
+
+::: {.callout-important .semantic-information}
+## Må vite
+
+Et general-purpose operating system må kunne **dele resources**, **isolere applications**, **skjule hardware-begrensninger** og **tilby nyttige common services**.
+:::
+
+## Referee — Resource Sharing {.semantic-numbered}
+
+Som `Referee` håndterer operating system at flere applications og users deler den samme fysiske maskinen.
+
+De konkurrerer blant annet om:
+
+- CPU
+- memory
+- disk space
+- network bandwidth
+- I/O devices
+
+Samtidig må OS-et holde aktivitetene **separate**, uten å forhindre applications som faktisk trenger å samarbeide.
+
+![Referee-rollen](images/Referee.png){#fig-referee width=60% fig-align="center"}
+
+Referee-rollen består av tre hovedproblemer:
+
+```text
+Resource Allocation
+Isolation
+Communication
+```
+
+### Resource Allocation
+
+[Resource allocation]{.term} — OS-et bestemmer **hvilke activities som får hvilke resources, og når de får bruke dem**.
+
+Hvis flere applications ønsker CPU-en samtidig:
+
+```text
+Application A ─┐
+Application B ─┼── Operating System ── CPU
+Application C ─┘
+```
+
+må OS-et fordele CPU-tid mellom dem.
+
+Det samme prinsippet gjelder memory, storage og network bandwidth. Physical resources er begrensede, så operating system må kontrollere hvordan de deles.
+
+Et enkelt eksempel viser hvorfor dette er nødvendig:
+
+```{.c .code-source}
+while (1) {
+    ;
+}
+```
+
+Hvis et program kjørte direkte på raw hardware og hadde full kontroll over processor-en, kunne denne infinite loop-en gjort hele machine uresponsiv.
+
+Med et OS kan systemet i stedet:
+
+```text
+Application A
+→ kjører infinite loop
+
+Operating System
+→ stopper A midlertidig
+→ lar andre applications kjøre
+→ kan senere fortsette eller avslutte A
+```
+
+Én application kan dermed låse seg uten nødvendigvis å låse hele systemet.
+
+### Isolation
+
+[Fault isolation]{.term} — En feil i én application skal **ikke forstyrre andre applications eller operating system**.
+
+```text
+Application A
+      │
+      X
+      │
+Application B
+```
+
+En bug i ett program skal for eksempel ikke kunne:
+
+- korrumpere memory til et annet program
+- crashe unrelated applications
+- lese eller endre andre users sine data uten permission
+- crashe operating system
+
+For å oppnå dette kan applications ikke få den fulle makten som physical hardware tilbyr. OS-et må kontrollere hva de får lov til å gjøre.
+
+Dette er et viktig eksamenspoeng:
+
+> **En feil i én application skal ikke disrupt andre applications.**
+
+### Communication
+
+Det motsatte problemet oppstår samtidig: applications kan ikke være fullstendig isolert fordi de ofte trenger å samarbeide.
+
+Eksempel:
+
+```text
+Application A
+→ produserer data
+
+Application B
+→ bruker dataene
+```
+
+OS-et må derfor gjøre to ting samtidig:
+
+```text
+Isolation
+→ beskytte boundaries
+
+Communication
+→ tillate kontrollert kryssing av boundaries
+```
+
+Hovedideen er:
+
+```text
+OS creates boundaries
+        ↓
+protects those boundaries
+        ↓
+allows them to be crossed
+in controlled ways
+```
+
+Referee-rollen kan dermed oppsummeres som:
+
+```text
+Resource Allocation
+        +
+Isolation
+        +
+Communication
+```
+
+## Illusionist — Masking Limitations {.semantic-numbered}
+
+Som `Illusionist` skjuler operating system begrensninger og detaljer i physical hardware og tilbyr applications et enklere og mer fleksibelt programming environment.
+
+Physical hardware har alltid begrensninger:
+
+```text
+finite processors
+finite memory
+finite storage
+finite network capacity
+```
+
+Applications bør likevel slippe å håndtere disse detaljene direkte.
+
+```text
+Application
+     ↑
+Abstractions / Virtualized Resources
+     ↑
+Operating System
+     ↑
+Physical Hardware
+```
+
+### Virtualization
+
+[Virtualization]{.term} — Å gi software **illusjonen av resources som ikke nødvendigvis finnes fysisk slik software ser dem**.
+
+Dette er en sentral definisjon.
+
+En physical processor kan deles mellom flere applications:
+
+```text
+Application A ─┐
+Application B ─┼── Operating System ── Physical CPU
+Application C ─┘
+```
+
+men hver application kan oppleve at den kjører på sin egen virtual processor.
+
+```text
+Application
+     ↑
+Virtual Processor
+     ↑
+Operating System
+     ↑
+Shared Physical CPU
+```
+
+Application trenger dermed ikke vite nøyaktig når processor-en brukes av andre programs.
+
+### Virtualizing Different Resources
+
+Samme idé brukes på flere typer hardware.
+
+#### Memory
+
+Physical memory er begrenset, men OS-et kan tilby en `virtual memory` abstraction:
+
+```text
+Application
+     ↑
+Virtual Memory
+     ↑
+Operating System
+     ↑
+Physical Memory
+```
+
+Application får et enklere memory model enn raw physical RAM. Hvordan dette faktisk implementeres kommer senere i pensum.
+
+#### Network
+
+Physical networks kan blant annet miste eller korrumpere packets.
+
+OS-et kan tilby application en mer reliable communication abstraction:
+
+```text
+Application
+     ↑
+Reliable Communication
+     ↑
+Operating System
+     ↑
+Physical Network
+```
+
+#### Files
+
+Storage hardware arbeider på et lavere nivå med device-specific blocks.
+
+Applications får i stedet abstractions som:
+
+```text
+files
+directories
+names
+bytes
+```
+
+```text
+Application
+     ↑
+Files / Directories
+     ↑
+Operating System
+     ↑
+Disk / Flash Storage
+```
+
+Application trenger dermed ikke vite hvilke physical blocks dataene ligger i.
+
+### Why Abstraction Matters
+
+Poenget er ikke bare å skjule hardware. OS-et lager et **mer useful programming environment** enn raw hardware tilbyr direkte.
+
+```text
+Application
+     ↑
+Convenient Abstractions
+     ↑
+Operating System
+     ↑
+Limited Physical Hardware
+```
+
+Application kan fokusere på sin egen oppgave i stedet for device-specific details.
+
+### Virtual Machines
+
+Virtualization kan tas enda et nivå videre ved å virtualisere **hele computeren**.
+
+```text
+Application
+     ↕
+Guest Operating System
+     ↕
+Virtual Machine
+     ↕
+Host OS / Virtual Machine Monitor
+     ↕
+Physical Hardware
+```
+
+`Guest operating system` oppfører seg som om det kjører på en ekte machine, selv om hardware-en det ser egentlig er virtualized.
+
+Virtual machines kan blant annet brukes til:
+
+- application portability
+- operating-system development
+- debugging
+
+Detaljene kommer tilbake senere i pensum, så denne introduksjonen trenger ikke gå dypere.
+
+::: {.callout-important .semantic-definition}
+## Må vite
+
+`Virtualization` betyr å **provide the illusion of resources that may not be physically present slik software ser dem**.
+
+Typiske eksempler:
+
+```text
+physical CPU     → virtual processor
+physical memory  → virtual memory
+disk blocks      → files
+unreliable net   → reliable communication
+```
+:::
+
+## Glue — Common Services {.semantic-numbered}
+
+Som `Glue` tilbyr operating system **common services og standard interfaces** som applications kan bygge på.
+
+```text
+Applications
+     ↑
+Common Services / Interfaces
+     ↑
+Operating System
+     ↑
+Hardware
+```
+
+Uten slike services måtte hver application løse mange av de samme problemene selv.
+
+Eksempler på common services er:
+
+- files og directories
+- communication mechanisms
+- generic device interfaces
+- libraries og common system facilities
+- user-interface services
+
+Et file system er et godt eksempel. To applications kan bruke det samme standardiserte file interface-et:
+
+```text
+Application A
+→ writes file.txt
+
+Application B
+→ reads file.txt
+```
+
+De trenger ikke kjenne physical disk layout eller device-specific implementation.
+
+OS-et fungerer dermed også som et `interoperability layer`: applications og hardware kan utvikles mer uavhengig av hverandre.
+
+## Operating System Design Patterns {.semantic-numbered}
+
+`Referee`, `Illusionist` og `Glue` er ikke bare relevante for operating systems.
+
+De samme problemene finnes i andre complex software systems:
+
+| System | Eksempel på OS-lignende problem |
+|---|---|
+| **Cloud systems** | Resource allocation og isolation |
+| **Web browsers** | Isolere tabs/scripts og dele resources |
+| **Databases** | Shared resources, privacy og common services |
+| **Parallel runtimes** | Scheduling og abstractions over processors |
+
+Det viktige er **ikke å memorere alle disse eksemplene**, men å kjenne igjen mønsteret:
+
+```text
+Shared Resources
+Isolation
+Communication
+Abstraction
+Common Services
+        ↓
+Referee / Illusionist / Glue
+```
+
+::: {.callout-important .semantic-exam}
+## Viktig til eksamen
+
+**Operating System**
+: Software som manages computer resources for users og applications.
+
+**Referee**
+: Resource allocation + isolation + controlled communication.
+
+**Fault Isolation**
+: En feil i én application skal ikke forstyrre andre applications.
+
+**Illusionist**
+: Skjuler hardware limitations med abstractions.
+
+**Virtualization**
+: Gir illusion av resources som ikke nødvendigvis finnes fysisk slik software ser dem.
+
+**Glue**
+: Common services og standard interfaces.
+:::

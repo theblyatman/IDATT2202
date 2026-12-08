@@ -1,0 +1,748 @@
+---
+title: "Thread Use Cases"
+toc-depth: 3
+---
+
+## Thread Use Cases {.semantic-numbered}
+
+Så langt har vi hovedsakelig tenkt på et program som **én sekvens med instructions**, der hvor programmet:
+
+```text
+executes statements
+      ↓
+runs loops
+      ↓
+calls functions
+      ↓
+returns from functions
+```
+
+én operation etter den andre. Dette kalles et **single-threaded program**.
+
+Men mange programmer må håndtere flere `logically independent tasks` samtidig. For eksempel kan en application måtte:
+
+```text
+render graphics
++
+respond to user input
++
+download data
++
+perform calculations
+```
+
+Hvis alt må utføres sekvensielt kan én **slow operation** stoppe resten av programmet. Ettersom a team is a strong as its weakest link.
+
+`Threads` gir oss en måte å representere disse concurrent tasks som **separate sequences of execution**.
+
+```text
+                   Program
+                      │
+          ┌───────────┼───────────┐
+          ▼           ▼           ▼
+       Thread A     Thread B     Thread C
+          │           │           │
+          ▼           ▼           ▼
+       Task A       Task B       Task C
+```
+
+Den viktigste ideen i 4.1 er derfor:
+
+> **Et program kan bruke flere threads når flere tasks bør kunne gjøre progress uavhengig av hverandre.**
+
+---
+
+## From Sequential Execution to Threads {.semantic-numbered}
+
+En `thread` kan foreløpig forstås som:
+
+> En selvstendig **sequence of instructions** som utføres som en del av et program.
+
+Den fullstendige thread abstractionen kommer i neste del.
+
+Her trenger vi først å forstå forskjellen mellom én og flere execution streams.
+
+### Single-Threaded Program
+
+Et traditional program har `én` logical sequence of execution:
+
+![Process Abstraction](images/SingleThread.png){#fig-process-abstraction width=75% fig-align="center"}
+
+Bare denne sequence-en kan gjøre progress. Anta at programmet skal:
+
+```text
+1. Handle user input
+2. Download image
+3. Render image
+```
+
+Et rent **sequential design** kan bli:
+
+```text
+Handle Input
+     ↓
+Download Image
+     ↓
+Render Image
+     ↓
+Handle Next Input
+```
+
+> Hvis Download Image tar lang tid, kommer programmet ikke videre til Handle Next Input før downloaden er ferdig.
+
+---
+
+### Multi-Threaded Program
+
+Et **multi-threaded program** har flere logical sequences of execution.
+
+![Process Abstraction](images/MultiThreaded.png){#fig-multi-threaded width=95% fig-align="center"}
+
+Hver thread er fortsatt sequential, men flere threads kan gjøre progress `concurrently` (aka. **multiple execution sequences**):
+
+```text
+Thread A
+
+instruction
+    ↓
+instruction
+    ↓
+instruction
+```
+
+
+
+Det er viktig å skille:
+
+```text
+One Thread
+→ one execution sequence
+
+
+Multiple Threads
+→ 
+```
+
+::: {.callout-note .semantic-warning}
+## Concurrent betyr ikke alltid Parallel
+
+På én CPU core kan flere threads være **concurrent** fordi operating systemet bytter mellom dem:
+
+```text
+CPU
+
+Thread A -> Thread B -> Thread A -> Thread C
+```
+
+På flere cores kan threads også kjøre **parallelt**:
+
+```text
+Core 1          Core 2
+
+Thread A        Thread B
+   │               │
+   ▼               ▼
+running          running
+```
+
+Concurrency handler om at `flere tasks gjør progress`.
+
+`Parallelism` **betyr at flere tasks faktisk utføres samtidig på forskjellige processors/core**s.
+:::
+
+---
+
+### Example: Earth Visualizer
+
+Boka bruker en Google Earth (som google street-view), som hovedeksempel. Application-en må blant annet:
+
+```text
+draw the scene
+manage UI widgets
+process user input
+fetch image data
+```
+
+Et mulig threaded design:
+
+```text
+                    Earth Visualizer
+                           │
+          ┌────────────────┼────────────────┐
+          │                │                │
+          ▼                ▼                ▼
+   Rendering Threads    UI Thread      Network Thread
+          │                │                │
+          ▼                ▼                ▼
+   Draw different      Handle user      Fetch higher-
+   parts of scene        input         resolution data
+```
+
+I boka brukes to threads til rendering, én til user interface og én til å hente data fra en remote server.
+
+Poenget er ikke akkurat hvor mange threads vi lager.
+
+Poenget er:
+
+```text
+logically separate tasks
+            ↓
+[thread][thread][thread]
+            ↓
+tasks can make progress concurrently
+```
+
+**Dette gir oss flere grunner til hvorfor threads er nyttige.**
+
+---
+
+## Why Use Threads? {.semantic-numbered}
+
+Boka trekker frem **fire hovedgrunner** til å bruke threads:
+
+![Process Abstraction](images/ThreadBenefits.png){#fig-thread-benefits width=95% fig-align="center"}
+
+---
+
+### Program Structure
+
+Mange applications består naturlig av flere activities som skjer concurrently. For eksempel:
+
+```text
+Application-------------
+
+-]render display
+-]handle mouse
+-]receive network data
+-]update interface
+```
+
+Uten threads måtte programmereren manuelt dele opp arbeidet og veksle mellom de forskjellige oppgavene i samme execution flow.
+
+```text
+draw some pixels
+      ↓
+check mouse
+      ↓
+check network
+      ↓
+draw some pixels
+      ↓
+check mouse
+      ↓
+     ...
+```
+
+Dette blir fort komplisert. Med threads kan hver logical task uttrykkes separat:
+
+```text
+Thread A
+→ rendering
+
+Thread B
+→ user input
+
+Thread C
+→ network communication
+```
+
+Dermed kan programstrukturen ligne mer på problemet vi faktisk prøver å løse.
+
+```text
+Independent Logical Tasks
+          ↓
+   Separate Threads
+          ↓
+Simpler Program Structure
+```
+
+---
+
+Et annet eksempel fra boka er en server med flere clients.
+
+Uten concurrency:
+
+```text
+Client A
+   ↓
+handle entire request
+   ↓
+Client B
+   ↓
+handle entire request
+   ↓
+Client C
+```
+
+En slow client kan da forsinke alle andre.
+
+Med separate threads:
+
+```text
+                    Server
+                      │
+          ┌───────────┼───────────┐
+          ▼           ▼           ▼
+       Thread A    Thread B    Thread C
+          │           │           │
+       Client A    Client B    Client C
+```
+
+Hver client kan behandles som en **separat logical task**.
+
+> Dette kalles ofte: one `thread per client`
+
+---
+
+### Responsiveness
+
+En annen viktig grunn er å hindre at long-running work gjør hele programmet unresponsive. Anta en application med én thread:
+
+```text
+User Command
+     ↓
+Long Operation
+     ↓
+Long Operation
+     ↓
+Next User Command
+```
+
+Mens operationen kjører kan application ikke behandle ny user input.
+
+```text
+Long Task
+   ↓
+Main Thread Busy ⚙️
+   ↓
+UI cannot respond :(
+```
+
+Med threads kan vi flytte arbeidet til background:
+
+```text
+             Application
+                  │
+         ┌────────┴────────┐
+         ▼                 ▼
+    Main Thread       Worker Thread
+         │                 │
+   Handle UI          Long Operation
+         │                 │
+   Handle Input            │
+         │                 │
+   Stay Responsive         ▼
+```
+
+Dette gir:
+
+```text
+slow work
+   ↓
+background thread
+
+user interaction
+   ↓
+main thread
+```
+
+Boka bruker web browser som eksempel.
+
+Selv om en webpage tar lang tid å laste eller et script arbeider lenge, ønsker vi fortsatt at UI controls som [Cancel] [Back] skal fungere
+
+---
+
+#### Kernel Example
+
+Operating-system kernel bruker samme idé.Fra I/O-delen kjenner vi:
+
+```text
+Application
+     │
+   write()
+     ▼
+Kernel Buffer
+```
+
+Kernel kan returnere til application før data fysisk er skrevet til disk.
+
+Deretter kan en background kernel thread gjøre resten:
+
+```text
+Application
+     │
+   write()
+     ▼
+Kernel Buffer
+     │
+     ├── return to application
+     │
+     ▼
+Background Kernel Thread
+     │
+     ▼
+    Disk
+```
+
+Dermed kan application fortsette mens slow disk I/O skjer i background.
+
+Kernel kan også bruke background threads til å hente data den tror application snart kommer til å lese.
+
+---
+
+### Parallelism on Multiple Processors
+
+Threads kan også brukes til å utnytte flere CPU cores.
+
+Anta at en stor computation kan deles i mindre deler:
+
+```text
+                 [Large Task]
+                      │
+          ┌───────────┼───────────┐
+          ▼           ▼           ▼
+        Part A      Part B      Part C
+```
+
+Vi kan lage separate threads og på en multicore CPU:
+
+![Process Abstraction](images/MultiCoreMultiThread.png){#fig-multi-core-multi-thread width=85% fig-align="center"}
+
+Arbeidet kan da utføres parallelt.
+
+Dette kan brukes til:
+
+```text
+same amount of work
+        ↓
+less elapsed time
+```
+
+---
+
+I Earth Visualizer-eksempelet kan rendering deles mellom flere threads:
+
+```text
+                   Screen Rendering
+                         │
+          ┌──────────────┼──────────────┐
+          ▼              ▼              ▼
+     Render Part A   Render Part B   Render Part C
+          │              │              │
+          ▼              ▼              ▼
+        Core 1          Core 2          Core 3
+```
+
+Operating systemet bestemmer hvilke threads som faktisk kjøres på hvilke cores.
+
+Programmet trenger ikke ha nøyaktig:
+
+```text
+number of threads
+        =
+number of cores
+```
+
+Kernel scheduler kan mappe runnable threads til tilgjengelige processors.
+
+---
+
+### Hiding I/O Latency
+
+Threads kan også forbedre performance selv om programmet ikke har flere CPU-intensive tasks som kan kjøres parallelt. Grunnen er a`t I/O er tregt sammenlignet med CPU execution`.
+
+Anta:
+
+```text
+Thread A
+   │
+read from disk
+   ▼
+BLOCKED (venter på svar)
+```
+
+Disk-en trenger tid før data er tilgjengelig. Hvis programmet bare har én execution stream:
+
+```text
+CPU
+ ↓
+nothing useful for this thread
+while I/O completes
+```
+
+Med flere threads CPU-en kan gjøre nyttig arbeid på Thread B mens Thread A venter.:
+
+![Process Abstraction](images/IO-Thread-Blocked.png){#fig-io-thread-blocked width=75% fig-align="center"}
+
+
+Når device-en er ferdig:
+
+```text
+Disk completes I/O
+       ↓
+Thread A becomes READY
+       ↓
+can run again later
+```
+
+Hovedideen:
+
+```text
+Thread A waits for I/O
+          ↓
+CPU runs Thread B
+          ↓
+less CPU time wasted
+```
+
+---
+
+Dette er forskjellig fra parallelism på flere cores.
+
+```text
+Multiple Cores
+→ several CPU tasks execute simultaneously
+
+
+I/O Concurrency
+→ one task waits
+→ another task uses the CPU
+```
+
+Begge kan forbedre performance, men av forskjellige grunner.
+
+---
+
+I/O events kan også komme på uforutsigbare tidspunkter:
+
+```text
+keyboard input
+network packet
+disk completion
+```
+
+Programmet må kunne gjøre annet arbeid samtidig som det fortsatt kan reagere når eventet skjer.
+
+
+
+---
+
+## Threads and Processes {.semantic-numbered}
+
+Fra Chapter 2 kjenner vi `process`:
+
+> En process er execution of a program med **restricted rights** og et eget protected execution environment.
+
+En thread beskriver noe annet:
+
+> En thread er en **independent sequence of instructions** som kjører som en del av et program.
+
+Dette kan foreløpig oppsummeres slik:
+
+```text
+Process
+→ execution environment
+→ protection / rights
+→ address space / resources
+
+
+Thread
+→ sequence of execution
+```
+
+Threads og processes løser altså forskjellige problemer.
+
+```text
+Process
+→ where execution happens
+
+
+Thread
+→ one flow of execution inside it
+```
+
+![Process Abstraction](images/Process-Modell.png){#fig-process-modell width=85% fig-align="center"}
+
+---
+
+### One Thread per Process
+
+Den enkleste modellen:
+
+```text
+Process
+┌────────────────────────────┐
+│                            │
+│ Address Space              │
+│ Resources                  │
+│                            │
+│        Thread              │
+│          │                 │
+│          ▼                 │
+│      Execution             │
+│                            │
+└────────────────────────────┘
+```
+
+`Dette er i praksis modellen vi har brukt frem til nå.`
+
+```text
+one process
++
+one thread
+```
+
+Thread-en kjører application code i user mode og kan bruke system calls når den trenger privileged OS functionality.
+
+```text
+Thread
+   │
+   │ system call
+   ▼
+Kernel
+```
+
+---
+
+### Multiple Threads per Process
+
+Et program kan også ha flere threads innenfor samme process:
+
+```text
+Process
+┌────────────────────────────────---──┐
+│                                     │
+│       Same Process Environment      │
+│                                     │
+│   Thread A   Thread B   Thread C    │
+│      │          │          │        │
+│      ▼          ▼          ▼        │
+│  execution   execution   execution  │
+│                                     │
+└──────────────────────────────────---┘
+```
+
+Alle threadene kjører med `processens rights` som er felles for alle threads.
+
+```text
+Process
+   ├── Thread A
+   ├── Thread B
+   └── Thread C
+```
+
+Hvis én thread gjør en blocking system call:
+
+```text
+Thread A
+   │
+  read()
+   ▼
+BLOCKED
+```
+
+kan andre threads i samme process fortsatt være runnable:
+
+```text
+Thread B → RUNNING
+Thread C → READY
+```
+
+Dette er en viktig forskjell fra et rent single-threaded program.
+
+::: {.callout-note .semantic-information}
+## Shared State Comes Later
+
+Threads i samme process deler viktige deler av processens state.
+
+Nøyaktig **hva som deles og hva som er per-thread state** behandles senere i Chapter 4.
+
+Foreløpig holder det å forstå:
+
+```text
+One Process
+     ↓
+Several Execution Sequences
+     ↓
+Several Threads
+```
+:::
+
+---
+
+### Many Single-Threaded Processes
+
+Det er også mulig å ha concurrency uten å ha flere threads i samme process.
+
+```text
+Process A          Process B          Process C
+┌───────────┐     ┌───────────┐     ┌───────────┐
+│ Thread A  │     │ Thread B  │     │ Thread C  │
+└───────────┘     └───────────┘     └───────────┘
+```
+
+Hver process har:
+
+```text
+one thread
+```
+
+men operating systemet kjører flere processes concurrently.
+
+Dette var vanlig i systems som støttet multiple processes, men bare én thread per process.
+
+Forskjellen fra multi-threading **innen samme process** er viktig:
+
+```text
+Multiple Processes
+→ separate process environments
+
+
+Multiple Threads in One Process
+→ several execution streams
+  inside the same process
+```
+
+Vi går dypere inn i konsekvensene av dette senere.
+
+---
+
+### Kernel Threads
+
+Threads brukes ikke bare av applications. Kernel selv kan også ha flere threads:
+
+```text
+                     Kernel
+                       │
+          ┌────────────┼────────────┐
+          ▼            ▼            ▼
+   Kernel Thread A  Thread B    Thread C
+          │            │            │
+          ▼            ▼            ▼
+    Background       Device       Other OS
+       Work         Handling        Work
+```
+
+Kernel threads kan brukes av de samme grunnene som application threads:
+
+```text
+manage complexity + background work + parallelism + hide I/O latency
+```
+
+Forskjellen er at kernel threads kjører med `kernel privileges` ettersom de arver rettigheter fra processen de befinner seg i, i dette tilfelle kernel rettigheter.
+
+```text
+User Thread
+→ restricted rights
+
+
+Kernel Thread
+→ kernel rights
+→ privileged instructions
+→ system memory
+→ direct device access
+```
+
+De fleste modern operating systems støtter både `multiple kernel threads` og `multiple threads per process`.
+
+---

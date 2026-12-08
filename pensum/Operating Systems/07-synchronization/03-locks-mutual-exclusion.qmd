@@ -1,0 +1,360 @@
+---
+title: "Locks: Mutual Exclusion"
+toc-depth: 3
+---
+
+## Locks and Mutual Exclusion {.semantic-numbered}
+
+I `01-synchronization-challenges` så vi at to threads kan lese samme gamle verdi og deretter overskrive hverandres oppdateringer (`Lost Update`). 
+
+I `02-shared-objects` samlet vi shared state `bak funksjoner`, slik at synchronization kan håndteres på `ett sted`. 
+
+---
+
+Nå trenger vi en mekanisme som hindrer at `flere threads endrer samme Object samtidig`.
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+[Lock]{.term} — En synchronization-mekanisme som gir `én thread om gangen` tilgang til å bruke en beskyttet del av shared state (`dataen`). Hvis en annen thread prøver å ta samme lock mens den er opptatt, må den vente til locken blir frigitt.
+:::
+
+---
+
+### Mutual Exclusion and Critical Sections
+
+[Mutual Exclusion]{.term} — Betyr at `maksimalt én thread` kan holde en bestemt lock om gangen. Det gjør at flere threads kan samarbeide om samme data uten å utføre de beskyttede operasjonene samtidig.
+
+`Critical Section` — Den delen av koden som bruker shared state og derfor må beskyttes. (Vi tar locken `før` vi går inn i denne critical section og frigjør locken `etterpå`.)
+
+
+```text
+Thread A                         Thread B
+   │                                │
+   ▼                                ▼
+acquire(lock)                  acquire(lock)
+   │                                │
+   ▼                                └── WAIT (lock is BUSY)
+[ Critical section ]                │
+   │                                │
+release(lock) ──────────────────────┤
+                                    ▼
+                            [ Critical section ]
+                                    │
+                              release(lock)
+```
+
+Når `Thread B` forsøker å ta en opptatt lock, kommer den **ikke videre gjennom `acquire(lock)`** før den kan få locken (som A holder). 
+
+Thread A kan samtidig bli `avbrutt av scheduler`, men B får likevel `ikke tilgang` til den beskyttede shared state (dataen). 
+
+Det er viktig at begge threads bruker `samme lock` på hver ende, for den `samme shared state`. To forskjellige locks ville åpnet det for dem i å gå inn samtidig.
+
+### Atomic Groups of Operations
+
+En lock gjør det mulig å behandle **flere operasjoner som én samlet, logisk operasjon** sett fra andre threads som følger den samme lock-regelen. 
+
+CPU-en utfører fortsatt instructions én etter én, men en annen thread som trenger den samme locken, kan ikke få tilgang til dataene midt under oppdateringen.
+
+Tenk på en bankkonto som lagrer både en `balance` og en liste med transaksjoner. Når en thread legger til en transaksjon, må den også oppdatere `balance`. Hvis en annen thread leser kontoen mellom de to operasjonene, kan den få en ny transaksjon og en gammel saldo. Ved å beskytte **hele oppdateringen** med én lock sørger vi for at leseren får én sammenhengende tilstand.
+
+```text
+acquire(account.lock)
+    Add transaction to list
+    Update balance
+release(account.lock)
+```
+
+Dette fungerer bare dersom også funksjonene som `leser` kontoen bruker den samme locken. Det holder altså ikke å beskytte skriving og la lesing skje fritt.
+
+### Too Much Milk with Locks
+
+I Too Much Milk-problemet var det vanskelig å organisere flere sjekker og oppdateringer med vanlige variabler.
+
+ Med `én lock` trenger vi ikke egne lapper eller en komplisert asymmetrisk algoritme, men kun:
+
+```text
+acquire(lock)
+    if (milk == 0)
+        buy milk
+release(lock)
+```
+
+Den første threaden tar locken, sjekker om det mangler melk og kjøper hvis det trengs. Først når den slipper locken, får den andre threaden gjøre samme sjekk. Dermed kan ikke begge ta kjøpsbeslutningen ut fra samme gamle tilstand, forutsatt at kjøpet oppdaterer den delte `milk`-tilstanden før locken frigjøres.
+
+---
+
+## Lock API and Properties {.semantic-numbered}
+
+### Lock States: FREE and BUSY
+
+En `lock` har to `logiske tilstander`:
+
+- `FREE` - Ingen thread holder locken. En thread kan prøve å ta den.
+- `BUSY` - En thread holder locken. Andre threads som vil ha samme lock, må vente.
+
+En nyinitialisert lock starter som `FREE`. En thread kan bare gå inn i critical section etter at den har fått locken.
+
+### Acquire and Release
+
+Lock-abstraksjonen har to grunnleggende operasjoner:
+
+- `acquire()` - venter til locken er `FREE`, tar den og gjør den `BUSY`.
+- `release()` - frigjør locken slik at en andre ventende threads kan få den.
+
+---
+
+![Process Abstraction](images/LockStateTransition.png){#fig-process-abstraction width=75% fig-align="center"}
+
+---
+
+> **Sjekken og overgangen fra `FREE` til `BUSY` må skje atomisk.** 
+
+Hvis to threads først kunne `sjekke at locken var ledig` og deretter hver for seg `sette den til opptatt`, kunne begge `tro at de eide den`. Det ville ødelagt hele mutual exclusion-garantien.
+
+Det er heller ikke nok å spørre «er locken ledig?» og så bruke svaret senere. En annen thread kan ha tatt den i mellomtiden. `acquire()` må derfor både **sjekke og ta locken som én koordinert operasjon**.
+
+### Safety, Progress and Bounded Waiting
+
+For at en lock skal fungere godt, må vi kunne si noe både om hvem som får tilgang, og om threads faktisk kommer videre:
+
+---
+
+| Property | Hva betyr det? |
+|---|---|
+| **Mutual exclusion (safety)** | Maksimalt én thread holder locken om gangen. |
+| **Progress (liveness)** | Hvis locken er ledig og threads prøver å ta den, skal minst én etter hvert lykkes. |
+| **Bounded waiting (liveness)** | En ventende thread skal ikke kunne bli forbigått av andre et ubegrenset antall ganger. |
+
+---
+
+`Bounded waiting betyr ikke FIFO`. En thread som begynte å vente først, trenger ikke være den første som får locken. Vanlige POSIX mutexes garanterer heller ikke nødvendigvis rettferdig rekkefølge eller en bestemt ventetid; vi kan derfor ikke anta at scheduler velger threads i samme rekkefølge som de ankom.
+
+En annen viktig begrensning er at `en lock ikke kan tvinge eieren til å frigjøre den`. Hvis en thread aldri kaller `release()`, kan andre threads bli stående fast selv om selve lock-mekanismen fungerer riktig.
+
+---
+
+## Using POSIX Mutexes in C {.semantic-numbered}
+
+I Unix/Linux bruker vi vanligvis **POSIX threads (`pthread`)**. Mutex er forkortelse for *mutual exclusion* og er den konkrete lock-typen vi bruker i C.
+
+### pthread_mutex_t
+
+`pthread_mutex_t` — En mutex-variabel som brukes av flere threads for å beskytte den samme shared state.
+
+```c
+#include <pthread.h>
+
+pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+```
+
+Her er `lock` en global variabel som alle threads i processen kan bruke. 
+
+`PTHREAD_MUTEX_INITIALIZER` - initialiserer den som en ledig mutex. Hvis mutexen opprettes som en del av et objekt under kjøring, kan vi i stedet bruke `pthread_mutex_init(&lock, NULL)` før den tas i bruk.
+
+---
+
+### Lock, Critical Section, Unlock
+
+I POSIX brukes `pthread_mutex_lock()` og `pthread_mutex_unlock()` i stedet for de generelle navnene `acquire()` og `release()`:
+
+```c
+pthread_mutex_lock(&lock);
+balance++;
+pthread_mutex_unlock(&lock);
+```
+
+`pthread_mutex_lock(&lock)` forsøker å ta mutexen. Hvis en annen thread holder den, må den kallende threaden vente. Når funksjonen returnerer med suksess, eier denne threaden mutexen og kan utføre sin critical section (balance++). `pthread_mutex_unlock(&lock)` frigjør mutexen etterpå.
+
+Det er `ikke nødvendig med et system call for hver eneste lock-operasjon`. Detaljene avhenger av pthread-implementasjonen og om det er contention.
+
+### Two Threads, One Mutex
+
+Dette eksempelet tar utgangspunkt i `balance`-oppgaven fra øvingsarket. Den ene worker-threaden øker en global saldo 100 000 ganger, mens den andre reduserer den like mange ganger. Begge bruker `samme global mutex` for hver oppdatering.
+
+```c
+#include <stdio.h>
+#include <pthread.h>
+
+#define N 100000
+
+int balance = 0;
+pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+
+void *add(void *arg) {
+    (void)arg;
+    for (int i = 0; i < N; i++) {
+        pthread_mutex_lock(&lock);
+        balance++;
+        pthread_mutex_unlock(&lock);
+    }
+    return NULL;
+}
+
+void *subtract(void *arg) {
+    (void)arg;
+    for (int i = 0; i < N; i++) {
+        pthread_mutex_lock(&lock);
+        balance--;
+        pthread_mutex_unlock(&lock);
+    }
+    return NULL;
+}
+
+int main(void) {
+    pthread_t a, b;
+
+    pthread_create(&a, NULL, add, NULL);
+    pthread_create(&b, NULL, subtract, NULL);
+
+    pthread_join(a, NULL);
+    pthread_join(b, NULL);
+
+    printf("balance = %d\n", balance);
+    pthread_mutex_destroy(&lock);
+    return 0;
+}
+```
+
+```bash
+gcc -Wall -Wextra -pthread lock.c -o lock
+./lock
+```
+
+**Forventet resultat:** `balance = 0`, forutsatt at pthread-kallene lykkes. Når Thread A holder mutexen, kan ikke Thread B endre `balance` før A slipper den. De to threads kan fortsatt bli kjørt i ulik rekkefølge, men hver `balance++` og `balance--` beskyttes mot konkurrerende oppdateringer fra den andre threaden. Scheduler kan fortsatt avbryte en thread mens den holder mutexen; locken hindrer bare andre threads i å komme inn i den samme beskyttede delen.
+
+`pthread_join()` sørger for at main venter til **begge worker-threads er ferdige** før `balance` skrives ut. Uten `join()` kunne main ha skrevet ut saldoen mens worker-threadene fortsatt jobbet. Hvis vi fjerner mutex-kallene, får programmet en **data race** på `balance`: det kan da ikke garanteres et bestemt sluttresultat, og dette er undefined behavior i C.
+
+### Mutex Ownership and Common Mistakes
+
+En mutex tilhører threaden som har tatt den. Derfor skal **samme thread** som kaller `pthread_mutex_lock()`, også kalle `pthread_mutex_unlock()` når den er ferdig. Et nyttig mønster er å ta mutexen ved starten av funksjonen som bruker shared state og slippe den før funksjonen returnerer.
+
+Vanlige feil er å glemme `unlock()`, returnere tidlig fra en funksjon mens man fortsatt holder mutexen, eller lese shared state uten lock selv om skriving er beskyttet. En thread kan også låse seg selv fast hvis den prøver å ta en vanlig ikke-rekursiv mutex som den allerede holder. Da kommer den ikke videre til `unlock()`; dette kalles **self-deadlock**. Nøyaktig oppførsel ved gjentatt locking avhenger av mutex-typen.
+
+Det samme prinsippet brukes inni en thread-safe memory allocator: både allokering og frigjøring må beskytte de **samme interne heap-strukturene** med samme lock. Hvis `malloc()` og `free()` hadde brukt forskjellige locks på felles metadata, kunne oppdateringene kollidert.
+
+---
+
+## Case Study: Thread-Safe Bounded Queue {.semantic-numbered}
+
+### Bounded Queue and State Variables
+
+`Bounded Queue` — En queue med plass til `maksimalt et bestemt antall` items. Dette er nyttig når threads sender data mellom seg, for eksempel via en I/O-queue eller en buffer, fordi memory ikke er ubegrenset.
+
+En `thread-safe bounded queue` må la flere threads sette inn og ta ut items uten å ødelegge rekkefølgen eller interne tellere. Vi bruker en *circular queue*, der et fast array brukes om igjen når vi når enden.
+
+```text
+                  items[MAX = 4]
+                ┌────┬────┬────┬────┐
+                │ 10 │ 20 │ 30 │    │
+                └────┴────┴────┴────┘
+                  0    1    2    3
+                  ↑              ↑
+                front         nextEmpty
+
+        front = 0       nextEmpty = 3
+        Number of items = nextEmpty - front = 3
+```
+
+Køen bruker tre viktige state variables: `items[MAX]` lagrer elementene, `front` teller hvor mange items som er fjernet, og `nextEmpty` teller hvor mange som er satt inn. Vi finner den faktiske plassen i arrayen med `MA% X`, slik at indeksen går tilbake til starten når den når enden. **Én lock beskytter både arrayen og disse to tellerne.**
+
+### Thread-Safe Insert and Remove
+
+Dette er den samme mekanismen som i `TSQueue`-eksempelet, skrevet med en C-`struct` og POSIX mutex:
+
+```c
+#include <stdbool.h>
+#include <pthread.h>
+
+#define MAX 4
+
+typedef struct {
+    pthread_mutex_t lock;
+    int items[MAX];
+    int front;
+    int nextEmpty;
+} TSQueue;
+
+void queue_init(TSQueue *q) {
+    q->front = 0;
+    q->nextEmpty = 0;
+    pthread_mutex_init(&q->lock, NULL);
+}
+
+bool tryInsert(TSQueue *q, int item) {
+    bool success = false;
+    pthread_mutex_lock(&q->lock);
+
+    if (q->nextEmpty - q->front < MAX) {
+        q->items[q->nextEmpty % MAX] = item;
+        q->nextEmpty++;
+        success = true;
+    }
+
+    pthread_mutex_unlock(&q->lock);
+    return success;
+}
+
+bool tryRemove(TSQueue *q, int *item) {
+    bool success = false;
+    pthread_mutex_lock(&q->lock);
+
+    if (q->front < q->nextEmpty) {
+        *item = q->items[q->front % MAX];
+        q->front++;
+        success = true;
+    }
+
+    pthread_mutex_unlock(&q->lock);
+    return success;
+}
+```
+
+Når en thread kaller `tryInsert()`, tar den først køens mutex. Så sjekker den om det finnes ledig plass, lagrer itemet og øker `nextEmpty`. Først etter at **både arrayen og telleren er oppdatert**, slippes mutexen. `tryRemove()` gjør tilsvarende: den leser itemet ved `front`, øker telleren og slipper mutexen. En annen thread kan ikke komme inn i noen av metodene med samme queue-lock mens dette pågår.
+
+Funksjonene returnerer `true` hvis operasjonen lykkes. Hvis køen er full eller tom, returnerer de `false` uten å endre state. En ferdig queue må også få mutexen sin frigjort med `pthread_mutex_destroy(&q.lock)` når ingen threads bruker den lenger. Denne C-versjonen viser selve synchronization-mekanismen; for et fullstendig program må vi også opprette queue-objektet, kontrollere feilkoder og håndtere levetiden til objektet.
+
+### Queue Invariants
+
+`Invariant` — En regel som alltid skal være sann når objektets state er i en **konsistent tilstand**, for eksempel idet en thread tar eller frigjør locken.
+
+For `TSQueue` gjelder:
+
+```text
+front <= nextEmpty
+0 <= nextEmpty - front <= MAX
+
+nextEmpty - front == 0    → Queue is empty
+nextEmpty - front == MAX  → Queue is full
+```
+
+`nextEmpty - front` forteller hvor mange items som er i køen akkurat nå. Når en thread får locken, skal disse reglene allerede være oppfylt fra forrige oppdatering. Threaden kan endre flere felt mens den holder locken, men må ha gjenopprettet en konsistent tilstand **før den slipper locken**. Det gjør at neste thread som tar locken, kan stole på at køen er korrekt.
+
+**Uten locken kan vi ikke anta at vi observerer en konsistent tilstand.** En annen thread kan være midt i en insert eller remove og allerede ha oppdatert ett felt, men ikke det neste. Nettopp derfor skal alle som bruker shared state, følge samme locking-regel.
+
+### Multiple Shared Objects
+
+Et program kan opprette flere `TSQueue`-objekter. **Hvert objekt har sin egen mutex og sine egne state variables.** Dermed kan en thread bruke `queue1` samtidig som en annen bruker `queue2`, uten at de trenger å vente på hverandre.
+
+```text
+Thread A ───────► queue1 ──► lock1 + items1 + counters1
+Thread B ───────► queue2 ──► lock2 + items2 + counters2
+Thread C ───────► queue3 ──► lock3 + items3 + counters3
+```
+
+Hvis to threads derimot bruker **samme queue**, konkurrerer de om samme lock, uansett om den ene kaller `tryInsert()` og den andre `tryRemove()`. En worker-thread kan få tilgang til riktig objekt ved at main sender en `TSQueue *` som argument til `pthread_create()`. Objektet må fortsette å eksistere helt til alle threads som bruker det, er ferdige. Dynamisk allokerte shared objects på heap er ofte en naturlig løsning på dette.
+
+---
+
+## Limitations of Locks {.semantic-numbered}
+
+### Mutual Exclusion vs. Waiting for Change
+
+En lock løser problemet med at flere threads utfører en critical section samtidig. Den garanterer derimot **ikke at objektets state er slik en thread ønsker** når den kommer inn.
+
+Se på `tryRemove()`: En thread kan få mutexen helt fint, men likevel oppdage at køen er tom. Tilsvarende kan `tryInsert()` få mutexen mens køen er full. I begge tilfellene returnerer funksjonen `false`.
+
+Dette er to forskjellige former for venting:
+
+- **Vente på en lock:** En annen thread bruker akkurat nå den beskyttede state.
+- **Vente på en betingelse:** Ingen item er tilgjengelig, eller køen har ikke ledig plass ennå.
+
+Hvis vi ønsker at `remove()` skal **vente til et item blir lagt inn** i stedet for å returnere `false`, trenger vi mer enn mutual exclusion. Derfor kombinerer vi locks med **condition variables**, som lar threads vente på endringer i shared state uten å holde mutexen mens de venter. Dette er neste tema i `04-condition-variables.qmd`.

@@ -1,0 +1,251 @@
+
+---
+title: "FIFO and Shortest Job First"
+toc-depth: 3
+---
+
+## First-In-First-Out (FIFO) {.semantic-numbered}
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+`First-In-First-Out (FIFO)` — En scheduling policy der **den jobben som blir READY først, får CPU-en først**. Den kalles også `First-Come-First-Served (FCFS)`. Når scheduler har valgt en job, fortsetter den å kjøre til den er ferdig eller selv må gi fra seg CPU-en, for eksempel fordi den venter på I/O. En ny job som ankommer, stiller seg bakerst i ready queue.
+:::
+
+### How FIFO Schedules Tasks
+
+Anta at tre jobs blir READY i rekkefølgen A, B og C. Scheduler velger først A, mens B og C må vente. Når A er ferdig, velges B, og til slutt C. **FIFO avbryter ikke A bare fordi en ny og kortere job ankommer.**
+
+```text
+Arrival order: A → B → C
+
+Ready queue:  [ A | B | C ]
+                 │
+                 ▼
+CPU:             A ─────► B ─────► C
+
+Each job runs until completion or blocking.
+```
+
+FIFO er enkel å implementere fordi scheduler i hovedsak trenger en queue som følger arrival order. Den har også **lav scheduling overhead**, siden en CPU-bound job normalt ikke blir preempted underveis for å gi plass til en annen job. Dette betyr færre context switches enn i en policy som stadig avbryter jobs.
+
+### The Convoy Effect
+
+`Convoy Effect` — Når **én lang job holder CPU-en mens mange korte jobs venter bak den**. Selv om de korte jobbene kunne blitt ferdige raskt, får de ikke begynne før den lange jobben har gitt fra seg CPU-en.
+
+```text
+Jobs arrive:  A = 100 ticks, B = 10 ticks, C = 10 ticks
+All READY at t = 0, with arrival order A, B, C.
+
+Time:    0                  100  110  120
+         |-------------------|----|----|
+CPU:     |         A         | B  | C  |
+         |-------------------|----|----|
+
+B waits 100 ticks before its first CPU instruction.
+C waits 110 ticks before its first CPU instruction.
+```
+
+Her er det ikke mangel på CPU-kapasitet som gjør at B og C må vente lenge. Problemet er **rekkefølgen scheduler bruker**. A tar 100 ticks, mens B og C bare trenger 10 hver. FIFO lar likevel A kjøre ferdig først, slik at begge de korte jobbene får høy response time.
+
+### When FIFO Works Well
+
+FIFO fungerer godt når jobs **har omtrent samme lengde**, eller når målet er en enkel policy med lav overhead. Hvis alle jobs trenger like mye CPU-tid og er tilgjengelige samtidig, gir FIFO en optimal gjennomsnittlig fullføringstid uten unødvendige context switches.
+
+Et eksempel er en tjeneste som `memcached`, der mange requests er små og tar omtrent like lang tid. Når requests behandles raskt én etter én, kan FIFO fungere godt uten at scheduler må beregne prioritet eller avbryte requests underveis. **Problemet oppstår først når job-lengdene varierer mye**, særlig når en lang job havner foran mange korte.
+
+---
+
+## Shortest Job First (SJF) {.semantic-numbered}
+
+`Shortest Job First (SJF)` — En scheduling policy som **prioriterer jobben med minst arbeid igjen**, i stedet for å følge arrival order. Målet er å redusere den gjennomsnittlige tiden fra jobs ankommer til de blir ferdige.
+
+### Choosing the Shortest Job
+
+Anta at A, B og C alle er READY, og at A trenger 100 ticks mens B og C bare trenger 10 hver. SJF velger en av de korte jobbene først, deretter den andre, og kjører A til slutt. **De korte jobbene slipper dermed å vente bak den lange**, mens A må vente lenger enn den ville gjort med FIFO.
+
+```text
+Ready jobs:
+A: 100 ticks
+B:  10 ticks
+C:  10 ticks
+
+SJF order: B → C → A
+```
+
+Scheduler må kunne anslå hvor mye CPU-arbeid hver job har igjen. I et virkelig system vet vi vanligvis ikke dette på forhånd. Derfor er SJF først og fremst en **ideell modell** som viser hva en scheduler kunne oppnådd med perfekt informasjon. Senere bruker vi `Multi-Level Feedback Queue (MLFQ)` til å se hvordan scheduler kan lære av tidligere CPU-bruk i stedet.
+
+### Why SJF Improves Average Completion Time
+
+Hvorfor hjelper det å kjøre den korte jobben først? Tenk på to jobs som ankommer samtidig: A trenger 10 ticks, og B trenger 2 ticks.
+
+```text
+A first (FIFO):                B first (SJF):
+
+0          10  12             0   2          12
+|----------|---|              |---|----------|
+|    A     | B |              | B |    A     |
+|----------|---|              |---|----------|
+
+Completion: A=10, B=12        Completion: B=2, A=12
+Average:    (10+12)/2 = 11    Average:    (2+12)/2 = 7
+```
+
+Hvis vi kjører B først, blir B ferdig 8 ticks tidligere, mens A bare blir ferdig 2 ticks senere. **Gevinsten for den korte jobben er større enn forsinkelsen for den lange**, og gjennomsnittlig turnaround time blir lavere.
+
+Det samme resonnementet gjelder hver gang en lengre job står foran en kortere job som allerede er klar til å kjøre: ved å bytte rekkefølgen kan vi redusere samlet completion time. Når alle jobs er tilgjengelige fra starten, og vi ser bort fra scheduling overhead, gir derfor **korteste job først lavest gjennomsnittlig turnaround time**.
+
+### SJF, SRTF and Preemption
+
+Begrepet `SJF` brukes noen ganger om en **non-preemptive** policy: Scheduler velger den korteste READY jobben, men lar den kjøre ferdig selv om en kortere job kommer senere. I Chapter 7.1.2 brukes SJF om den **preemptive varianten**, som også kalles `Shortest Remaining Time First (SRTF)`.
+
+`Shortest Remaining Time First (SRTF)` — Scheduler velger hele tiden jobben med **kortest gjenværende CPU-tid**. Hvis en ny job blir READY og trenger mindre tid enn det den running jobben har igjen, kan scheduler preempte den running jobben.
+
+Eksempel: A begynner ved `t = 0` og trenger 10 ticks. Ved `t = 2` ankommer B, som bare trenger 2 ticks.
+
+```text
+Time:     0      2      4                 12
+          |------|------|------------------|
+CPU:      |  A   |  B   |        A         |
+          |------|------|------------------|
+
+At t = 2:
+  A has 8 ticks remaining.
+  B needs 2 ticks.
+  Scheduler preempts A and runs B.
+
+At t = 4:
+  B is finished.
+  A resumes and finishes at t = 12.
+```
+
+Det er **remaining time**, ikke job-lengden da jobben startet, som avgjør. Hvis A bare hadde hatt 1 tick igjen da B ankom med 2 ticks, ville SRTF latt A fullføre først.
+
+| Policy | Kan avbryte running job for en kortere job? |
+|---|---|
+| **Non-preemptive SJF** | Nei, velger korteste job ved neste scheduling-beslutning. |
+| **SRTF (preemptive SJF)** | Ja, hvis den nye jobben har kortere remaining time. |
+
+I øvingsarkets `SJF`-simulator er alle jobbene i første eksempel tilgjengelige ved `t = 0`. Derfor får vi samme rekkefølge og resultat uansett om vi tenker non-preemptive SJF eller SRTF. **Forskjellen blir først viktig når nye jobs ankommer mens en annen job kjører.**
+
+### Starvation and Response-Time Variance
+
+SJF reduserer gjennomsnittlig completion time, men kan samtidig gjøre ventetiden svært ulik mellom jobs. Korte jobs får rask hjelp, mens lange jobs blir utsatt. Det gir **stor variasjon i response time**, selv om gjennomsnittet blir godt.
+
+Med SRTF kan en lang job også oppleve `starvation` dersom nye, korte jobs stadig ankommer og blir prioritert. Scheduler fortsetter da å velge de korte jobbene, mens den lange jobben kanskje aldri blir ferdig.
+
+Det er heller ikke gratis å preempte en running job: `context switches` har overhead. Den teoretiske fordelen ved SRTF forutsetter at vi kjenner remaining time og ser bort fra kostnadene ved å bytte jobb. I praksis må scheduler balansere gode completion times mot fairness og overhead.
+
+---
+
+## Worked Example: FIFO vs. SJF {.semantic-numbered}
+
+::: {.callout-tip .semantic-example title="Eksempel"}
+Vi bruker workloaden fra CPU Scheduling Exercises. Tre jobs ankommer samtidig ved `t = 0`, men trenger ulik mengde CPU-tid. Vi antar én CPU, ingen I/O og ingen context-switch overhead.
+
+| Job | Arrival time | CPU runtime |
+|---|---:|---:|
+| A | 0 | 100 |
+| B | 0 | 10 |
+| C | 0 | 10 |
+:::
+
+Vi bruker begrepene fra `01-scheduling-fundamentals.qmd`:
+
+```text
+First response = firstRun - arrival
+Turnaround     = completion - arrival
+Waiting        = turnaround - runtime
+```
+
+### FIFO Execution
+
+FIFO følger rekkefølgen A, B og C.
+
+```text
+Time:     0                       100  110  120
+          |------------------------|----|----|
+CPU:      |            A           | B  | C  |
+          |------------------------|----|----|
+```
+
+| Job | First run | Completion | First response | Turnaround | Waiting |
+|---|---:|---:|---:|---:|---:|
+| A | 0 | 100 | 0 | 100 | 0 |
+| B | 100 | 110 | 100 | 110 | 100 |
+| C | 110 | 120 | 110 | 120 | 110 |
+| **Average** | | | **70** | **110** | **70** |
+
+A starter umiddelbart, mens B må vente 100 ticks og C må vente 110 ticks. Gjennomsnittlig turnaround time blir **110 ticks**, selv om to av tre jobs er svært korte.
+
+### SJF Execution
+
+SJF velger B og C før A. Når B og C er like lange, bruker vi B først; det endrer ikke gjennomsnittet.
+
+```text
+Time:     0    10   20                       120
+          |----|----|------------------------|
+CPU:      | B  | C  |            A           |
+          |----|----|------------------------|
+```
+
+| Job | First run | Completion | First response | Turnaround | Waiting |
+|---|---:|---:|---:|---:|---:|
+| A | 20 | 120 | 20 | 120 | 20 |
+| B | 0 | 10 | 0 | 10 | 0 |
+| C | 10 | 20 | 10 | 20 | 10 |
+| **Average** | | | **10** | **50** | **10** |
+
+A blir nå ferdig senere, men B og C blir ferdige mye tidligere. SJF reduserer derfor gjennomsnittlig turnaround time fra **110 til 50 ticks**. Alle tre jobbene krever fremdeles til sammen 120 ticks med CPU-arbeid. **SJF gjør ikke arbeidet mindre; den endrer rekkefølgen slik at flere jobs blir ferdige tidligere.**
+
+### Comparing the Results
+
+| Metric | FIFO | SJF |
+|---|---:|---:|
+| Average first response | 70 | 10 |
+| Average turnaround | 110 | 50 |
+| Average waiting | 70 | 10 |
+| Total CPU runtime | 120 | 120 |
+
+I denne workloaden er SJF bedre på både average first response og average turnaround, men den lange jobben A må vente. Med andre workloads kan forskjellen bli mindre. **Hvis alle jobs er like lange og ankommer samtidig, er FIFO allerede optimal for gjennomsnittlig fullføringstid**, og SJF har ingen fordel ved å endre rekkefølgen.
+
+I øvingsarket kan vi kontrollere resultatet med:
+
+```bash
+cd ostep-homework/cpu-sched
+python3 scheduler.py -p FIFO -l 100,10,10 -c
+python3 scheduler.py -p SJF  -l 100,10,10 -c
+```
+
+`-p` velger policy, `-l` angir jobbenes runtimes, og `-c` viser schedule og beregnede metrics. Simulatoren bruker `response time` om **first response**, mens `response time` i lærebokas og forelesningens diskusjon av SJF særlig handler om **tiden frem til fullføring**. Derfor sammenligner vi alltid den samme metricen på begge sider.
+
+---
+
+## Measuring Scheduling Policies Fairly {.semantic-numbered}
+
+### Starvation and Sample Bias
+
+Når vi sammenligner scheduling policies, må vi være sikre på at vi måler **de samme jobbene**. Ellers kan resultatet se bedre ut enn det faktisk er.
+
+Tenk at vi sender samme strøm av korte og lange jobs til et FIFO-system og et SJF-system. Etter en viss tid stopper vi målingen og beregner gjennomsnittlig turnaround bare for de jobbene som er fullført.
+
+SJF kan ha rukket å fullføre mange korte jobs, mens de lengste fortsatt venter. Hvis vi ikke tar med de uferdige jobbene, ser SJF ekstra rask ut. Dette kalles `sample bias`: **målingen bygger på et utvalg som ikke representerer hele workloaden**. Det blir spesielt misvisende hvis en lang job opplever starvation.
+
+### Avoiding Misleading Measurements
+
+To måter å redusere dette problemet på er:
+
+- **Mål i en lang periode** der antall fullførte jobs er mye større enn antall jobs som fortsatt venter, for begge policyene.
+- **Start og stopp i idle periods**, altså når det ikke finnes ventende arbeid. Da kan vi sammenligne alle jobbene som faktisk ankom i perioden, ikke bare dem den ene policyen rakk å fullføre.
+
+Når vi vurderer FIFO og SJF, bør vi derfor ikke bare se på average turnaround time. Vi bør også undersøke **hvilke jobs som blir forsinket, hvor stor variasjonen er, og om noen jobs risikerer å ikke fullføre**.
+
+| Egenskap | FIFO | SJF / SRTF |
+|---|---|---|
+| Hvordan velges neste job? | Arrival order | Shortest (remaining) runtime |
+| Kunnskap om job-lengde nødvendig? | Nei | Ja, eller et godt estimat |
+| Scheduling overhead | Vanligvis lav | Kan bli høyere med preemption |
+| Når fungerer den godt? | Jobs av lik eller lignende lengde | Jobs med ulik lengde og kjente/estimerbare runtimes |
+| Viktig ulempe | Convoy effect | Lange jobs kan bli utsatt eller sulte |
+
+SJF kan fungere godt utenfor CPU scheduling også. En webserver som sender statiske filer, kjenner ofte filstørrelsen på forhånd og kan prioritere små overføringer. Men hvis mange små requests fortsetter å komme, må systemet fortsatt sørge for at store requests ikke blir stående og vente for alltid.
+
+---

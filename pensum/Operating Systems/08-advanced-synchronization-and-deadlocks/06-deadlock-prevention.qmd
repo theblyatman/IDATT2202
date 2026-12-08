@@ -1,0 +1,290 @@
+---
+title: "Deadlock Prevention"
+toc-depth: 3
+---
+
+## Preventing Deadlock {.semantic-numbered}
+
+I forrige del så vi at deadlock kan oppstå når flere threads **holder ressurser mens de venter på hverandre**. Selv om hver mutex eller semaphore fungerer riktig alene, kan programmet stoppe hvis threads tar ressursene i en uheldig rekkefølge. Nå skal vi se hvordan vi kan organisere programmet slik at dette ikke kan skje.
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+`Deadlock prevention` — Å sette regler for hvordan threads får bruke ressurser, slik at **minst én av de fire nødvendige betingelsene for deadlock aldri kan oppstå**. Da kan en thread fortsatt måtte vente, men den kan ikke bli del av en deadlock som bryter disse reglene.
+:::
+
+### Breaking the Necessary Conditions
+
+De fire betingelsene fra forrige kapittel gir oss fire muligheter til å forhindre deadlock:
+
+| Necessary condition | Hvordan kan vi bryte den? |
+|---|---|
+| **Bounded resources** | Sørge for at det finnes nok ressurser til at minst én ventende operasjon kan fullføres. |
+| **No preemption** | Gjøre det mulig å ta tilbake en ressurs på en trygg måte. |
+| **Wait while holding** | Unngå at en thread venter på nye ressurser mens den holder andre. |
+| **Circular waiting** | Bestemme en fast rekkefølge som alle threads må følge når de tar locks. |
+
+Vi trenger ikke fjerne alle fire betingelsene. **Det er nok å hindre én av dem.** I praksis er noen strategier mye enklere enn andre. For eksempel kan vi ikke uten videre ta en mutex fra en thread som holder på å oppdatere shared state, men vi kan ofte bestemme hvilken rekkefølge mutexene skal tas i.
+
+### Three Ways to Handle Deadlock
+
+Det er nyttig å skille mellom tre tilnærminger:
+
+- **Prevention:** Endre eller begrense programmet på forhånd, slik at deadlock ikke kan oppstå.
+- **Avoidance:** Undersøke en resource request før den godkjennes, og la threaden vente hvis forespørselen kan gjøre systemet usikkert.
+- **Detection and recovery:** Tillate at deadlock kan oppstå, og deretter oppdage og forsøke å løse den.
+
+Denne QMD-en handler om **prevention gjennom designregler**. Banker's algorithm for avoidance og metoder for detection/recovery kommer i de to neste kapitlene.
+
+### When an Early Choice Creates a Later Deadlock
+
+Deadlock kan være vanskelig å oppdage fordi **den avgjørende feilen kan skje lenge før begge threads begynner å vente**. Anta at Thread 1 skal ta lockene i rekkefølgen `A → C → B`, mens Thread 2 skal ta `B → C → A`:
+
+```text
+Step    Thread 1                     Thread 2
+--------------------------------------------------------
+1       acquire(A)
+2                                    acquire(B)
+3       acquire(C)
+4                                    wait for C
+5       wait for B
+
+Thread 1 holds A and C; waits for B.
+Thread 2 holds B; waits for C.
+                   ↓
+                DEADLOCK
+```
+
+Når Thread 2 fikk `B` i steg 2, virket det kanskje ufarlig. Men hvis begge følger den planlagte rekkefølgen, kan ingen fullføre etterpå: Thread 1 må få `B`, mens Thread 2 trenger `C` som Thread 1 holder. **En prevention-regel må hindre at denne situasjonen blir mulig**, for eksempel ved å kreve én felles lock ordering. Å undersøke om en bestemt forespørsel trygt kan godkjennes ut fra fremtidige ressursbehov, er derimot temaet for *deadlock avoidance*.
+
+---
+
+## Providing Enough Resources and Allowing Preemption {.semantic-numbered}
+
+Den enkleste tanken er at threads ikke trenger å vente på ressurser dersom det finnes nok av dem. En annen mulighet er at systemet trygt kan ta en ressurs tilbake fra en thread og gi den til noen andre. Begge metodene kan fjerne en nødvendig betingelse for deadlock, men de passer ikke til alle typer ressurser.
+
+### Providing Sufficient Resources
+
+I **Dining Philosophers** har vi fem personer som trenger to spisepinner hver. Hvis hver person tar én spisepinne og venter på en til, kan alle bli stående fast. Men hvis vi legger til **én ekstra spisepinne som alle kan bruke**, finnes det seks spisepinner. Da kan ikke fem personer holde én hver uten at minst én spisepinne fortsatt er ledig. En person kan derfor få sin andre spisepinne, spise ferdig og frigjøre begge.
+
+```text
+5 philosophers, 5 chopsticks:
+
+P1 holds 1   P2 holds 1   P3 holds 1   P4 holds 1   P5 holds 1
+     └──────────── Everyone waits for another ─────────────┘
+                            DEADLOCK possible
+
+5 philosophers, 6 shared chopsticks:
+
+Each holds 1 → at least 1 chopstick remains available
+                     ↓
+          One philosopher can get 2
+                     ↓
+             Finish and release 2
+                     ↓
+           Other philosophers can continue
+```
+
+Dette forutsetter at den ekstra spisepinnen faktisk kan brukes av de ventende. Poenget er ikke at vi alltid trenger dobbelt så mange ressurser, men at **tilstrekkelig kapasitet kan hindre at alle blir stående og vente samtidig**.
+
+Det samme prinsippet brukes i kernel. En **TCB** kan for eksempel ha plass reservert for å kobles inn i en waiting list eller ready list. Hvis kernel måtte allokere memory hver gang en thread skulle legges i en slik liste, kunne den gå tom for memory akkurat idet en thread måtte blokkeres. Å reservere nødvendig plass på forhånd fjerner denne risikoen.
+
+**Begrensningen** er at ekstra ressurser kan være dyre eller umulige å skaffe. Vi kan vanligvis ikke løse alle deadlocks bare ved å legge til mer memory eller flere locks.
+
+### Preempting Resources
+
+`Resource preemption` — At systemet **tar tilbake en ressurs fra en thread før den frivillig frigjør den**, uten at arbeidet blir ødelagt.
+
+Et eksempel er **physical memory**. Hvis en process bruker memory pages som systemet trenger til noe annet, kan operativsystemet i noen tilfeller flytte sidene til disk og senere hente dem tilbake. Slik kan physical memory frigjøres uten at processen selv avslutter.
+
+En **mutex** kan derimot vanligvis ikke preemptes på samme måte. Hvis en thread er midt i å endre flere felt i et shared object, kan en annen thread observere en inkonsistent state dersom kernel bare tar fra den mutexen. Derfor krever vanlig locking at threaden selv frigjør mutexen etter at critical section er ferdig.
+
+Vi må altså skille mellom **å preempte CPU-tid**, som scheduler normalt kan gjøre, og **å ta tilbake en ressurs som en thread eier**. Førstnevnte løser ikke automatisk deadlocks som skyldes mutexes.
+
+---
+
+## Eliminating Wait While Holding {.semantic-numbered}
+
+`Wait while holding` betyr at en thread **holder én ressurs mens den venter på en annen**. Hvis andre threads trenger den første ressursen for å frigjøre den andre, kan vi få deadlock.
+
+En løsning er å organisere programmet slik at en thread **ikke holder en lock når den kaller kode som kan blokkere og vente på andre ressurser**.
+
+### Nested Module Calls
+
+Anta at vi har to shared objects, `ModuleA` og `ModuleB`, med hver sin lock. En metode i `ModuleA` tar `lockA`, oppdaterer noe state og kaller deretter `ModuleB.bar()`. Problemet oppstår dersom `bar()` må vente på en hendelse som en annen thread bare kan utføre ved først å ta `lockA`.
+
+```text
+Thread 1                           Thread 2
+    │                                  │
+    ├── acquire(lockA)                 │
+    ├── update ModuleA                 │
+    ├── call ModuleB.bar()             │
+    │      └── WAITING                 ├── acquire(lockA)
+    │                                  │      └── WAITING
+    │                                  │
+    │ Needs Thread 2 to finish         │ Needs Thread 1 to release lockA
+    └────────────────── DEADLOCK ──────┘
+```
+
+Dette ligner på eksempelet med **nested waiting og condition variables** fra `05-deadlock-fundamentals.qmd`. En `wait()` frigjør bare mutexen den får som argument. Hvis en thread fortsatt holder en annen lock fra en ytre metode, kan denne locken hindre den andre threaden i å gjøre det som skal vekke den.
+
+### Release the Lock Before Calling Another Module
+
+Vi kan endre strukturen slik at `ModuleA` frigjør `lockA` før den kaller `ModuleB.bar()`. I stedet for én stor critical section, lar vi hver oppdatering av `ModuleA` være en egen kort operasjon:
+
+```text
+Unsafe structure:                  Safer structure:
+
+acquire(lockA)                     acquire(lockA)
+update x                           update x
+call ModuleB.bar()  ← may wait     release(lockA)
+update y                           
+release(lockA)                     call ModuleB.bar()  ← may wait
+                                   
+                                   acquire(lockA)
+                                   update y
+                                   release(lockA)
+```
+
+Nå holder ikke Thread 1 `lockA` mens den venter på `ModuleB`. Thread 2 kan derfor ta `lockA` og utføre arbeidet som Thread 1 trenger for å fortsette. **Vi har fjernet ventingen mens den ytre locken holdes.**
+
+Men denne omskrivingen er bare korrekt hvis oppdateringene av `x` og `y` **ikke trenger å være én samlet atomisk operasjon**. Når vi slipper locken mellom dem, kan andre threads endre `ModuleA` i mellomtiden. Vi må derfor kontrollere at objektets invariants fortsatt er oppfylt og at programmet tåler denne mellomliggende tilstanden.
+
+### Acquiring Resources Together
+
+En annen måte å hindre `wait while holding` på er å **vente til alle nødvendige ressurser er tilgjengelige før vi tar noen av dem**. Hvis en thread trenger både `lockA` og `lockB`, må disse tildeles som én koordinert operasjon. Det er ikke nok å skrive to vanlige `lock()`-kall etter hverandre, fordi threaden da fortsatt kan få den første og bli blokkert på den andre.
+
+Denne strategien kan gi mindre concurrency og krever at programmet vet hvilke ressurser det trenger på forhånd. Vi ser nærmere på ressursreservasjon og safe states i `07-deadlock-avoidance-bankers-algorithm.qmd`.
+
+---
+
+## Eliminating Circular Waiting with Lock Ordering {.semantic-numbered}
+
+`Lock ordering` — En regel om at **alle threads må ta locks i samme bestemte rekkefølge**. Hvis en thread bare kan vente på en lock som kommer senere i rekkefølgen, kan ikke ventingen gå i sirkel tilbake til en tidligere lock.
+
+Dette er en av de mest praktiske metodene for å forhindre deadlock i programmer som bruker flere mutexes eller binary semaphores.
+
+### Global Lock Ordering
+
+Anta at Thread A trenger `lock1` og `lock2`. Thread B trenger de samme lockene. Hvis A tar `lock1` først, mens B tar `lock2` først, er deadlock mulig. Vi innfører derfor en enkel regel:
+
+**Alle threads må alltid ta `lock1` før `lock2`.**
+
+```text
+Without fixed ordering:             With fixed ordering:
+
+Thread A     Thread B                Thread A     Thread B
+   │            │                       │            │
+ take lock1   take lock2              take lock1   wait lock1
+   │            │                       │            │
+ wait lock2   wait lock1              take lock2      │
+   │            │                       │            │
+   └── DEADLOCK ┘                    release both      │
+                                                   take lock1
+                                                   take lock2
+                                                      │
+                                                   continue
+```
+
+I den siste situasjonen må B vente, men A kan fortsatt få tak i `lock2`, gjøre ferdig arbeidet og frigjøre begge lockene. **Ventingen finnes fortsatt, men den kan ikke bli sirkulær mellom disse to lockene.**
+
+Rekkefølgen gjelder **acquisition**, ikke nødvendigvis hvilken unlock som skjer først. Det er likevel vanlig å frigjøre locks i motsatt rekkefølge av den de ble tatt i, fordi det gjør koden lettere å følge.
+
+### C Example: `semP` and `semC`
+
+I den praktiske deadlock-oppgaven har vi to binary semaphores, `semP` og `semC`, som brukes som locks. Vi kan forhindre circular waiting ved at både producer og consumer følger samme rekkefølge:
+
+```c
+#include <pthread.h>
+#include <semaphore.h>
+#include <stdio.h>
+
+sem_t semP, semC;
+int stock_count = 0;
+
+void *producer(void *arg) {
+    (void)arg;
+    for (int i = 0; i < 10; i++) {
+        sem_wait(&semP);  // Always first
+        sem_wait(&semC);  // Always second
+
+        stock_count++;
+
+        sem_post(&semC);
+        sem_post(&semP);
+    }
+    return NULL;
+}
+
+void *consumer(void *arg) {
+    (void)arg;
+    for (int i = 0; i < 10; i++) {
+        sem_wait(&semP);  // Same ordering
+        sem_wait(&semC);
+
+        stock_count--;
+
+        sem_post(&semC);
+        sem_post(&semP);
+    }
+    return NULL;
+}
+
+int main(void) {
+    pthread_t p, c;
+    sem_init(&semP, 0, 1);
+    sem_init(&semC, 0, 1);
+
+    pthread_create(&p, NULL, producer, NULL);
+    pthread_create(&c, NULL, consumer, NULL);
+
+    pthread_join(p, NULL);
+    pthread_join(c, NULL);
+
+    printf("Final stock_count: %d\n", stock_count);
+    sem_destroy(&semC);
+    sem_destroy(&semP);
+    return 0;
+}
+```
+
+Kompiler på Linux med `gcc -pthread sem-deadlock-fixed.c -o sem-deadlock-fixed` og kjør `./sem-deadlock-fixed`. Her er `semP` og `semC` initialisert til `1`, slik at hver semaphore bare slipper én thread gjennom om gangen. Begge threads tar først `semP` og deretter `semC`. En thread som venter på `semP`, holder dermed ikke `semC` og kan ikke blokkere eieren av `semP` fra å ta den.
+
+Forutsatt at semaphore-operasjonene lykkes, er **circular wait mellom disse to semaphore-lockene fjernet**. Vi bruker begge bare for å illustrere lock ordering; dersom `stock_count` er den eneste shared variabelen, hadde én lock vært nok. En `pthread_mutex_t` er dessuten normalt mer egnet enn en binary semaphore når vi trenger en lock med thread ownership.
+
+Dette er heller **ikke en fullstendig bounded producer-consumer queue**. Koden hindrer samtidige oppdateringer av `stock_count`, men garanterer ikke at telleren alltid holder seg mellom `0` og en maksimumsgrense. Det ville krevd egne regler for når producer og consumer kan fortsette.
+
+I praksis må vi også kontrollere returverdier fra `sem_init()`, `sem_wait()`, `sem_post()` og `pthread_create()`. Her er dette utelatt for å holde synchronization-mekanismen tydelig.
+
+### Lock Ordering Across Data Structures
+
+Samme prinsipp er nyttig når en operasjon trenger flere locks i et større shared object. Anta at en hash table har én lock per bucket, og at `moveItem()` må flytte et item fra `bucket 2` til `bucket 5`.
+
+Hvis én thread tar locken til source-bucket først og en annen tar destination-bucket først, kan de velge motsatt rekkefølge når de flytter items hver sin vei. Vi løser dette ved å **alltid ta locken til bucket med lavest nummer først**:
+
+```text
+moveItem(bucket 2 → bucket 5): acquire(2), acquire(5)
+moveItem(bucket 5 → bucket 2): acquire(2), acquire(5)
+
+Both follow the same order: 2 → 5
+```
+
+Da er det umulig å danne en sirkel der en thread som holder en høyere nummerert lock, venter på en lavere nummerert lock. Prinsippet kan også brukes når kernel må ta flere directory-locks for å flytte en fil fra én directory til en annen.
+
+I Dining Philosophers kan vi på tilsvarende måte **nummerere spisepinnene** og kreve at hver person tar den lavest nummererte først, uansett hvilken side den ligger på. Dermed kan ikke alle sitte i en sirkel der de holder én spisepinne og venter på den neste.
+
+---
+
+## Tradeoffs of Deadlock Prevention {.semantic-numbered}
+
+Deadlock prevention gir en sterk garanti når alle threads følger reglene, men begrenser også hvordan programmet kan arbeide. Derfor må vi velge strategien ut fra hvilke ressurser vi beskytter og hvor mye concurrency vi trenger.
+
+| Strategy | Hva forhindrer den? | Begrensning |
+|---|---|---|
+| **Sufficient resources** | At alle blir stående uten nok ressurser til å fortsette. | Kan kreve mer memory eller flere ressurser enn systemet har. |
+| **Resource preemption** | At en ressurs blir holdt til eieren selv frigjør den. | Mange ressurser, særlig mutexes, kan ikke tas tilbake på en trygg måte. |
+| **Release before waiting** | At en thread blokkerer andre mens den venter på noe nytt. | Å slippe locken kan gjøre en tidligere atomisk operasjon til flere separate operasjoner. |
+| **Acquire together** | At en thread holder en del av ressursene mens den venter på resten. | Krever koordinert tildeling og kan la ressurser stå ubrukt mens threads venter. |
+| **Global lock ordering** | At det oppstår circular waiting mellom locks som følger rekkefølgen. | Alle kodeveier må følge samme regel, også når flere moduler bruker de samme ressursene. |
+
+**Hovedpoenget er at deadlock prevention handler om programstruktur, ikke om å gjøre hver enkelt lock raskere.** Vi bestemmer på forhånd hvilke ressurser en thread kan holde samtidig, hvilke andre ressurser den får vente på, og i hvilken rekkefølge locks skal tas. Slik hindrer vi at en gruppe threads låser hverandre fast.
+
+---

@@ -1,0 +1,1123 @@
+---
+title: "Operating Systems: Past, Present, and Future"
+---
+
+Operating systems har utviklet seg nesten like raskt som computer hardware.
+
+Når hardware blir billigere, raskere og mer tilgjengelig, endres også hvordan computers brukes. Dette skaper nye krav til operating system.
+
+```text
+Hardware changes
+      ↓
+Computer usage changes
+      ↓
+OS requirements change
+      ↓
+Operating systems evolve
+```
+
+Til tross for enorme teknologiske endringer er mange av de grunnleggende OS-problemene fortsatt de samme:
+
+```text
+Resource Allocation
+Fault Isolation
+Communication
+Abstraction
+Reliability
+Security
+```
+
+> Hardware og applications endrer seg. De grunnleggende operating-system challenges består.
+
+---
+
+## Impact of Technology Trends {.semantic-numbered}
+
+Utviklingen av operating systems henger tett sammen med utviklingen av computer hardware.
+
+Den viktigste langsiktige trenden har vært den enorme forbedringen i processor, memory, storage og network technology.
+
+### Moore's Law
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+`Moore's Law` — Transistor density øker eksponentielt over tid.
+:::
+
+Dette har ført til enorme forbedringer i computing technology:
+
+| Technology | Langsiktig trend |
+|---|---|
+| Processor performance | ↑ |
+| Processors per computer | ↑ |
+| Processing cost | ↓ |
+| Memory capacity per dollar | ↑ |
+| Storage capacity per dollar | ↑ |
+| Network capacity | ↑ |
+| Computers per user | ↑ |
+
+Boka sammenligner hardware fra 1981 til 2014 og viser forbedringer på flere størrelsesordener.
+
+Poenget er ikke å memorere de eksakte tallene, men å forstå hvor dramatisk hardware-forutsetningene har endret seg.
+
+---
+
+### Technologies Improve at Different Rates
+
+Ikke alle technologies forbedres like raskt.
+
+Et viktig eksempel fra boka er disk storage:
+
+```text
+Disk Capacity
+→ improved enormously
+
+Disk Latency
+→ improved much more slowly
+```
+
+Dermed endres også balansen mellom systemets resources over tid.
+
+```text
+CPU
+Memory
+Storage
+Network
+
+↓ improve at different rates ↓
+
+New OS tradeoffs
+```
+
+En OS-design som er fornuftig med én generation hardware er derfor ikke nødvendigvis like god på fremtidig hardware.
+
+---
+
+### From Expensive Computers to Cheap Computers
+
+Tidlige computers var så dyre at **computer time var viktigere enn human time**.
+
+```text
+Early Computing
+
+Computer Time
+→ extremely expensive
+
+Human Time
+→ comparatively cheap
+```
+
+Users kunne derfor vente i kø i flere dager for å få kjøre programmet sitt.
+
+Etter hvert ble computers billige nok til å stå idle og vente på user:
+
+```text
+Modern Computing
+
+Computer Time
+→ comparatively cheap
+
+Human Time
+→ valuable
+```
+
+Dette endret hva operating systems måtte optimalisere for.
+
+```text
+Early Systems
+→ maximize hardware utilization
+
+Later Systems
+→ responsiveness
+→ interactivity
+→ convenience
+```
+
+Forholdet mellom users og computers endret seg samtidig:
+
+```text
+Early Computing
+
+Many Users
+    ↓
+One Computer
+```
+
+senere:
+
+```text
+One User
+    ↓
+One Personal Computer
+```
+
+og etter hvert:
+
+```text
+One User
+    ↓
+Several Computers
+```
+
+Denne utviklingen forklarer mye av OS-historien som følger.
+
+---
+
+## Early Operating Systems {.semantic-numbered}
+
+De første computers var enorme og kostet millioner.
+
+Likevel kunne de i praksis brukes av bare **én person om gangen**.
+
+En user måtte typisk:
+
+```text
+get access to computer
+        ↓
+load program
+        ↓
+run program
+        ↓
+inspect output
+        ↓
+next user gets computer
+```
+
+Hvis programmet hadde en bug, kunne user måtte vente til neste dag før hun fikk prøve igjen.
+
+---
+
+### Operating System as Runtime Library
+
+Man kunne kanskje tro at slike systems ikke trengte et operating system.
+
+Problemet var at computer time var ekstremt dyrt, og programmer errors måtte derfor reduseres.
+
+De første operating systems fungerte hovedsakelig som `runtime libraries`.
+
+`Runtime library` — Et sett med common routines som applications kunne bruke i stedet for å implementere alt selv.
+
+Et viktig eksempel var standard I/O routines.
+
+```text
+Application
+     ↑
+Standard I/O Routines
+     ↑
+Runtime Library / OS
+     ↑
+Hardware
+```
+
+Programmers slapp dermed å implementere hardware-specific I/O fra bunnen av.
+
+Dette gjorde programs enklere å skrive og reduserte risikoen for feil.
+
+```text
+Common Services
+      ↓
+Simpler Programs
+      ↓
+Fewer Errors
+```
+
+Dette er et tidlig eksempel på operating system som `Glue`.
+
+---
+
+## Multi-User Operating Systems {.semantic-numbered}
+
+Når processor time er ekstremt verdifullt, er det wasteful å la processor stå idle mens én user laster inn et program eller venter på I/O.
+
+Neste steg var derfor å **dele computeren mellom flere users og jobs**.
+
+Dette introduserte samtidig mange av de resource-sharing problems som moderne operating systems fortsatt håndterer.
+
+---
+
+### Batch Operating Systems
+
+`Batch operating system` — Et operating system som arbeider gjennom en queue av jobs.
+
+```text
+Job 1
+Job 2
+Job 3
+Job 4
+  │
+  ▼
+Job Queue
+  │
+  ▼
+Operating System
+```
+
+OS-et kjører i prinsippet:
+
+```text
+load job
+   ↓
+run job
+   ↓
+unload job
+   ↓
+load next job
+```
+
+User trenger ikke lenger sitte ved computeren mens jobben kjører.
+
+Dette gjør det mulig å holde den dyre processor-en busy mer av tiden.
+
+---
+
+### Direct Memory Access
+
+I/O devices er mye tregere enn processor.
+
+Hvis CPU må vente på hver disk- eller I/O-operation:
+
+```text
+Application requests I/O
+        ↓
+CPU waits
+        ↓
+I/O completes
+        ↓
+CPU continues
+```
+
+blir mye processor time kastet bort.
+
+Batch systems brukte derfor `Direct Memory Access (DMA)`.
+
+`DMA` — En I/O device kan overføre data direkte til eller fra memory uten at CPU må kopiere dataene byte for byte.
+
+```text
+Operating System
+       │
+       │ configures transfer
+       ▼
+I/O Device ─── DMA ───→ Memory
+```
+
+Operating system setter opp transfer og bestemmer blant annet hvor data skal plasseres i memory.
+
+Mens I/O device arbeider:
+
+```text
+I/O Device
+→ transfers data
+
+CPU
+→ can perform other work
+```
+
+---
+
+### Interrupts
+
+Når DMA-transferen er ferdig, må operating system få beskjed.
+
+Hardware gjør dette med et `interrupt`.
+
+```text
+I/O Device
+    ↓
+Interrupt
+    ↓
+Operating System
+```
+
+Interruptet overfører control til operating system sin interrupt handler.
+
+OS-et kan da:
+
+```text
+handle completed I/O
+        ↓
+start next operation
+        ↓
+resume application
+```
+
+For application ser det omtrent ut som om execution bare fikk en kort delay mellom to instructions.
+
+DMA og interrupts gjør det dermed mulig å overlappe:
+
+```text
+CPU Work
+   +
+I/O Work
+```
+
+Vi går mye dypere inn i interrupts og mode transfer i Chapter 2.
+
+---
+
+### Multitasking and Multiprogramming
+
+Batch systems ble etter hvert utvidet slik at **flere applications kunne være loaded i memory samtidig**.
+
+Dette kalles `multitasking`, også kalt `multiprogramming`.
+
+```text
+Memory
+
+┌──────────────────┐
+│ Application A    │
+├──────────────────┤
+│ Application B    │
+├──────────────────┤
+│ Application C    │
+├──────────────────┤
+│ Operating System │
+└──────────────────┘
+```
+
+Hvis Application A må vente på I/O:
+
+```text
+A runs
+  ↓
+A waits for I/O
+  ↓
+B runs
+  ↓
+A's I/O completes
+  ↓
+A becomes ready again
+```
+
+Processor trenger dermed ikke stå idle bare fordi én application venter.
+
+Med nok queued work og I/O devices kan dette holde processor busy nesten hele tiden.
+
+---
+
+### Multitasking Requires Isolation
+
+Så snart flere programs deler memory og processor oppstår et nytt problem:
+
+> Hva hindrer en bug i Application A fra å ødelegge Application B?
+
+```text
+Application A
+      │
+      X
+      │
+Application B
+```
+
+Dette skapte behov for hardware support for `memory protection`.
+
+```text
+Multitasking
+     ↓
+Multiple Programs Share Machine
+     ↓
+Need Fault Isolation
+     ↓
+Memory Protection
+```
+
+Memory protection gjorde det mulig å isolere programs med lavere overhead.
+
+Dette er et godt eksempel på et mønster som går igjen gjennom OS-historien:
+
+```text
+New Capability
+      ↓
+New Sharing Problem
+      ↓
+New OS / Hardware Mechanism
+```
+
+---
+
+### Virtual Machines
+
+Multi-user systems skapte også et problem for OS developers.
+
+Et operating system forventer normalt at det har direct control over hardware.
+
+For å teste en ny OS-version måtte man derfor tidligere:
+
+```text
+stop all applications
+        ↓
+reboot computer
+        ↓
+run experimental OS
+```
+
+På en expensive shared computer var dette upraktisk.
+
+`Virtual machine` løser problemet ved å la et operating system kjøre **som om det var en application**.
+
+```text
+Applications
+     ↕
+Guest Operating System
+     ↕
+Virtual Machine
+     ↕
+Host OS / Virtual Machine Monitor
+     ↕
+Physical Hardware
+```
+
+`Host operating system`, også kalt en `virtual machine monitor`, eksporterer en virtual machine som ser ut som den underliggende hardware-en.
+
+`Guest operating system` kjører oppå denne abstractionen og trenger ikke vite at hardware-en er virtualized.
+
+Fra guest OS sitt perspektiv kan det fortsatt:
+
+```text
+execute instructions
+access devices
+handle interrupts
+run applications
+```
+
+som om det kontrollerte en ekte physical machine.
+
+Virtual machines brukes blant annet til:
+
+- operating-system development
+- debugging
+- backward compatibility
+- cross-platform support
+
+---
+
+## Time-Sharing Operating Systems {.semantic-numbered}
+
+Etter hvert gjorde billigere computers det mulig å optimalisere systemet mer for **users** enn bare for maximum processor utilization.
+
+Dette førte til `time-sharing operating systems`.
+
+`Time-sharing operating system` — Et OS designet for **interactive use**, hvor systemet håndterer mange korte activities og responderer fortløpende på user input.
+
+Windows, macOS og Linux er eksempler på systems som følger denne interactive modellen.
+
+---
+
+### Batch vs. Time-Sharing
+
+| Batch System | Time-Sharing System |
+|---|---|
+| User sender inn en job | User interagerer direkte med applications |
+| Job kjører uten kontinuerlig interaction | Input og output skjer kontinuerlig |
+| Fokus på processor utilization | Fokus på interactive performance |
+| Lange periods med computation | Mange korte bursts med activity |
+
+Forenklet:
+
+```text
+Batch
+
+Submit Job
+    ↓
+Wait
+    ↓
+Receive Result
+```
+
+mot:
+
+```text
+Time-Sharing
+
+User Input
+    ↓
+Process Event
+    ↓
+Update Output
+    ↓
+Wait for Next Event
+```
+
+---
+
+### Interactive Events
+
+Når user trykker på keyboard eller beveger mouse, signaliserer hardware dette til operating system.
+
+```text
+Application
+     ↑
+fetches event
+     ↑
+OS Event Queue
+     ↑
+Interrupt Handler
+     ↑
+Keyboard / Mouse
+```
+
+Interrupt handler leser eventet fra device og legger det i en queue i operating system.
+
+Når application senere kjører:
+
+```text
+Application
+→ fetches event
+→ processes event
+→ updates display
+→ waits for next event
+```
+
+Hundreds eller thousands av slike events kan håndteres per second.
+
+Time-sharing systems må derfor være gode på:
+
+```text
+frequent
+very short
+bursts of activity
+```
+
+i stedet for bare lange periods med uninterrupted computation.
+
+---
+
+### Web Servers Follow a Similar Pattern
+
+Boka sammenligner time-sharing med en web server.
+
+En web server bruker mye av tiden på å vente på requests.
+
+```text
+Web Server
+     ↑
+Operating System
+     ↑
+Interrupt
+     ↑
+Network Hardware
+```
+
+Når en network packet ankommer:
+
+```text
+Network Hardware
+→ DMA transfers packet into memory
+→ hardware generates interrupt
+→ OS handles packet
+→ web server processes request
+```
+
+Server operating systems må derfor også kunne håndtere svært store mengder **short events per second**.
+
+---
+
+### From Time-Sharing to Personal Computers
+
+De første time-sharing systems støttet mange simultaneous users på én computer.
+
+Etter hvert ble computers billige nok til at én user kunne eie en dedicated personal computer.
+
+```text
+Many Users
+    ↓
+Shared Computer
+```
+
+ble til:
+
+```text
+One User
+    ↓
+Personal Computer
+```
+
+Men users ønsket fortsatt å dele:
+
+```text
+data
+files
+services
+network resources
+```
+
+Dette bidro til overgangen til `client-server computing`.
+
+```text
+Client
+   ↕
+Network
+   ↕
+Server
+```
+
+---
+
+### UNIX and Modern Systems
+
+UNIX ble utviklet tidlig på 1970-tallet på en computer som ellers ikke ble brukt.
+
+Boka bruker UNIX til å illustrere hvordan ideas og system designs kan leve videre gjennom flere generations av operating systems.
+
+UNIX-lineage og UNIX-like ideas finnes igjen i systems som:
+
+```text
+MacOS X
+Linux
+Android
+```
+
+Bokas genealogy viser også hvordan modern operating systems bygger videre på ideas og components fra tidligere systems.
+
+Det viktige her er ikke å memorere et komplett family tree, men å forstå at dagens systems **ikke ble utviklet fra bunnen av**.
+
+---
+
+## Modern Operating Systems {.semantic-numbered}
+
+I dag finnes operating systems i svært forskjellige computing environments.
+
+Tradeoffs avhenger både av:
+
+```text
+Hardware Capabilities
+        +
+Application Requirements
+        +
+User Requirements
+        ↓
+OS Design Priorities
+```
+
+Boka trekker frem seks viktige systemtyper.
+
+---
+
+### Desktop and Laptop Systems
+
+Eksempler inkluderer Windows, macOS og Linux.
+
+Disse systems har typisk:
+
+```text
+one primary user
+many applications
+many I/O devices
+```
+
+Tidlige personal-computer operating systems hadde begrenset fault isolation fordi én user kontrollerte hele machine.
+
+Etter hvert ble sterk isolation nødvendig for å forbedre:
+
+```text
+Reliability
+Virus Resistance
+```
+
+Andre viktige design goals er:
+
+```text
+Application Adoption
+Interactive Performance
+```
+
+---
+
+### Smartphone Operating Systems
+
+Smartphones har vanligvis én user, men må støtte mange third-party applications.
+
+Viktige design goals fra boka er:
+
+- responsiveness
+- support for many applications
+- efficient battery use
+- user privacy
+
+Privacy er spesielt viktig fordi third-party applications kan forsøke å samle private data.
+
+```text
+Third-Party Application
+         │
+         X unauthorized access
+         │
+Protected User Data
+```
+
+Operating system må derfor kontrollere application access til protected information.
+
+---
+
+### Server Operating Systems
+
+Servers brukes blant annet til:
+
+```text
+search
+web media
+e-commerce
+email
+```
+
+En server machine kjører ofte én primary server application, men operating system kan måtte koordinere **thousands of simultaneous network connections**.
+
+To viktige performance goals er:
+
+```text
+Throughput
+→ requests handled per second
+
+Response Time
+→ how quickly each request is answered
+```
+
+Servers kjører samtidig i et hostile network environment.
+
+`Resistance to attack` er derfor også et sentralt design requirement.
+
+---
+
+### Virtual Machines
+
+En `virtual machine monitor` lar flere independent operating systems dele samme physical machine.
+
+```text
+Guest OS A ─┐
+Guest OS B ─┼── Virtual Machine Monitor ── Hardware
+Guest OS C ─┘
+```
+
+Dette skaper et ekstra coordination problem.
+
+Hvert guest OS gjør selv decisions om:
+
+```text
+resource allocation
+fault isolation
+applications
+```
+
+samtidig som virtual machine monitor må koordinere **alle guest operating systems**.
+
+En commercially important use case er å kjøre flere independent services på samme server hardware.
+
+```text
+Service A → VM A
+Service B → VM B
+Service C → VM C
+             ↓
+      Shared Hardware
+```
+
+Boka fremhever derfor:
+
+`Efficiency and low overhead`
+
+som det viktigste design goal for virtual machine monitors.
+
+---
+
+### Embedded Systems
+
+`Embedded system` — En computer integrert i en større device og vanligvis bygget for en bestemt oppgave.
+
+Eksempler fra boka inkluderer:
+
+```text
+automobiles
+airplanes
+medical devices
+robots
+household appliances
+```
+
+Embedded devices kjører ofte et customized operating system sammen med task-specific software.
+
+Selv om slike systems kan virke enklere enn desktop systems, kan software errors få langt mer alvorlige konsekvenser.
+
+Boka bruker `Therac-25`, en computer-controlled radiology device, som eksempel. Programming errors førte til system malfunction med alvorlige konsekvenser for patients.
+
+Dette illustrerer hvor kritisk **reliability** kan være i embedded systems.
+
+---
+
+### Server Clusters
+
+Store web services kan bestå av `server clusters` med mange computers fordelt over ett eller flere data centers.
+
+Dette brukes for:
+
+```text
+fault tolerance
+scale
+responsiveness
+```
+
+Hvis én computer feiler:
+
+```text
+Machine A fails
+       ↓
+Another machine takes over its role
+       ↓
+Service continues
+```
+
+Hvis demand blir for stort for én machine:
+
+```text
+Incoming Requests
+        │
+        ├── Machine A
+        ├── Machine B
+        └── Machine C
+```
+
+kan work fordeles mellom flere machines.
+
+Boka peker på at cluster applications, på samme måte som vanlige applications, kan kjøre oppå et **abstract interface**:
+
+```text
+Cluster Application
+        ↑
+Abstract Cluster Interface
+        ↑
+Distributed Computers
+```
+
+Abstractionen kan blant annet skjule:
+
+- hardware changes
+- failures in individual machines
+- resource sharing mellom applications
+
+De samme OS-patterns dukker dermed opp igjen på større scale.
+
+---
+
+### Modern Systems Compared
+
+Bokas eksempler viser at forskjellige systems har forskjellige priorities:
+
+| System | Sentrale Design Goals |
+|---|---|
+| **Desktop / Laptop** | Adoption, interactive performance, fault isolation |
+| **Smartphone** | Responsiveness, applications, battery efficiency, privacy |
+| **Server** | Throughput, responsiveness, resistance to attack |
+| **Virtual Machine** | Efficiency, low overhead, isolation |
+| **Embedded System** | Task-specific operation og reliability |
+| **Server Cluster** | Fault tolerance, scale, responsiveness |
+
+Dette kobler direkte tilbake til 1.2:
+
+> Det finnes ikke én OS-design som er best for alle environments.
+
+---
+
+## Future Operating Systems {.semantic-numbered}
+
+Boka avslutter Chapter 1 med to hovedpoenger om fremtiden.
+
+Det første er at operating systems fortsatt må bli bedre på:
+
+```text
+Security
+    +
+Reliability
+```
+
+Hvis computers skal kontrollere critical physical infrastructure, må vi kunne stole mer på dem.
+
+Eksempler inkluderer:
+
+```text
+power grid
+communication networks
+medical systems
+automobiles
+```
+
+Jo mer society avhenger av computers, desto større blir konsekvensene av OS failures og attacks.
+
+---
+
+### Future Hardware Trends
+
+Det andre hovedpoenget er at nye hardware trends vil fortsette å skape nye OS-problems.
+
+Boka trekker frem fem utviklingsretninger.
+
+#### Very Large-Scale Data Centers
+
+Operating systems og system software må koordinere:
+
+```text
+hundreds of thousands
+or even
+millions of computers
+```
+
+for å levere large online services.
+
+Klassiske OS-problems må dermed løses på enorm scale.
+
+---
+
+#### Very Large-Scale Multicore Systems
+
+Processors inneholder allerede flere cores.
+
+Denne utviklingen kan føre til machines med:
+
+```text
+hundreds
+or potentially thousands
+of processors
+```
+
+Operating systems må kunne koordinere og utnytte denne parallelism.
+
+Dette leder videre til senere pensum om:
+
+```text
+Concurrency
+Threads
+Synchronization
+Scheduling
+```
+
+---
+
+#### Ubiquitous Portable Computing
+
+Computers blir stadig mindre bundet til traditional:
+
+```text
+keyboard
+screen
+```
+
+og kan i stedet respondere på:
+
+```text
+voice
+gestures
+other forms of input
+```
+
+Operating systems må derfor håndtere nye interaction models og device types.
+
+---
+
+#### Very Heterogeneous Systems
+
+Stadig flere devices blir programmable.
+
+Operating systems kan derfor finnes i alt fra:
+
+```text
+supercomputers
+      ↓
+smartphones
+      ↓
+appliances
+      ↓
+individual light switches
+```
+
+OS-design må fungere på systems med svært forskjellige capabilities og requirements.
+
+---
+
+#### Very Large-Scale Storage
+
+Storage capacity fortsetter å vokse.
+
+Operating systems må kunne:
+
+```text
+store enormous amounts of data
+               ↓
+keep it reliable
+               ↓
+retrieve it years or decades later
+```
+
+Dette gjør persistent storage og reliability fortsatt viktigere.
+
+---
+
+## Main Idea {.semantic-numbered}
+
+Utviklingen av operating systems kan sees som et resultat av at **technology og computer usage endrer seg**.
+
+```text
+Single-User Systems
+        ↓
+Batch Systems
+        ↓
+Multitasking / Multiprogramming
+        ↓
+Time-Sharing
+        ↓
+Personal Computers
+        ↓
+Client-Server Systems
+        ↓
+Modern Diverse Systems
+        ↓
+Large-Scale Distributed Systems
+```
+
+Gjennom hele utviklingen går de samme grunnproblemene igjen:
+
+```text
+Resource Allocation
+Isolation
+Communication
+Abstraction
+Reliability
+Security
+```
+
+Operating systems endrer implementation og priorities når hardware og applications endres.
+
+De grunnleggende principles består.
+
+::: {.callout-important .semantic-information}
+## Viktig å huske
+
+**Moore's Law**
+: Transistor density øker eksponentielt over tid. Hardware trends endrer kontinuerlig hvilke OS-designs som er praktiske.
+
+**Early Operating Systems**
+: Fungerte hovedsakelig som runtime libraries med common services som I/O routines.
+
+**Batch Operating System**
+: Kjører en queue av jobs automatisk for å utnytte expensive processor time bedre.
+
+**DMA**
+: Lar en I/O device overføre data direkte til eller fra memory uten at CPU må kopiere hvert byte.
+
+**Interrupt**
+: Hardware overfører control til operating system når en event krever oppmerksomhet.
+
+**Multitasking / Multiprogramming**
+: Flere programs er loaded samtidig slik at processor kan kjøre en annen når én application må vente.
+
+**Memory Protection**
+: Hardware support for å isolere programs som deler systemet.
+
+**Host OS / Virtual Machine Monitor**
+: Systemet under virtual machine som eksporterer virtual hardware til guest OS.
+
+**Guest Operating System**
+: Operating system som kjører inne i virtual machine.
+
+**Time-Sharing**
+: Interactive computing designet rundt mange frequent, short activities.
+
+**Modern Operating Systems**
+: Har forskjellige design priorities avhengig av hardware, applications og users.
+
+**Future Operating Systems**
+: Må håndtere større scale, mer parallelism, mer heterogeneous hardware, større storage og strengere security/reliability requirements.
+:::

@@ -1,0 +1,313 @@
+---
+title: "Permissions"
+---
+
+## Linux permissions {.semantic-numbered}
+
+Linux bruker permissions for å bestemme **hvem som kan lese, skrive til eller kjøre en fil eller directory**.
+
+Permissions er knyttet til tre grupper:
+
+* `user` er eieren av filen. 
+* `group` er gruppen filen tilhører, mens 
+* `others` betyr alle andre brukere.
+
+De tre vanligste permission-typene er:
+
+```text
+r = read
+w = write
+x = execute
+```
+
+---
+
+## Reading permissions with `ls -l` {.semantic-numbered}
+
+Du kan se permissions med:
+
+```bash
+ls -l
+```
+
+Eksempel:
+
+```text
+-rwxr-xr-- 1 nikita students 2048 Sep 15 12:00 program
+```
+
+Den første delen viser filtype og permissions.:
+
+```text
+-   rwx   r-x   r--
+│    │     │     │
+│    │     │     └── others
+│    │     └──────── group
+│    └────────────── user
+└─────────────────── file type
+```
+
+---
+
+## File types {.semantic-numbered}
+
+Det første tegnet i output fra `ls -l` viser hvilken type filesystem object det er.
+
+| Symbol | Type |
+|---|---|
+| `-` | Regular file |
+| `d` | Directory |
+| `l` | Symbolic link |
+
+Eksempel:
+
+```text
+-rw-r--r--   file.txt
+drwxr-xr-x   documents
+lrwxrwxrwx   shortcut
+```
+
+---
+
+## Meaning of `r`, `w` and `x` {.semantic-numbered}
+
+For vanlige filer betyr permissions omtrent:
+
+| Permission | Meaning |
+|---|---|
+| `r` | Filen kan leses |
+| `w` | Filen kan endres |
+| `x` | Filen kan kjøres som et program |
+
+Eksempel:
+
+```text
+rw-
+```
+
+betyr at filen kan leses og skrives til, men ikke kjøres.
+
+For `directories` har permissions litt annen betydning:
+
+| Permission | Meaning on directory |
+|---|---|
+| `r` | Se navnene på innholdet |
+| `w` | Opprette/slette entries i directory-en |
+| `x` | Gå inn i directory-en og bruke paths gjennom den |
+
+`x` på directories er derfor spesielt viktig.
+
+---
+
+## `chmod` {.semantic-numbered}
+
+`chmod` brukes til å endre permissions.
+
+Eksempel:
+
+```bash
+chmod +x program
+```
+
+gir execute-permission til filen.
+
+Etter dette kan programmet for eksempel kjøres med:
+
+```bash
+./program
+```
+
+Du kan også spesifisere hvem permission skal gjelde for.
+
+```text
+u = user
+g = group
+o = others
+a = all
+```
+
+Eksempel:
+
+```bash
+chmod u+x program
+```
+
+gir execute til owner.
+
+```bash
+chmod g-w file.txt
+```
+
+fjerner write fra group.
+
+```bash
+chmod o+r file.txt
+```
+
+gir read til others.
+
+---
+
+## Numeric permissions {.semantic-numbered}
+
+Permissions kan også skrives med tall.
+
+Verdiene er:
+
+```text
+r = 4
+w = 2
+x = 1
+```
+
+De summeres for hver kategori.
+
+For eksempel:
+
+```text
+rwx = 4 + 2 + 1 = 7
+rw- = 4 + 2     = 6
+r-x = 4 + 1     = 5
+r-- = 4         = 4
+```
+
+Dermed betyr:
+
+```bash
+chmod 755 program
+```
+
+følgende:
+
+```text
+7 → user   = rwx
+5 → group  = r-x
+5 → others = r-x
+```
+
+Altså:
+
+```text
+rwxr-xr-x
+```
+
+Et annet vanlig eksempel er:
+
+```bash
+chmod 644 file.txt
+```
+
+som gir:
+
+```text
+6 → user   = rw-
+4 → group  = r--
+4 → others = r--
+```
+
+Altså:
+
+```text
+rw-r--r--
+```
+
+---
+
+## Ownership {.semantic-numbered}
+
+Filer har også en **owner** og en **group**.
+
+Dette ser du med:
+
+```bash
+ls -l
+```
+
+Eksempel:
+
+```text
+-rw-r--r-- 1 nikita students 2048 file.txt
+```
+
+Her er:
+
+```text
+nikita
+→ owner
+
+students
+→ group
+```
+
+Owner kan endres med:
+
+```bash
+chown
+```
+
+Eksempel:
+
+```bash
+sudo chown alice file.txt
+```
+
+Group kan endres med:
+
+```bash
+chgrp
+```
+
+Eksempel:
+
+```bash
+sudo chgrp developers file.txt
+```
+
+Man kan også endre begge samtidig:
+
+```bash
+sudo chown alice:developers file.txt
+```
+
+---
+
+## Permissions cheat sheet {.semantic-numbered}
+
+| Oppgave | Command |
+|---|---|
+| Se permissions | `ls -l` |
+| Gjør fil executable | `chmod +x program` |
+| Gi owner execute | `chmod u+x program` |
+| Fjern group write | `chmod g-w file.txt` |
+| Gi others read | `chmod o+r file.txt` |
+| Sett `rwxr-xr-x` | `chmod 755 program` |
+| Sett `rw-r--r--` | `chmod 644 file.txt` |
+| Endre owner | `chown user file` |
+| Endre group | `chgrp group file` |
+| Endre owner og group | `chown user:group file` |
+
+---
+
+## Common permission patterns {.semantic-numbered}
+
+| Numeric | Symbolic | Typical use |
+|---|---|---|
+| `755` | `rwxr-xr-x` | Executable programs / directories |
+| `644` | `rw-r--r--` | Vanlige text/config files |
+| `700` | `rwx------` | Private executable/directory |
+| `600` | `rw-------` | Private file |
+
+Den viktigste modellen er:
+
+```text
+user   group   others
+ rwx    r-x     r--
+```
+
+og:
+
+```text
+r = read
+w = write
+x = execute
+```

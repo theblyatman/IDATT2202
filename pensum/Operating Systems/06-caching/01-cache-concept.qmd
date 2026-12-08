@@ -1,0 +1,433 @@
+---
+title: "Cache Concept"
+toc-depth: 3
+---
+
+## From Address Translation to Caching {.semantic-numbered}
+
+I `Address Translation` lærte vi hvordan CPU og hardware kan oversette en **virtual address** til én **physical address**. 
+
+Med `TLB` kan vi også unngå en kostbar `page table walk` ved mange memory accesses.
+
+Men selv om CPU finner riktig physical address raskt, gjenstår et nytt problem:
+
+> **Hvordan får CPU tak i instructions og data uten å måtte vente på en relativt langsom memory access hver gang?**
+
+En application utfører mange `instruction fetch`, `load` og `store`. Hvis hver operasjon måtte hente data fra neste, tregere memory-nivå, ville CPU ofte måtte vente.
+
+Løsningen er å beholde **kopier av data som sannsynligvis vil brukes igjen**, i en raskere storage-structure nærmere selve CPU. Dette kalles `caching`.
+
+![Address Translation](images/AddressTranslationToCaching.png){#fig-process-abstraction width=95% fig-align="center"}
+
+Dette er en **forenklet konseptuell modell**. I ekte hardware kan cache lookup og address translation delvis overlappe, slik vi så i `Efficient Address Translation`.
+
+Vi skiller fortsatt mellom:
+
+```text
+TLB          → caches address translations
+Memory Cache → caches instructions / data
+```
+
+---
+
+## The Cache Abstraction {.semantic-numbered}
+
+### What Is a Cache?
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+[Cache]{.term} — En raskere kopi av data som i utgangspunktet finnes på et tregere nivå i memory/storage hierarchy.
+:::
+
+Den enkleste modellen i boka er en memory cache som lagrer **(address, value)-pairs**:
+
+```text
+           Memory Cache
+        ┌─────────┬─────────┐
+        │ Address │  Value  │
+        ├─────────┼─────────┤
+        │  0x1000 │    A    │
+        │  0x1004 │    B    │
+        └─────────┴─────────┘
+```
+
+Når CPU trenger data ved en address, sjekkes cachen først. Hvis cachen har en gyldig kopi, kan data returneres uten å hente den fra neste memory level.
+
+Cachen er altså `ikke en separat versjon av programmets memory`. Den er en mekanisme for å gjøre tilgang til eksisterende data raskere. En application arbeider normalt med de samme addresses uansett om en bestemt tilgang resulterer i en cache hit eller miss.
+
+![Address Translation](images/MemoryCacheConcepts.png){#fig-memory-cache-concepts width=95% fig-align="center"}
+
+### Cache Reads — Hits and Misses
+
+Når CPU utfører en `read`/`load`, finnes to hovedmuligheter:
+
+[Cache Hit]{.term} — Den etterspurte dataen finnes allerede i cachen og kan returneres derfra.
+
+`Cache Miss` — Dataen finnes ikke i cachen. Requesten må sendes videre til neste memory level for å finne den.
+
+```text
+CPU requests Address X
+           │
+           ▼
+         Cache
+           │
+      ┌────┴────┐
+      ▼         ▼
+     HIT       MISS
+      │         │
+      │         ▼
+      │     Next Memory Level
+      │         │
+      │         ▼
+      │     Fetch Data / Block
+      │         │
+      │         ▼
+      │     Update Cache
+      │         │
+      └────┬────┘
+           ▼
+       Return Data
+```
+
+Ved en `miss` kan dataen altså hentes inn i cachen slik at **senere accesses til samme data kan bli hits**.
+
+Et viktig skille fra forrige modul:
+
+```text
+TLB Miss    → translation ikke i TLB
+Cache Miss  → data ikke i denne cachen
+Page Fault  → aktuell virtual page kan ikke brukes
+              uten at kernel håndterer feilen
+```
+
+Dette er **tre forskjellige hendelser**. En cache miss betyr ikke automatisk at vi får en page fault.
+
+### When Is Caching Useful?
+
+Boka setter opp **to betingelser** for at caching skal være nyttig:
+
+1. **En cache hit må være betydelig billigere enn en cache miss.** Ellers tjener vi lite på å sjekke cachen først.
+2. **Cache hit må forekomme ofte nok.** Hvis nesten hver access er en miss, blir gevinsten liten.
+
+```text
+Low Hit Cost + High Probability of Hit ---> Lower Average Access Latency
+```
+
+> `Men hvorfor skulle CPU få mange hits når cachen er mye mindre enn memory? Svaret ligger i hvordan programmer vanligvis bruker data.`
+
+---
+
+## Locality and Cache Performance {.semantic-numbered}
+
+`Locality` beskriver at memory accesses i programmer ofte følger mønstre som `gjør fremtidige accesses delvis forutsigbare`.
+
+### Temporal Locality
+
+[Temporal Locality]{.term} — Memory locations som nylig har vært brukt, har ofte høy sannsynlighet for å bli brukt igjen i nær fremtid.
+
+Typiske eksempler er **instructions i en loop** eller en variabel/data structure som brukes gjentatte ganger.
+
+```c
+int value = 10;
+int sum = 0;
+
+for (int i = 0; i < 1000; i++) {
+    sum += value;
+}
+```
+
+Her leser loopen **samme memory location** (`value`) mange ganger:
+
+```text
+Read value
+    ↓
+Read value
+    ↓
+Read value 
+    ↓
+   ...
+```
+
+Hvis dataen fortsatt er i cachen, kan gjentatte lesninger bli `cache hits`.
+
+
+### Spatial Locality 
+
+[Spatial Locality]{.term} — Når en memory location brukes, er det ofte sannsynlig at **nærliggende memory locations** blir brukt kort tid etterpå.
+
+Eksempler er consecutive instructions, nærliggende fields i en data structure og sekvensiell behandling av array-elementer.
+
+```c
+volatile int numbers[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+int sum = 0;
+
+for (int i = 0; i < 8; i++) {
+    sum += numbers[i];
+}
+```
+
+Array-elementene ligger `fortløpende i memory`. Når CPU leser `numbers[1]`, ligger `numbers[2]` like etter i memory. Dette gjør det mulig å hente flere verdier samlet.
+
+---
+
+### Cache Blocks
+
+`Cache Block` / `Cache Line` — En `sammenhengende gruppe bytes fra memory` som overføres og lagres som `én enhet` i cache.
+
+En CPU-instruction kan etterspørre bare én `int` på 4 bytes. 
+
+Hvis tilgangen gir en `cache miss`, henter cachen vanligvis **hele blocken som inneholder de fire bytene**, ikke bare den enkelte `int`-verdien.
+
+Dette er viktig fordi en senere `load` til en annen adresse **innenfor samme block** kan gi en `cache hit`, selv om programmet ikke har lest denne verdien tidligere.
+
+**Eksempel — Et array fordelt på cache blocks**
+
+Vi antar i dette eksemplet at:
+
+- `sizeof(int) == 4` bytes.
+- Arrayet begynner på address `0x1000`.
+- Hver `cache block` er 16 bytes (en forenklet, hypotetisk block size).
+- Cache er tom når vi starter.
+
+Åtte `int`-verdier bruker totalt 32 bytes. Dermed fordeles arrayet over **to cache blocks**:
+
+```text
+                         Main Memory
+
+Block 0 — 16 bytes (0x1000–0x100F)
+┌────────────┬────────────┬────────────┬────────────┐
+│ numbers[0] │ numbers[1] │ numbers[2] │ numbers[3] │
+├────────────┼────────────┼────────────┼────────────┤
+│   0x1000   │   0x1004   │   0x1008   │   0x100C   │
+└────────────┴────────────┴────────────┴────────────┘
+
+Block 1 — 16 bytes (0x1010–0x101F)
+┌────────────┬────────────┬────────────┬────────────┐
+│ numbers[4] │ numbers[5] │ numbers[6] │ numbers[7] │
+├────────────┼────────────┼────────────┼────────────┤
+│   0x1010   │   0x1014   │   0x1018   │   0x101C   │
+└────────────┴────────────┴────────────┴────────────┘
+```
+
+Anta at CPU utfører:
+
+```c
+int x = numbers[1];
+```
+
+Dette skjer ved den første tilgangen, gitt forutsetningene over:
+
+1. CPU etterspør `numbers[1]`, som ligger på address `0x1004` i eksemplet.
+2. Cache sjekker om **Block 0** (som inneholder denne addressen) allerede finnes. Resultatet blir en `cache miss`.
+3. **Hele Block 0** (`0x1000–0x100F`) hentes fra neste memory level og lagres i cache.
+4. CPU får den etterspurte verdien fra `numbers[1]`.
+
+```text
+CPU: Read numbers[1] (0x1004)
+                 │
+                 ▼
+           Cache MISS
+                 │
+                 ▼
+    Fetch Block 0 from Memory
+                 │
+                 ▼
+    ┌───────────────────────────────┐
+    │ n[0] │ n[1] │ n[2] │ n[3]   │  ← Cache
+    └───────────────────────────────┘
+                 │
+                 ▼
+         Return numbers[1]
+```
+
+Hvis CPU deretter leser `numbers[2]` (`0x1008`), finnes denne verdien **allerede i Block 0**. Tilgangen kan dermed bli en `cache hit`, så lenge blocken ikke er blitt erstattet.
+
+Men en lesning av `numbers[4]` (`0x1010`) tilhører **Block 1**. Den kan gi en ny `cache miss`, selv om adressen kommer rett etter `numbers[3]`.
+
+| Memory Access | Cache Block | Resultat i eksemplet |
+|---|---|---|
+| `numbers[1]` | Block 0 | Miss → hent Block 0 |
+| `numbers[2]` | Block 0 | Hit → allerede cached |
+| `numbers[3]` | Block 0 | Hit → allerede cached |
+| `numbers[4]` | Block 1 | Miss → hent Block 1 |
+
+Dette demonstrerer **hvorfor en cache lagrer blocks**: Én kostbar memory access kan gjøre flere nærliggende verdier tilgjengelige for fremtidige reads.
+
+**Viktig å skille mellom:**
+
+- `Cache Block` er **ikke det samme som et C-array**. Hardware deler memory inn i blocks etter adresser, uavhengig av variablene som ligger der.
+- `Block Size` avgjør hvor mange bytes som hentes samlet. Mange moderne CPU-er bruker 64-byte cache lines, men størrelsen varierer med arkitekturen.
+- `Cache Block` er **ikke det samme som en virtual memory page**. En page er normalt mye større og brukes til address translation og memory management.
+- En større block kan utnytte spatial locality, men kan også hente bytes som aldri blir brukt.
+
+> **Hovedpoeng:** CPU kan be om én verdi, men cache henter ofte en hel block. Hvis programmet deretter bruker nærliggende adresser **innenfor denne blocken**, kan de neste memory accesses bli `cache hits`.
+
+---
+
+### Prefetching
+
+`Prefetching` — Å hente data inn i cachen **før programmet eksplisitt etterspør den**, fordi systemet forventer at dataen snart vil bli brukt.
+
+Bokas eksempel er sequential file access:
+
+```text
+Application reads Block 1
+           ↓
+System predicts sequential access
+           ↓
+Prefetch Block 2 and Block 3
+           ↓
+Later reads may already have data ready
+```
+
+`Cache blocks` og `prefetching` bygger begge på spatial locality, men gjør litt forskjellige ting:
+
+- **Cache block:** Flere nærliggende locations hentes som del av én fetch.
+- **Prefetching:** Data hentes *i forkant* av en forventet senere request.
+
+Prefetching kan spare ventetid når prediction stemmer, men kan også hente data som aldri blir brukt.
+
+### Average Read Latency
+
+De to betingelsene for nyttig caching kan uttrykkes matematisk. Boka gir følgende modell for forventet latency til en read request:
+
+$$
+L_{\text{avg}} = P(\text{hit}) \cdot L_{\text{hit}} + P(\text{miss}) \cdot L_{\text{miss}}
+$$
+
+Hvor:
+
+- $P(\text{hit})$: Sannsynligheten for at requesten blir en cache hit.
+- $P(\text{miss})$: Sannsynligheten for at requesten blir en cache miss.
+- $L_{\text{hit}}$: Total latency for en hit.
+- $L_{\text{miss}}$: Total latency for en miss, inkludert å hente data fra neste nivå.
+
+Siden hver read enten er en hit eller en miss:
+
+$$
+P(\text{hit}) + P(\text{miss}) = 1
+$$
+
+**Ekstra regneeksempel (hypotetiske tall):**
+
+```text
+Cache Hit Rate  = 90 %
+Cache Miss Rate = 10 %
+Hit Latency     = 1 ns
+Miss Latency    = 100 ns
+```
+
+$$
+L_{\text{avg}} = 0.90 \cdot 1 + 0.10 \cdot 100 = 10.9\ \text{ns}
+$$
+
+Selv om en miss er mye tregere enn en hit, blir average latency relativt lav fordi **de fleste requests blir hits**.
+
+> **To ting avgjør cache performance:** hvor mye billigere en hit er enn en miss, og hvor ofte vi faktisk får hits. Boka utdyper disse faktorene i de neste seksjonene.
+
+---
+
+## Cache Writes {.semantic-numbered}
+
+Reads handler om å finne en eksisterende verdi. Writes (`store`) er mer kompliserte fordi systemet også må sørge for at **den oppdaterte verdien blir brukt av senere accesses**.
+
+### Write Buffering
+
+Boka beskriver at mange systemer bruker en `write buffer`.
+
+`Write Buffer` — Et midlertidig sted som kan holde en pending write mens oppdateringen av cache/neste memory level skjer i bakgrunnen.
+
+```text
+CPU performs Store
+         │
+         ▼
+    Write Buffer
+         │
+         ├── CPU can continue (if buffer has space)
+         │
+         ▼
+  Cache / Next Memory Level
+```
+
+Så lenge bufferen har plass, kan CPU ofte fortsette uten å vente på at hele write-operasjonen skal fullføres gjennom memory hierarchy.
+
+**Viktig:** Hvis CPU skriver `X = 20`, mens cachen fortsatt inneholder `X = 10`, må en senere read få **den nyeste verdien**.
+
+```text
+Cache:        X = 10
+Write Buffer: X = 20
+
+Read X
+   ↓
+[Check pending writes and cache]
+   ↓
+Return X = 20
+```
+
+Boka understreker derfor at senere reads må ta hensyn til **både write buffer og cache**. 
+
+### Handling Cache Write Misses
+
+Dette skjer når en write skal oppdatere en address som ikke finnes i cachen:
+
+```text
+Write Address X
+       │
+       ▼
+   Cache Lookup
+       │
+       ├── HIT ──→ Update cached block
+       │
+       └── MISS
+             ↓
+       Fetch rest of block
+             ↓
+       Update value at X
+             ↓
+       Cache contains updated block
+```
+
+Grunnen er at cachen normalt lagrer **hele cache blocks**. Hvis vi bare endrer én value, må modellen også håndtere de andre verdiene i samme block.
+
+Dette kalles ofte `write-allocate` (blokken hentes inn ved write miss).
+
+### Write-Through vs. Write-Back
+
+Etter at en cached block er oppdatert, må systemet avgjøre **når endringen skal sendes videre til neste memory level**.
+
+`Write-Through` — Oppdateringer sendes videre med én gang, i tillegg til at cached data oppdateres.
+
+```text
+Write
+  ↓
+Cache Updated
+  ↓
+Immediately forward update
+  ↓
+Next Memory Level
+```
+
+`Write-Back` — Oppdateringen kan bli liggende i cachen. Når en modified/dirty block må erstattes, kan den skrives videre til neste nivå.
+
+```text
+Write
+  ↓
+Cache Updated (Dirty)
+  ↓
+Keep modified block in cache
+  ↓
+Eviction / Write-Back
+  ↓
+Next Memory Level
+```
+
+| Write-Through | Write-Back |
+|---|---|
+| Oppdateringer sendes videre med én gang | Oppdateringer kan beholdes midlertidig i cache |
+| Kan skape mer write traffic | Kan redusere write traffic |
+| Neste nivå holdes fortløpende oppdatert | Neste nivå kan ha en eldre kopi til write-back skjer |
+
+En `write buffer` og en `write policy` er **ikke samme ting**. Bufferen gjør det mulig å la CPU fortsette mens en write behandles; policyen bestemmer *når* oppdateringen sendes videre.
+
+Merk også at **neste memory level ikke nødvendigvis betyr disk**. Det kan være en annen cache eller RAM, avhengig av hvor i memory hierarchy vi befinner oss.
+
+---

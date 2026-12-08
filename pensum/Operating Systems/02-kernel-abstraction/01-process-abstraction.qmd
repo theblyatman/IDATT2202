@@ -1,0 +1,503 @@
+---
+title: "The Process Abstraction"
+---
+
+## The Process Abstraction {.semantic-numbered}
+
+`Process abstraction` bygger videre på både `Illusionist`- og `Referee`-rollen til operating system.
+
+OS-et gir application **illusjonen av sitt eget execution environment**, samtidig som det beskytter applications fra hverandre og kontrollerer hvordan de underliggende physical resources deles.
+
+Fra application sitt perspektiv kan verden se slik ut:
+
+```text
+"My code is executing"
+"I have my own memory"
+"My variables belong to me"
+```
+
+Men den fysiske virkeligheten er annerledes.
+
+På en moderne computer kan mange processes eksistere og være aktive samtidig. De deler begrensede physical resources som:
+
+```text
+CPU             → shared
+Physical Memory → shared
+I/O Devices     → shared
+Storage         → shared
+```
+
+Uten en abstraction måtte application developers selv håndtert hvordan CPU, memory og devices deles mellom andre programs.
+
+Operating system og hardware tar derfor dette ansvaret og presenterer hver application med et **protected process abstraction**.
+
+![Process Abstraction](images/Abstraction.png){#fig-process-abstraction width=75% fig-align="center"}
+
+Mange processes kan dermed eksistere samtidig:
+
+```text
+Process A ─┐
+Process B ─┼── Operating System ── CPU / Memory / Devices
+Process C ─┘
+```
+
+Hver process oppfører seg som om den har sitt eget controlled execution environment, selv om de underliggende physical resources deles.
+
+Dette er en sentral OS-idé:
+
+> **Provide each application with a protected abstraction while efficiently sharing the physical machine underneath.**
+
+---
+
+## Process Abstraction Role {.semantic-numbered}
+
+Når operating system oppretter en `process`, får application et **protected execution environment**.
+
+For å forstå process abstraction kan vi dele den inn i tre hovedperspektiver:
+
+```text
+Protected Process Abstraction
+
+├── Execution
+│   └── Thread
+│
+├── Private Memory View
+│   └── Address Space
+│
+└── Protection
+    └── Limited Rights
+```
+
+Fra application sitt perspektiv betyr dette:
+
+```text
+"My instructions are executing"
+"I have my own memory"
+"My state is separate"
+"I can access permitted resources"
+```
+
+En nyttig modell er derfor:
+
+![Components of the Process Abstraction](images/AbstractionProcess.png){#fig-process-components width=50% fig-align="center"}
+
+---
+
+### Execution — Thread
+
+Den første delen av process abstraction er `execution`.
+
+Application opplever at dens egne instructions blir utført:
+
+```text
+"My code is executing"
+```
+
+Denne execution-en representeres av en `thread`.
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+[Thread]{.term} — En sequence of instructions som utføres innenfor en process.
+:::
+
+Eksempel:
+
+```c
+int main(void)
+{
+    int x = 5;
+    x++;
+
+    printf("%d\n", x);
+
+    return 0;
+}
+```
+
+Thread beveger seg gjennom programmets instructions:
+
+```text
+main()
+   ↓
+x = 5
+   ↓
+x++
+   ↓
+printf(...)
+   ↓
+return
+```
+
+For at CPU-en skal kunne utføre thread må den holde rede på dens `CPU state`.
+
+CPU state inneholder blant annet:
+
+```text
+Program Counter
+Registers
+Stack Pointer
+Processor Status
+```
+
+Eksempel:
+
+```text
+PC = 0x1008
+→ addressen til instruction som skal utføres
+
+SP = 0x7FF0
+→ hvor stacken befinner seg
+
+R1 = 5
+R2 = 3
+→ values CPU-en arbeider med
+
+Processor Status
+→ flags og annen processor state
+```
+
+Forenklet:
+
+```text
+Thread
+   ↓
+CPU State
+   ↓
+CPU executes instructions
+```
+
+CPU state gjør det mulig å vite **hvor thread befinner seg i execution og hvilken state den har akkurat nå**.
+
+---
+
+### Private Memory — Address Space
+
+Den andre sentrale delen av process abstraction er processens `address space`.
+
+[Address Space]{.term} — Settet av virtual memory addresses som en process har lov til å bruke.
+
+Fra application sitt perspektiv ser memory ut som en private resource:
+
+```text
+Application
+     ↑
+Process Address Space
+     ↑
+Operating System + Hardware
+     ↑
+Physical Memory
+```
+
+Processen trenger memory til blant annet program code, variables, dynamic allocations og function calls.
+
+![Process Address Space](images/RAMandTheProcess.png){#fig-process-address-space width=50% fig-align="center"}
+
+De viktigste memory regions er:
+
+| Region | Inneholder typisk |
+|---|---|
+| **Code / Text** | Machine instructions |
+| **Data** | Global og static variables |
+| **Heap** | Dynamically allocated memory |
+| **Stack** | Function calls og local variables |
+
+Dette er **memory abstractionen process får gjennom operating system og hardware**.
+
+Application trenger ikke å administrere hele physical memory eller koordinere memory direkte med alle andre processes.
+
+---
+
+#### Virtual Address Space
+
+Memory-addressene application bruker er vanligvis `virtual addresses`.
+
+Processen oppfører seg som om den har sitt eget private memory space.
+
+```text
+Process A
+     ↓
+Virtual Address Space A
+     ↓
+OS + Hardware
+     ↓
+Physical Memory
+```
+
+Det samme gjelder Process B:
+
+```text
+Process B
+     ↓
+Virtual Address Space B
+     ↓
+OS + Hardware
+     ↓
+Physical Memory
+```
+
+Dermed kan to processes bruke **samme virtual address** uten at addressen nødvendigvis refererer til samme physical memory.
+
+```text
+Process A
+
+virtual address 0x1000
+        ↓
+physical location A
+
+
+Process B
+
+virtual address 0x1000
+        ↓
+physical location B
+```
+
+Fra process sitt perspektiv arbeider den med sine egne virtual addresses.
+
+Operating system og hardware håndterer mappingen mellom virtual og physical memory.
+
+Hvordan denne address translation-en faktisk fungerer kommer senere i pensum.
+
+> En process arbeider med sitt eget `virtual address space`, ikke direkte med hele physical memory.
+
+---
+
+### Independent Process State
+
+Hver process har sin **egen execution state og memory state**.
+
+Hvis samme executable startes to ganger:
+
+```bash
+./program
+./program
+```
+
+får vi to separate processes:
+
+```text
+         Same Executable (./)
+                  │
+          ┌───────┴───────┐
+          ↓               ↓
+      Process A       Process B
+```
+
+Begge kjører instructions fra samme program, men de har separate execution environments:
+
+```text
+Process A                Process B
+
+Thread A                 Thread B
+Address Space A          Address Space B
+Stack A                  Stack B
+Heap A                   Heap B
+Data A                   Data B
+```
+
+Dette betyr blant annet at variables normalt ikke deles mellom processes.
+
+Eksempel:
+
+```c
+#include <stdio.h>
+
+int value = 0;
+
+int main(void)
+{
+    value++;
+
+    printf("%d\n", value);
+
+    return 0;
+}
+```
+
+Hvis programmet startes to ganger:
+
+```bash
+./program
+./program
+```
+
+starter begge processes med sin egen `value`.
+
+Konseptuelt:
+
+```text
+Process A
+
+value = 0
+   ↓
+value = 1
+
+
+Process B
+
+value = 0
+   ↓
+value = 1
+```
+
+De deler altså ikke én felles global variable bare fordi de kjører det samme executable programmet.
+
+---
+
+### Process Isolation
+
+Separate process states og address spaces gjør det mulig å isolere processes fra hverandre.
+
+```text
+Process A
+     │
+     X
+     │
+Process B
+```
+
+`Process Isolation` — En process skal normalt ikke kunne lese eller skrive direkte i en annen process sitt private memory.
+
+Dette bidrar til `fault isolation`.
+
+`Fault Isolation` — En bug i én process skal ikke automatisk korrumpere memory eller state til andre processes.
+
+```text
+Process A
+→ crashes
+
+Process B
+→ continues
+
+Process C
+→ continues
+```
+
+Uten isolation kunne en feil i én application potensielt skrevet over memory som tilhørte:
+
+```text
+another application
+another user
+operating system
+```
+
+Process isolation er derfor en viktig del av det som gjør process abstraction **protected**.
+
+---
+
+### Protection — Limited Rights
+
+Process abstraction handler ikke bare om private memory.
+
+Processen skal også kjøre med **limited rights**.
+
+Fra process sitt perspektiv:
+
+```text
+"I have my own execution environment"
+
+but
+
+"I do not control the entire machine"
+```
+
+Hvis application code hadde full kontroll over hardware, kunne den i prinsippet:
+
+```text
+read arbitrary memory
+write kernel memory
+access any I/O device
+modify other processes
+disable protection mechanisms
+```
+
+Da ville hele `Protected Process Abstraction` bryte sammen.
+
+Operating system må derfor kontrollere hvilke resources og operations process får tilgang til.
+
+Forenklet:
+
+```text
+Process Rights
+
+├── memory it may access
+├── files it may access
+├── operations it may request
+└── other protected resources
+```
+
+Forelesningen bruker `address space` i en noe bredere modell som processens **set of rights**.
+
+Dette omfatter først og fremst memory process kan access, men også andre permissions og resources process får tilgang til.
+
+Vi kan derfor tenke på process abstraction som:
+
+```text
+Process
+
+├── Execution
+│   └── Thread
+│
+├── Memory
+│   └── Address Space
+│
+└── Rights
+    └── Limited access to protected resources
+```
+
+::: {.callout-important .semantic-information}
+## Main Idea
+
+En `process` er en running instance av et program som kjører med **limited rights**.
+
+Process abstraction gir application:
+
+```text
+Execution
++
+Private Address Space
++
+Independent State
++
+Limited Rights
+```
+
+Operating system og hardware sørger samtidig for at mange processes kan dele den samme physical machine uten å få unrestricted access til hverandre eller systemet.
+:::
+
+---
+
+## Abstraction - Enforcement {.semantic-numbered}
+
+Vi har nå beskrevet **hva** operating system ønsker å tilby application:
+
+```text
+Application executes directly on CPU
+        +
+Application gets private memory
+        +
+Application has limited rights
+```
+
+Men, dette skaper et viktig problem.
+
+For best mulig performance ønsker vi at application code skal kjøre **direkte på CPU-en**.
+
+Men hvis CPU-en utfører application instructions direkte:
+
+> Hvordan kan hardware forhindre application fra å gjøre operations som vil bryte ønsket atferd som er beskrevet over?
+
+`Vi trenger en mekanisme som kan skille mellom:`
+
+```text
+Trusted Operating-System Code
+             vs.
+Untrusted Application Code
+```
+
+CPU-en må kunne kjøre med forskjellige **nivåer av privilege**:
+
+
+> `Kernel Mode vs User Mode`
+
+
+Dette er neste del av kernel abstraction.

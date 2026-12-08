@@ -1,0 +1,737 @@
+---
+title: "System Programming - Practical"
+toc-depth: 3
+---
+
+## Overview
+
+Dette heftet samler oppgaver fra de syv kapitlene i System Programming. Du skal kunne lese og forstå ukjent C-kode, bruke relevante POSIX-funksjoner, skrive små programmer selvstendig og forklare hva kernel gjør når programmet kjøres. De siste oppgavene kombinerer flere mechanisms, men krever ikke pthreads eller synchronization.
+
+Alle besvarelsene skal ligge i **egne `.c`-filer** i mappen `system-programming-exercises/`. For kodeanalyse og teori skriver du prediksjon og begrunnelse som C-comments i besvarelsesfilen før du kjører programmet. Hvis en oppgave bare krever en forklaring, kan filen inneholde comments og en tom `main()`. Du kan gjenbruke egne helper functions fra tidligere oppgaver, men hver besvarelse skal kunne kompileres separat. Ingen ferdige løsninger eller fasit følger med.
+
+| Markering | Betydning |
+|---|---|
+| Original | De opprinnelige faglige kravene er beholdt; presentasjon og leveranseformat er tilpasset. |
+| Modified | En kildeoppgave eller demonstrasjon er bearbeidet, utvidet eller avgrenset. |
+| New | Egenprodusert oppgave basert på kapitlene og eksamensrelevant kompetanse. |
+
+| Level | Betydning |
+|---|---|
+| Basic | En avgrenset mekanisme som du bør kunne bruke selvstendig. |
+| Intermediate | Kombinerer mekanismer eller krever analyse og feilhåndtering. |
+| Challenge | Mer omfattende anvendelse eller supplerende POSIX-kunnskap; ikke et dokumentert krav om å kunne hele løsningen uten hjelp. |
+
+### Working Environment
+
+Bruk Linux og GCC. Opprett arbeidsmappen ved siden av notatene. Kompiler for eksempel slik:
+
+```bash
+mkdir -p system-programming-exercises
+cd system-programming-exercises
+gcc -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -pedantic 01-open-check.c -o 01-open-check
+./01-open-check
+```
+
+Bruk `-D_DEFAULT_SOURCE` i tillegg for oppgaver som trenger Linux/glibc-utvidelsen `MAP_ANONYMOUS`. Hvis en feature test macro allerede er definert før header files i kildekoden, trenger du ikke definere den på kommandolinjen. Bruk `-g -O0` ved debugging. `strace` er et Linux-verktøy; observasjonsdelene kan utelates dersom du ikke har tilgang til det. Les for eksempel `man 2 open`, `man 2 read`, `man 2 waitpid`, `man 2 mmap`, `man 2 sigaction` og `man 3 exec` ved behov.
+
+### General Requirements
+
+- Bruk testfiler i en egen arbeidsmappe. Ikke kjør programmene med root-privileges. Ingen oppgave krever endring av systemfiler eller globale kernel-innstillinger.
+- Kontroller returverdier fra relevante library functions og system calls. Feilmeldinger går til `stderr`. Et mislykket selvstendig program avsluttes med non-zero status. En interaktiv shell skal normalt fortsette etter en ugyldig kommando.
+- Lukk åpne descriptors, streams og mappings. Reap egne children. Bruk `ssize_t` for returverdier fra `read()` og `write()`, `pid_t` for PID og `size_t` for bufferstørrelser.
+- Anta at de tre standard descriptors er åpne ved programstart, at testfilene er vanlige filer i arbeidsmappen, og at tekstinput ikke inneholder innebygde nullbytes. Ikke anta at et buffer med bytes fra `read()` automatisk er en C-string.
+- Kjør ikke kode markert som feilaktig før du har rettet den. Oppgaver om farlig eller ubegrenset ressursbruk skal analyseres på papir eller i comments, eller gjennom den eksplisitt avgrensede demonstrasjonen.
+- Eksakte outputkrav gjelder bare der de er oppgitt. PID-er, timing, adresseverdier og rekkefølgen mellom uavhengige processes kan variere. Testene under er representative, ikke en uttømmende fasit.
+
+| Part | Exercises | Main focus |
+|---|---:|---|
+| 1 – Library interface | 01–04 | Errors, man pages, mode switches |
+| 2 – File I/O | 05–11 | Streams, descriptors, offsets, durability |
+| 3 – Process management | 12–18 | fork, exec, wait, process analysis |
+| 4 – Pipes and redirection | 19–23 | IPC, descriptor duplication, pipelines |
+| 5 – Shell implementation | 24–26 | Command parsing, built-ins, background jobs |
+| 6 – Signals | 27–30 | Handlers, signal delivery, child termination |
+| 7 – Memory mapping | 31–35 | mmap, shared/private memory, comparison |
+| 8 – Integrated exam practice | 36–38 | Exam-style analysis and integration |
+
+## Part 1 - Library Interface
+
+### Exercise 01 - Opening a File and Reporting Errors {.semantic-exercise}
+
+*Modified · Kernel exercises, part 2, §§1.1–1.5 (`kernel-exercises-2-1.pdf`) · Basic · File: `01-open-check.c`*
+
+Write a C program that takes one pathname as a command-line argument. Open the file using standard C library I/O, close it again, and exit successfully if both operations succeed. The program must not print anything on success. On failure, print an error message that identifies the failed operation.
+
+```bash
+printf 'hello\n' > input.txt
+./01-open-check input.txt
+./01-open-check absent.txt
+./01-open-check
+```
+
+Kontroller exit status med `echo $?` etter hver kjøring. Bruk `strace -e trace=openat,close,read,write ./01-open-check input.txt` hvis verktøyet er tilgjengelig. Finn operasjonen som gjelder `input.txt`, og forklar hvorfor `fopen()` er en library function selv om du ser en kernel-operasjon i trace-output. Sammenlign med den mislykkede kjøringen.
+
+### Exercise 02 - Arithmetic and Mode Switches {.semantic-exercise}
+
+*Modified · Kernel exercises, part 2, §2; eksamen 2023, oppgave 8 · Basic · File: `02-mode-switches.c`*
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int a = 4;
+    int b = 7;
+    int sum = a + b;
+    sum++;
+    printf("%d", sum);
+    return 0;
+}
+```
+
+Marker i en comment hvilke operasjoner som kan utføres direkte i user mode, og hvilke som kan kreve hjelp fra kernel. Anta vanlig buffered stdout. Undersøk med `strace -e trace=write ./02-mode-switches` og sammenlign med en variant som fjerner `printf()` og bruker `return sum == 12 ? 0 : 1;`. Hvorfor kan output fra trace inneholde aktivitet som ikke kommer direkte fra `main()`? Skill mellom mode switch og context switch i forklaringen. Du trenger ikke å analysere hver library initialization-operasjon.
+
+### Exercise 03 - Reading a Manual Page {.semantic-exercise}
+
+*New · System Programming 01 · Basic · File: `03-manual-interface.c`*
+
+Read the manual pages for `open()`, `read()`, `fopen()`, `mmap()` and `waitpid()`. For each function, write in a comment: the required header, relevant parameter types, return value on success, return value on failure, and whether it is a standard C library function or a POSIX interface. For `waitpid()` also describe the meaning of return value 0 when `WNOHANG` is used. Do not assume that all failures are represented by the same value.
+
+Implement a minimal demonstration with `open()` that opens `input.txt` and correctly reports a failure. You do not need to call every function in the table. Check that the program does not read `errno` as evidence of failure after a successful call.
+
+### Exercise 04 - Error Handling Review {.semantic-exercise}
+
+*Modified · Kernel exercises, part 1, §2 (`kernel-exercises-3.pdf`) · Intermediate · File: `04-read-review.c`*
+
+The following fragment is deliberately incomplete and unsafe. Identify the problems, then write a corrected standalone program that reads up to 63 bytes from the file specified in `argv[1]`, terminates the resulting text safely, prints it to standard output without adding a newline, and closes the file.
+
+```c
+/* Broken fragment — do not execute. */
+char buf[64];
+int fd = open(argv[1], O_RDONLY);
+int n = read(fd, buf, sizeof(buf));
+buf[n] = '\0';
+printf(buf);
+close(fd);
+```
+
+Anta en vanlig tekstfil uten nullbytes. Test en tom fil, en manglende fil, en fil som inneholder `%s` som vanlig tekst og en fil som inneholder minst 64 bytes. Forklar hva som er galt med å bruke returverdien fra `read()` som indeks uten først å kontrollere den. Skriv også hvilke feil compiler warnings kan og ikke kan finne.
+
+## Part 2 - File I/O
+
+### Exercise 05 - Writing Numbers to a File {.semantic-exercise}
+
+*Original · Eksamen 2024, oppgave 22 (10 poeng) · Basic · File: `05-numbers.c`*
+
+Write a C program that creates a new file called `numbers.txt` and writes the numbers 1 through 30, each on its own line, into the file. Consult the manual pages for the necessary libc functions for help with syntax.
+
+```bash
+./05-numbers
+wc -l numbers.txt
+head -n 3 numbers.txt
+tail -n 3 numbers.txt
+```
+
+Dette er den opprinnelige programmeringsoppgaven, med egne testkommandoer lagt til. I denne treningsversjonen bruker du standard C stream I/O. Som frivillig utvidelse kan du kontrollere alle operasjonene for feil. Utvidelsen er ikke en ekstra del av den originale eksamensoppgaven.
+
+### Exercise 06 - Create, Truncate and Append {.semantic-exercise}
+
+*New · System Programming 02 · Basic · File: `06-file-modes.c`*
+
+Programmet tar `mode`, `path` og `text` som argumenter. `mode` er enten `truncate` eller `append`. Bruk POSIX file I/O til å opprette filen hvis den ikke finnes. Skriv `text` etterfulgt av én newline. Ved truncate skal tidligere innhold erstattes; ved append skal det beholdes. Nye filer skal opprettes med ønsket mode `0644` før `umask` anvendes. Begrens hvert tekstargument til 1024 bytes.
+
+```bash
+./06-file-modes truncate modes.txt first
+./06-file-modes append modes.txt second
+cat modes.txt
+./06-file-modes truncate modes.txt third
+cat modes.txt
+stat -c '%a' modes.txt
+```
+
+Kontroller innhold og permissions. Test også ugyldig mode og manglende argumenter. Forklar hvorfor mode-argumentet til `open()` ikke er det samme som access flags, og hvorfor `umask` kan endre resultatet.
+
+### Exercise 07 - Byte Counting and EOF {.semantic-exercise}
+
+*New · System Programming 02 · Basic · File: `07-byte-count.c`*
+
+Write a program that reads a file using `read()` with a 128-byte buffer and prints the total number of bytes and the number of successful non-empty read operations. Use the actual returned byte count for every iteration. Stop at EOF; handle interrupted and failed reads appropriately. Output format:
+
+```text
+bytes: 0
+reads: 0
+```
+
+Tallene over gjelder en tom fil. Test også 127, 128, 129 og 1000 bytes, laget med `head -c N /dev/zero > count.bin` (bytt ut N). Byte count skal være eksakt; antall reads kan variere. Forklar hvorfor programmet ikke skal bruke `strlen()` til å telle bytes i et binært buffer.
+
+### Exercise 08 - Binary File Copy {.semantic-exercise}
+
+*New · System Programming 02 · Intermediate · File: `08-copy.c`*
+
+Implement `./08-copy SOURCE DESTINATION`. Copy the complete contents of SOURCE into a newly created DESTINATION using POSIX I/O and a 4096-byte buffer. Refuse to overwrite an existing destination, including a hard link or a symlink. Do not use shell commands, `system()` or a high-level copy function in the C program.
+
+Kopier også filer med nullbytes. Sørg for at partial reads og partial writes håndteres, og at descriptors lukkes på relevante failure paths. Ved feil etter opprettelse av destination kan du enten fjerne den ufullstendige filen i denne private arbeidsmappen eller beholde den med en tydelig feilmelding; dokumenter valget.
+
+```bash
+head -c 10003 /dev/urandom > source.bin
+./08-copy source.bin copied.bin
+cmp source.bin copied.bin
+./08-copy source.bin copied.bin
+```
+
+Test tom kildefil, ikke-eksisterende kildefil og eksisterende destination. Sammenlign bytes med `cmp`, ikke bare filstørrelser. Bruk nye destination-navn for vellykkede tester.
+
+### Exercise 09 - Random Access and Shared Offsets {.semantic-exercise}
+
+*New · System Programming 02 og 04 · Intermediate · File: `09-offsets.c`*
+
+Opprett en testfil som inneholder nøyaktig de seks bytes `ABCDEF`. Åpne filen for lesing og les to bytes. Lag en ny descriptor ved å duplisere den første. Les to bytes gjennom den nye descriptoren, deretter to bytes gjennom den opprinnelige. Søk til offset 1 via den dupliserte descriptoren, og les én byte via originalen. Åpne så samme fil separat og les én byte fra den nye åpningen.
+
+Skriv ut de leste bytes med labels `first`, `duplicate`, `original`, `after seek` og `separate open`. Prediker verdiene i en comment før kjøring. Forklar hvilke descriptors som refererer til samme open file description, og hvilke som har uavhengig current file offset. Kontroller også alle returverdier fra `lseek()` og `read()`.
+
+### Exercise 10 - File Operations and Timing {.semantic-exercise}
+
+*Modified · Storage systems exercises, §§2.1–2.3 · Intermediate · File: `10-fops.c`*
+
+Canvas-filen `fops.c` er ikke tilgjengelig som separat kildekode i prosjektet. Her rekonstruerer du oppgaven fra den vedlagte PDF-en. Write a C program that takes a filename, creates a new file, writes 100 KB of data, flushes the data to storage, and removes the file. Measure the time taken by each of these four operations.
+
+For denne versjonen definerer vi 100 KB som 100 000 bytes. Alloker et buffer med dette antallet bytes, initialiser det og frigjør det etter bruk. Bruk et nytt testfilnavn, og avvis eksisterende filer. Mål elapsed time med `CLOCK_MONOTONIC`, og rapporter fire linjer med labels `create`, `write`, `sync`, `remove`, etterfulgt av varighet i milliseconds. Lukk descriptoren og kontroller feil; du kan måle `close()` separat hvis du ønsker det.
+
+```bash
+./10-fops timing-a.bin
+ls timing-a.bin
+./10-fops timing-b.bin
+```
+
+Kjør flere ganger og forklar variasjon. Hva kan `fsync()` bekrefte om den åpne filen som `close()` ikke garanterer? Hvorfor er målingen av `unlink()` ikke en garanti for at directory-endringen er persistent etter strømbrudd? Du trenger ikke å implementere directory syncing.
+
+### Exercise 11 - Unlink and Open References {.semantic-exercise}
+
+*Modified · Storage systems exercises, §2.3; System Programming 02 · Intermediate · File: `11-unlink-open.c`*
+
+I en privat testmappe, opprett en ny fil med et unikt navn og skriv `hello` uten newline. Behold descriptoren åpen. Fjern filnavnet med POSIX API, og forsøk deretter å åpne samme pathname på nytt uten create-flagg. Søk tilbake til starten med den første descriptoren og les innholdet. Lukk alle descriptors.
+
+Skriv resultatet fra den nye åpningen og dataene lest gjennom den eksisterende descriptoren. Prediker begge utfall i comments før kjøring. Forklar forskjellen mellom et directory entry, en open file description og selve filinnholdet. Anta at ingen andre prosesser oppretter filen på nytt, og at du ikke har laget andre hard links.
+
+## Part 3 - Process Management
+
+### Exercise 12 - Parent and Child Identification {.semantic-exercise}
+
+*Modified · Programming API exercises, §1; Quiz 03, spørsmål 6 · Basic · File: `12-process-ids.c`*
+
+Write a program that creates exactly one child. Both processes shall print their own PID and their parent PID. Parent shall also print the PID returned by `fork()`, while child shall print its own return value from `fork()`. Parent must wait for its child and then print `done`.
+
+Kjør tre ganger. Skriv i comments hva som er garantert om antall processes, forholdet mellom PID-ene og rekkefølgen på utskriftene. Ikke anta at et bestemt PID-tall eller en bestemt rekkefølge på parent/child-utskriftene alltid gjentas. Parent skal ikke avsluttes før child.
+
+### Exercise 13 - Memory After fork() {.semantic-exercise}
+
+*New · System Programming 03 · Basic · File: `13-fork-memory.c`*
+
+Predict the output before running the program. Explain how the two processes can access the same virtual address while holding different values.
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <sys/wait.h>
+
+int main(void) {
+    int value = 10;
+    pid_t pid = fork();
+    if (pid == -1) {
+        perror("fork");
+        return EXIT_FAILURE;
+    }
+    if (pid == 0) {
+        value += 5;
+        printf("child: %d\n", value);
+        return EXIT_SUCCESS;
+    }
+    if (waitpid(pid, NULL, 0) == -1) {
+        perror("waitpid");
+        return EXIT_FAILURE;
+    }
+    printf("parent: %d\n", value);
+    return EXIT_SUCCESS;
+}
+```
+
+Endre deretter programmet slik at begge prosesser skriver adressen til `value` med `%p`. Forklar forskjellen mellom virtual og physical memory og hvilken rolle copy-on-write kan spille. Du trenger ikke å inspisere page tables eller måle physical memory.
+
+### Exercise 14 - Running a Program with exec {.semantic-exercise}
+
+*Modified · Programming API exercises, §§1.1–1.4 · Basic · File: `14-run-command.c`*
+
+Implement `./14-run-command COMMAND [ARG ...]`. Start the specified program in a child process using an `exec` variant that searches PATH. Pass the original arguments in the correct order, without including the wrapper's own name in the child's argument list. The parent shall wait for the child and print a completion message to `stderr`.
+
+```bash
+./14-run-command echo hello world
+./14-run-command /bin/echo absolute
+./14-run-command command_that_does_not_exist_idatt2202
+```
+
+Ved mislykket exec skal child avslutte med non-zero status og ikke fortsette i parent-koden. Parent skal reap child og returnere failure hvis child mislyktes. Forklar hva som skjer med PID og program image ved et vellykket exec-kall. Skriv hvorfor shell-en ikke bør erstatte sitt eget program image for hver vanlig command.
+
+### Exercise 15 - Exit Status and waitpid() {.semantic-exercise}
+
+*Modified · Eksamen 2025, oppgave 20; Quiz 03, spørsmål 8; System Programming 03 · Intermediate · File: `15-status.c`*
+
+Opprett nøyaktig to children, den ene avslutter med status 7 og den andre med status 42. Parent skal vente på dem ved hjelp av `waitpid()` med positiv PID, i en selvvalgt fast rekkefølge. Bruk status macros til å rapportere normal exit status, eller signal number ved signal termination. Rapportformat ved normal avslutning: `child 1: exit N` og `child 2: exit N`, med riktig child-nummer og verdi.
+
+Skriv en comment om forskjellen mellom det `waitpid()` returnerer og verdien som skrives til status-argumentet. Sammenlign med `wait(NULL)` og forklar om denne kan velge en bestemt child. Det er ingen krav om at én child skal kjøre før den andre; test normal termination. Signal termination testes i del 6.
+
+### Exercise 16 - Process Abstraction: H2024 {.semantic-exercise}
+
+*Original · Eksamen 2024, oppgave 21 (10 poeng) · Intermediate · File: `16-process-abstraction.c`*
+
+Consider the following C source code. Describe what the output will be. Will the output always be the same? If yes, state why. If not, state why not.
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <sys/wait.h>
+
+int main() {
+    for (int i = 0; i < 5; i++) {
+        int f = fork();
+        if (f > 0) {
+            printf("Process %d checking in\n", i);
+            exit(i);
+        }
+    }
+    wait(NULL);
+}
+```
+
+Oppgaven og koden er beholdt fra eksamen, med reformatering. Anta at alle `fork()`-kall lykkes. **Svar først uten å kjøre koden.** Lag et process tree, identifiser hvilken process som fortsetter løkken i hvert steg, og oppgi antall fork-kall og utskrifter. Forklar hva som er bestemt av control flow, og hva scheduling kan påvirke. Kjør eventuelt én gang i en vanlig øvings-VM etter analysen; programmet er avgrenset, men mangler reaping i flere processes. Fordi enkelte etterkommere kan skrive etter at den opprinnelige prosessen er ferdig, må du samle hele outputen før du sammenligner. Vurder ut fra den faktiske koden: løsningsforslaget inneholder en unøyaktighet i beskrivelsen av process control flow.
+
+### Exercise 17 - Bounded Process Tree {.semantic-exercise}
+
+*Modified · Eksamen 2023, oppgave 9 (`syscalls.forkbomb`) · Intermediate · File: `17-bounded-processes.c`*
+
+Den originale eksamensoppgaven handler om konsekvensene av gjentatt process creation og hvordan operativsystemet kan begrense ressursbruk. I denne øvingen skal du **ikke** skrive eller kjøre et ubegrenset fork-program.
+
+Skriv en avgrenset demonstrasjon der én parent starter nøyaktig to children. Hver child skriver sin PID og avslutter umiddelbart; bare den opprinnelige parenten oppretter children. Parent reap-er begge, også ved feil under opprettelsen av child nummer to. Forklar i comments hvorfor ukontrollert gjentatt prosessoppretting kan uttømme systemressurser, hva per-user process limits kan beskytte mot og hvorfor kernel må håndheve slike grenser. Dette er en modifisert oppgave, ikke den opprinnelige 10-poengsoppgaven i sin helhet.
+
+### Exercise 18 - Buffered Output Across fork() {.semantic-exercise}
+
+*New · System Programming 03 · Intermediate · File: `18-fork-buffer.c`*
+
+Write a program that prints the text `before` without a newline, then creates one child. Both processes terminate normally using `return` from `main()`. Parent waits for child before terminating. Set stdout to full buffering before the first output using a valid `setvbuf()` call. Do not print other text. Check fork/wait errors.
+
+Prediker innholdet i `buffered.txt` når du kjører `./18-fork-buffer > buffered.txt`. Undersøk deretter en variant som flushes før `fork()`, og en variant hvor child bruker `_exit()` i stedet for normal termination (uten flush før fork). For hver variant: forklar hvordan kopierte libc-buffers, flushing og parentens venting påvirker output. Kontroller filene med `od -An -tc`. Avgrens prediksjonen til vanlig Linux/glibc-adferd. POSIX stiller krav til koordinering av aktive stream handles etter `fork()`; varianten hvor begge flusher en allerede uflushet stream er en observasjon av den konkrete implementeringen, ikke portabel programmeringspraksis.
+
+## Part 4 - Pipes and Redirection
+
+### Exercise 19 - A Pipe Between Parent and Child {.semantic-exercise}
+
+*New · System Programming 04 · Basic · File: `19-pipe-message.c`*
+
+Parent creates an unnamed pipe and one child. Child sends the bytes of `Hello from child\n` through the pipe, then closes its write end and terminates. Parent reads until EOF and writes all received bytes to stdout, then waits for child. Close unnecessary pipe descriptors in both processes.
+
+Test at programmet avsluttes uten å henge. Bruk for eksempel `timeout 5s ./19-pipe-message` ved testing. Skriv i en comment hvilken prosess som eier hver pipe end etter `fork()`, når EOF kan observeres, og hvorfor parent ikke skal vente på child før den leser en potensielt stor melding.
+
+### Exercise 20 - Missing EOF: Code Review {.semantic-exercise}
+
+*New · System Programming 04 · Intermediate · File: `20-pipe-eof.c`*
+
+Følgende utdrag viser et program som kan blocke. Anta at `pipe()` og `fork()` lykkes og at feilen ikke skyldes andre åpne descriptors. Analyser koden før du kjører noe. Skriv deretter en komplett, korrigert versjon med feilhåndtering.
+
+```c
+/* Broken fragment — analyze before running. */
+int p[2];
+pipe(p);
+pid_t pid = fork();
+if (pid == 0) {
+    close(p[0]);
+    write(p[1], "X", 1);
+    close(p[1]);
+    _exit(0);
+}
+char c;
+while (read(p[0], &c, 1) > 0) {
+    write(STDOUT_FILENO, &c, 1);
+}
+waitpid(pid, NULL, 0);
+```
+
+Forklar hvilke write references som fremdeles finnes når child er terminert. Lever en versjon som skriver nøyaktig én byte, `X`, til stdout og avslutter. Kontroller at `timeout 5s ./20-pipe-eof` ikke får timeout. Forklar også hvordan feil fra `read()` skal skilles fra EOF.
+
+### Exercise 21 - Redirecting Child Output {.semantic-exercise}
+
+*Modified · Programming API exercises, §2.5; Quiz 03, spørsmål 9 · Intermediate · File: `21-redirect.c`*
+
+Implement `./21-redirect OUTPUT COMMAND [ARG ...]`. Parent starts a child that redirects its stdout to OUTPUT and runs COMMAND with the provided arguments. Use descriptor I/O for redirection. If OUTPUT already exists, truncate it. Parent must keep its own stdout unchanged, wait for child, and then write `finished` followed by newline to its stdout. Propagate failure via exit status.
+
+```bash
+./21-redirect redirect.txt echo hello
+cat redirect.txt
+./21-redirect redirect.txt echo second
+cat redirect.txt
+```
+
+Bruk bare filer i arbeidsmappen. Forklar hvilke descriptors som skal lukkes i child etter redirection, og hvorfor `execvp()` ikke automatisk oppretter et nytt stdout. Som frivillig utvidelse: implementer input redirection fra en testfil.
+
+### Exercise 22 - Saving and Restoring stdout {.semantic-exercise}
+
+*New · System Programming 04 · Intermediate · File: `22-restore-stdout.c`*
+
+Uten `fork()`, skriv `terminal before\n` til stdout, redirect stdout midlertidig til en fil som heter `redirected.txt`, skriv `file only\n` dit, og gjenopprett den opprinnelige stdout slik at `terminal after\n` går til samme sted som den første linjen. Bruk `printf()` og descriptor duplication, og håndter library buffering eksplisitt.
+
+Test både interaktiv kjøring og `./22-restore-stdout > captured.txt`. Oppgi i comments nøyaktig hvilke linjer du forventer i de to filene ved sistnevnte kjøring. Sørg for å lukke den lagrede descriptoren og den opprinnelige descriptoren for redirection-filen. Forklar hvorfor du ikke bare kan lagre heltallet 1 og senere bruke det for å gjenopprette den gamle tilkoblingen.
+
+### Exercise 23 - Pipeline Between Two Programs {.semantic-exercise}
+
+*Modified · Programming API exercises, §2.5; Quiz 03, spørsmål 10 · Intermediate · File: `23-pipeline.c`*
+
+Implement the equivalent of the following shell command using `pipe()`, `fork()`, descriptor duplication, `execvp()` and waiting for both children. Do not call `system()` or run a shell to execute the whole pipeline.
+
+```bash
+seq 1 100000 | wc -l
+```
+
+Programmet skal produsere tallet 100000 på stdout (whitespace fra `wc` godtas). Ingen ekstra diagnostic output på stdout. Bruk `timeout 5s ./23-pipeline` for å oppdage et program som henger. Sørg for at parent håndterer feil under opprettelse av child nummer to uten å bli stående fast med åpne pipe ends. Kontroller begge exit statuses. Lag en skisse i comments over descriptors i parent og de to children før exec. Forklar hvorfor det er nødvendig å starte begge før parent venter i denne oppgaven.
+
+## Part 5 - Shell Implementation
+
+### Exercise 24 - Minimal Shell {.semantic-exercise}
+
+*Modified · Laboppgave 2, "Write a simple shell in C"; Programming API exercises, §§2.1–2.4 · Basic · File: `24-minimal-shell.c`*
+
+Write a simple shell in C that repeatedly prints a prompt, reads a pathname from standard input, creates a child, runs the requested executable with `execve()`, waits for the child and displays a new prompt. The shell shall accept an absolute executable pathname without arguments. An empty input line shall be ignored. The command `exit` and EOF shall terminate the shell normally.
+
+Use a fixed line capacity of 256 bytes including the null terminator. For this task you may assume at most 254 input bytes before newline. Do not pass the newline as part of the executable pathname. Child errors must not start a second copy of the shell loop. The shell must remain available after an invalid pathname.
+
+Test `/bin/echo`, `/bin/pwd`, `/does-not-exist-idatt2202`, an empty line, and `exit`. Forklar hvorfor `execve()` ikke søker PATH, og om et relativt pathname også kan brukes dersom det faktisk peker på en executable. Den originale laboppgaven er utvidet med eksplisitt EOF og failure handling.
+
+### Exercise 25 - Arguments and Built-ins {.semantic-exercise}
+
+*Modified · Programming API exercises, §2.5; System Programming 05 · Intermediate · File: `25-argument-shell.c`*
+
+Utvid idéen fra exercise 24 til å støtte programnavn og argumenter separert med spaces og tabs, med PATH lookup. Implementer built-ins `cd PATH` og `exit`. Bruk en maksimal line capacity på 256 bytes inkludert terminator, og maksimalt 16 argumenter per command inkludert programnavnet, men ekskludert avsluttende NULL. Avvis for lange linjer og argumentlister uten å kjøre delvise commands. Bare `cd` med nøyaktig ett argument og `exit` uten argumenter er gyldige built-ins.
+
+Test interaktivt i en egen mappe:
+
+```text
+pwd
+cd /tmp
+pwd
+cd /does-not-exist-idatt2202
+printf abc
+exit
+```
+
+Forklar hvorfor `cd` må påvirke parent shell. Quoting, escaping, globbing og variable expansion er ikke del av oppgaven. Kommandoen `printf abc` bruker et eksternt program i denne shell-en, ikke `printf()` direkte fra C.
+
+### Exercise 26 - Background Children and Nonblocking Wait {.semantic-exercise}
+
+*Modified · Laboppgave 2, optional background jobs; Programming API exercises, §2.5 · Challenge · File: `26-background-shell.c`*
+
+Lag en enkel shell med samme argumentbegrensninger som exercise 25, men uten krav om `cd`. En frittstående `&` som siste token skal starte en ekstern command uten å vente før neste prompt. Foreground commands skal behandles som før. Avvis `&` andre steder og en tom command før `&`. Ikke støtt redirection eller pipelines ennå.
+
+Hold rede på maksimalt åtte aktive background children. Reap ferdige background children ved hver iterasjon uten å blocke foreground shell, og skriv en kort melding om deres exit status til `stderr`. Før `exit` eller EOF avslutter shell-en, vent på gjenværende background children. Bruk bare korte, ikke-interaktive background commands ved testing; background children skal ha stdin koblet til `/dev/null` slik at de ikke leser shell-input. Du trenger ikke å implementere full job control eller umiddelbar reaping mens shell-en venter på input.
+
+Test `sleep 1 &`, `echo foreground`, `sleep 2` og `exit`. Test også at en ferdig background child ikke hindrer korrekt venting på en bestemt foreground child. Forklar hvorfor en background child fortsatt må reapes. Noter at reaping ved neste prompt kan etterlate en midlertidig zombie mens shell venter på input.
+
+## Part 6 - Signals
+
+### Exercise 27 - Installing and Raising a Signal {.semantic-exercise}
+
+*Modified · Kernel Abstraction, `11-practical.qmd`, signal demonstration; System Programming 06 · Basic · File: `27-raise.c`*
+
+Write a C program that installs a handler for `SIGUSR1` using `signal()`. The handler shall set a flag of type `volatile sig_atomic_t`. Trigger the signal in the same process with `raise()`, then inspect the flag in normal program flow and print `received SIGUSR1` followed by newline exactly once. Do not perform formatted I/O inside the handler.
+
+Kontroller relevante returverdier. Forklar forskjellen mellom å installere en handler og å sende et signal. Forklar også hvorfor en handler ikke bør gjøre vanlig `printf()`-arbeid. Bruk `sigaction()` i en alternativ versjon hvis du ønsker å sammenligne API-ene.
+
+### Exercise 28 - Graceful Termination {.semantic-exercise}
+
+*New · System Programming 06 · Intermediate · File: `28-graceful-stop.c`*
+
+Implement a program that installs a `SIGTERM` handler with `sigaction()`. After installation, print `ready` and flush stdout. Keep running until `SIGTERM` is received, then leave the handler, perform normal cleanup, print `stopped` and exit successfully. Use a flag and a waiting strategy that cannot lose the notification between checking the flag and waiting. `sigprocmask()` and `sigsuspend()` are available from the signals chapter; alternatively use a short periodic wait that rechecks the flag.
+
+```bash
+./28-graceful-stop > signal.log &
+pid=$!
+# Wait until signal.log contains the ready line before sending the signal.
+kill -TERM "$pid"
+wait "$pid"
+cat signal.log
+```
+
+Send kun signal til PID-en til ditt eget øvingsprogram. Forvent to linjer, `ready` og `stopped`. Forklar forskjellen mellom vanlig termination og en custom handler som lar programmet rydde opp selv. Ikke bruk en busy loop som bruker en hel CPU-core mens programmet venter.
+
+### Exercise 29 - Signal Termination and Child Status {.semantic-exercise}
+
+*New · System Programming 03 og 06 · Intermediate · File: `29-child-signal.c`*
+
+Create one child that stays alive waiting for a signal. Ensure its disposition for `SIGTERM` is the default and the signal is unblocked. Parent sends `SIGTERM` to that specific child, then uses `waitpid()` to report whether the child exited normally or was terminated by a signal. Coordinate startup so parent sends the signal only when child is ready (for example via a one-byte readiness message over a pipe). Do not rely on a fixed `sleep()` as evidence that setup is finished.
+
+Print `terminated by signal N` on expected termination, where N is the received signal number. Do not hardcode the numeric value. Compare with exercise 15: explain why a signal-terminated child does not have a normal exit status available through `WEXITSTATUS()`. Test only the child you created. Use a bounded test timeout if necessary.
+
+### Exercise 30 - Interrupting a Foreground Command {.semantic-exercise}
+
+*Modified · Programming API exercises, §2.5; `03-programming-interface/06-practical.qmd`, §2.8 · Intermediate · File: `30-interrupt-shell.c`*
+
+Utvid en enkel foreground shell som i exercise 25 slik at `SIGINT` håndteres i parent med `sigaction()`, mens child har default disposition før exec. Bruk `SA_RESTART` og korrekt håndtering av eventuelle interrupted calls. Shell-en og foreground child kan tilhøre samme foreground process group; full job control er ikke nødvendig. Handleren skal ikke bruke `printf()`.
+
+Test i en vanlig interaktiv terminal med `sleep 10`. Trykk Ctrl+C etter at kommandoen er startet. Shell-en skal fortsatt kunne kjøre `echo alive` og `exit`. Test også Ctrl+C ved prompten, og dokumenter hvordan programmet oppfører seg; det er tilstrekkelig at shell-en overlever og kan ta imot neste kommando. Forklar hva terminalen gjør med foreground process group, og hvorfor childens signal behavior må være forskjellig fra parentens. Ikke bruk `kill` mot andre programmer for denne testen.
+
+## Part 7 - Memory Mapping
+
+### Exercise 31 - Reading a Mapped File {.semantic-exercise}
+
+*Modified · `06-caching/06-memory-mapped-files.qmd`; C Programming Exam Study Guide · Basic · File: `31-mapped-read.c`*
+
+Write a program that takes a regular file as a command-line argument. Determine its length using `fstat()`, map it read-only and send exactly its bytes to standard output using an appropriate byte-oriented output function. Do not use `read()` to read the file contents. Handle empty files without creating a zero-length mapping. Check the mapping result, clean up resources and report failures.
+
+```bash
+printf 'hello\n' > mapped.txt
+./31-mapped-read mapped.txt
+head -c 4097 /dev/urandom > mapped.bin
+./31-mapped-read mapped.bin > mapped-copy.bin
+cmp mapped.bin mapped-copy.bin
+```
+
+Test en tom fil og en manglende fil. Anta at filstørrelsen kan representeres som `size_t` og at filen ikke endres av andre processes under kjøring. Forklar hvorfor `mapped[length]` ikke er en lovlig byte i filens logiske område, og hvorfor filens bytes ikke nødvendigvis utgjør en null-terminated string.
+
+### Exercise 32 - MAP_PRIVATE and MAP_SHARED {.semantic-exercise}
+
+*New · System Programming 07 · Intermediate · File: `32-mapping-modes.c`*
+
+Programmet tar `private` eller `shared` samt et filnavn. Filen skal være en eksisterende, ikke-tom testfil. Opprett en skrivbar mapping av filen i den valgte modusen, skriv `X` til første byte og vis første byte i mappingen. Ved shared mapping skal endringen synkroniseres med `msync()` før unmapping. Lukk filen. Bruk en ny kopi av originaldata for hver modus.
+
+```bash
+printf 'Hello' > private.txt
+printf 'Hello' > shared.txt
+./32-mapping-modes private private.txt
+./32-mapping-modes shared shared.txt
+cat private.txt; echo
+cat shared.txt; echo
+```
+
+Prediker verdien i begge mappings og innholdet i begge filer før kjøring. Forklar hvilke permissions som kreves på file descriptor og mapping i den valgte implementeringen, og hva som skiller private endringer fra shared endringer. Diskuter hva `msync(MS_SYNC)` gjør i denne oppgaven uten å anta at `munmap()` alene garanterer durability.
+
+### Exercise 33 - Creating a Mapped File {.semantic-exercise}
+
+*New · System Programming 07 · Intermediate · File: `33-mapped-create.c`*
+
+Implement `./33-mapped-create PATH TEXT`. Create a new regular file (refuse existing paths) with exactly the length of TEXT, and fill it with the bytes of TEXT through a writable shared mapping. Do not write the data with `write()` or `fprintf()`. Limit TEXT to 4096 bytes; allow an empty string. After updating a non-empty mapping, synchronize it, unmap it and close the descriptor. Do not append a newline or a null terminator to the file.
+
+```bash
+./33-mapped-create new.txt hello
+wc -c new.txt
+cat new.txt; echo
+./33-mapped-create empty.txt ""
+wc -c empty.txt
+```
+
+Forklar hvorfor en ny tom fil må få riktig lengde før du skriver data gjennom en mapping, og hvorfor tomt input må behandles separat. Test også en eksisterende pathname og ugyldig argumentantall. Bruk bare nye testfiler i arbeidsmappen.
+
+### Exercise 34 - Shared Memory After fork() {.semantic-exercise}
+
+*New · System Programming 07 · Intermediate · File: `34-shared-memory.c`*
+
+Bruk en anonymous mapping stor nok til ett `int`-objekt. Initialiser verdien til 10. Opprett én child som øker verdien med 5 og avslutter. Parent skal vente på child før den leser verdien og skriver den til stdout. Lag begge variants i samme program ved å velge `shared` eller `private` som argument; bruk Linux/glibc feature test macros ved behov.
+
+```bash
+./34-shared-memory shared
+./34-shared-memory private
+```
+
+Prediker resultatet i de to kjøringene. Forklar hvorfor dette ikke krever concurrent access til verdien, og hvorfor `MAP_SHARED` alene ikke ville gjort en senere concurrent increment-operasjon sikker. Avslutt med å fjerne mappingen. Du trenger ikke pthreads eller locks for denne oppgaven.
+
+### Exercise 35 - Comparing read() and mmap() {.semantic-exercise}
+
+*Modified · Caching and virtual memory exercises, §§2.1–2.4; `06-caching/08-practical.qmd`, Exercise 2 · Challenge · File: `35-compare-access.c`*
+
+Canvas-filen `fileread_multi.c` er ikke vedlagt. Denne oppgaven bruker derfor et eget, sammenlignbart eksperiment i stedet for å gjenskape ukjent kildekode. Implementer et program som tar `read` eller `mmap` samt en fil. Begge variantene skal beregne summen av alle bytes tolket som unsigned bytes og skrive summen som et heltall. Bruk en `uint64_t`-sum og begrens testfilene til maksimalt 64 MiB. Ikke skriv hele filinnholdet til terminalen. I read-varianten bruker du et fast 4096-byte buffer; i mmap-varianten traverserer du den mappede regionen sekvensielt. Håndter tomme filer.
+
+```bash
+head -c 1048576 /dev/urandom > comparison.bin
+./35-compare-access read comparison.bin
+./35-compare-access mmap comparison.bin
+time ./35-compare-access read comparison.bin
+time ./35-compare-access mmap comparison.bin
+```
+
+Verifiser identiske summer før du vurderer performance. Kjør minst tre ganger per modus i vekslende rekkefølge. Bruk eventuelt `strace -c` til å sammenligne antall system calls. Diskuter page cache, kopiering til user buffer, page faults og forskjellen mellom user time og sys time. Ikke forvent at én metode alltid vinner. Ikke tøm systemets page cache med privileged commands. Det opprinnelige random access-eksperimentet er ikke obligatorisk i denne tilpassede oppgaven.
+
+## Part 8 - Integrated Exam Practice
+
+### Exercise 36 - Complete the Shell: H2025 {.semantic-exercise}
+
+*Modified · Eksamen 2025, oppgave 22 (`process.shell`, originalt 10 poeng) · Intermediate · File: `36-exam-shell.c`*
+
+Fill the blanks with the appropriate keywords so that the shell compiles and executes commands correctly. The structure is adapted from the original drag-and-drop exam task. Use the following word bank; `wait` is a distractor. Each required keyword is used once, except `args` which is used twice. The word bank is adapted to match the blanks. The underscores are placeholders, not valid C. Replace them before compiling.
+
+```text
+char   execvp   return   args   0   wait   while
+printf   fork   waitpid   args
+```
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <sys/wait.h>
+
+#define MAX_LINE 80
+#define TOKEN_DELIM " \t\r\n\a"
+
+void parse_command(char *line, char **args) {
+    char *token;
+    int i = 0;
+    token = strtok(line, TOKEN_DELIM);
+    while (token != NULL) {
+        args[i++] = token;
+        token = strtok(NULL, TOKEN_DELIM);
+    }
+    args[i] = NULL;
+}
+
+int main(void) {
+    _____ line[MAX_LINE];
+    char *args[MAX_LINE / 2 + 1];
+    int status;
+    pid_t pid;
+
+    _____ (1) {
+        _____("simple_shell> ");
+        fflush(stdout);
+        if (!fgets(line, MAX_LINE, stdin))
+            break;
+        parse_command(line, _____);
+        if (_____[0] == NULL)
+            continue;
+        pid = _____();
+        if (pid < 0) {
+            perror("Error");
+            exit(EXIT_FAILURE);
+        } else if (pid == _____) {
+            if (_____(args[0], args) == -1) {
+                perror("Error");
+                _exit(EXIT_FAILURE);
+            }
+        } else {
+            _____(pid, &status, 0);
+        }
+    }
+    _____ 0;
+}
+```
+
+Assume complete input lines of at most 78 bytes before newline, standard descriptors open, and that all `waitpid()` calls succeed. Test `echo hello`, an invalid command and EOF. Skriv i comments hvilken prosess som kjører hvert system call, og hvorfor programmet kan fortsette etter feil fra exec. Oppgaven er modifisert med flush, `_exit()` og eksplisitte forutsetninger; 10 poeng viser originaloppgavens vekting, ikke et nytt offisielt vurderingsskjema.
+
+### Exercise 37 - Command Runner with Logging {.semantic-exercise}
+
+*New · System Programming 01–04 · Intermediate · File: `37-command-log.c`*
+
+Write `./37-command-log LOG COMMAND [ARG ...]`. It runs COMMAND in a child and appends the command's stdout to LOG using descriptor redirection. The child inherits stderr unchanged. Once child terminates, parent prints one of the following messages to its own stdout:
+
+```text
+exit N
+signal N
+```
+
+Choose a return convention: return 0 when the child exits successfully, and non-zero otherwise. Validate that there are enough arguments. On failure to open LOG, the child must not execute COMMAND. Parent shall still reap it and report the termination status. Assume no other process writes to LOG during a test.
+
+```bash
+./37-command-log job.log echo first
+./37-command-log job.log echo second
+./37-command-log job.log false
+./37-command-log job.log invalid-command-idatt2202
+cat job.log
+```
+
+Test også en ikke-skrivbar destination, for eksempel et directory path. Kontroller at normal output i loggen beholdes etter en mislykket command. Forklar hvilke operations som skjer før og etter `fork()` og hvordan parent får termination-informationen. Ikke bruk shell interpolation eller `system()`.
+
+### Exercise 38 - Mini Shell Programming Assignment {.semantic-exercise}
+
+*New · System Programming 01–06; inspired by Programming API exercises §2.5, laboppgave 2 and H2025 oppgave 22 · Challenge · File: `38-mini-shell.c`*
+
+Implement a small interactive shell from scratch. It must accept external commands, arguments, built-ins, file redirection, one pipeline and basic foreground signal handling. Dette er en større øvingsoppgave som kombinerer pensum; den er mer omfattende enn den originale 10-poengs shell-oppgaven fra H2025. Bruk gjerne egne funksjoner og structs fra tidligere besvarelser.
+
+#### Functional Requirements
+
+| Feature | Requirement |
+|---|---|
+| Prompt | Print `mini> ` and flush when stdin is a terminal. For redirected stdin, omit the prompt. |
+| Input | Read lines, ignore whitespace-only lines and terminate normally on EOF. |
+| Arguments | Split on spaces and tabs, with a terminating NULL in each argument list. |
+| External commands | Run commands using PATH lookup and wait for completion. |
+| Built-ins | `cd PATH` changes the shell's working directory; `exit` with no arguments terminates the shell. |
+| Output redirection | Support `>` (truncate/create) and `>>` (append/create). |
+| Input redirection | Support `<` from an existing file. |
+| Pipeline | Support one `\|` between two external commands, starting both children before waiting. |
+| Signals | Shell survives SIGINT; foreground children use the default SIGINT disposition before exec. |
+| Errors | Reject invalid syntax before executing anything; report failed operations to stderr and continue where possible. |
+
+#### Grammar and Limits
+
+Keep the parser deliberately small. Operators must be separate whitespace-delimited tokens. A command consists of a program name and zero or more arguments, followed by optional redirection pairs (in either order). For a pipeline, allow input redirection only on the left command and output redirection only on the right command. For a single external command, both input and output redirection may be present. Disallow duplicate input or output redirections, missing filenames, empty commands and operators as filenames. Do not allow built-ins within a pipeline or with redirection. `cd` takes exactly one argument and `exit` takes none.
+
+Use a maximum of 255 bytes of input before newline and a maximum of 16 argument tokens per external command, including the program name but excluding its terminating NULL. You may choose a larger buffer so a complete 255-byte line plus newline and null terminator fits. Reject longer lines as a whole and resume at the next line. A final line without newline is valid if within the limit. Limit all parser storage and keep it valid until both children have been created. Quotes, escaping, globbing, expansions, background jobs and more than one pipe are outside the required grammar. You may reject these explicitly; document how unsupported input is treated.
+
+#### Resource Management
+
+All unnecessary descriptors must be closed in both parent and children. Parent shall reap every successfully created child, even when creating the second child of a pipeline fails. On failed exec or child I/O setup, terminate that child rather than continuing into the shell loop. Check failure returns from library calls and system calls, and handle interrupted waits. Do not use `system()`, `popen()` or a subprocess shell as a shortcut for parsing and execution. You may assume that standard descriptors are open on startup, that no external program deliberately attacks the shell, and that test input and files follow the documented limits. Full job control, process groups per job and race-free asynchronous job management are outside this assignment; test Ctrl+C only after a foreground command has started in an ordinary terminal.
+
+#### Functional Test Plan
+
+Run the following in a fresh test directory. In the table, each line is input to your mini shell, not a literal Bash script to execute outside it. `data.txt`, `matches.txt` and `absent-file` must not exist initially.
+
+| Input | Acceptance condition |
+|---|---|
+| `echo hello` | Prints `hello` followed by newline. |
+| `echo first > data.txt` | Creates `data.txt` with one line. |
+| `echo second >> data.txt` | Appends second line. |
+| `cat < data.txt` | Displays both lines in order. |
+| `cat data.txt \| grep second` | Displays only the second line. |
+| `cat < data.txt \| grep first > matches.txt` | `matches.txt` contains `first` and newline. |
+| `seq 1 100000 \| wc -l` | Displays 100000, ignoring surrounding whitespace. |
+| `cat < absent-file` | Reports failure; accepts another command. |
+| `echo bad >` | Reports syntax error without executing command. |
+| `\| wc -l` | Reports syntax error. |
+| `echo a \| wc -l \| cat` | Reports unsupported pipeline. |
+| `cd /tmp` then `pwd` | Displays the changed working directory. |
+| `cd /does-not-exist-idatt2202` | Reports failure; keeps previous directory. |
+| `command_that_does_not_exist_idatt2202` | Reports exec failure; returns to shell. |
+| `exit` | Shell terminates. |
+
+Also test a line of exactly 255 bytes, one of 256 bytes and a valid command after the oversized line; a command at and above the argument limit; blank lines; EOF without newline; and Ctrl+C during `sleep 10`. Ensure the final valid command is not swallowed by the previous invalid line. Use `timeout` when feeding scripted commands to detect hangs. If using a script, remember that terminal SIGINT behavior must be checked separately.
+
+#### Submission and Assessment
+
+Deliver one self-contained `38-mini-shell.c`. At the top of the file, add a short comment describing your parser's grammar, error behavior and any limitations. You may use helper functions for tokenization, parsing, command execution, descriptor setup and waiting. Add comments where ownership of descriptors or process control flow would otherwise be difficult to follow.
+
+| Assessment criterion | Suggested points |
+|---|---:|
+| Input handling and bounded parsing | 5 |
+| Correct argument lists, external commands and waiting | 5 |
+| Built-in commands | 3 |
+| Input, truncate and append redirection | 5 |
+| Two-command pipeline and descriptor cleanup | 5 |
+| Foreground SIGINT handling | 3 |
+| Error handling, resource cleanup and readable code | 4 |
+| **Total** | **30** |
+
+Dette er et egenprodusert vurderingsskjema, ikke en offisiell eksamensfasit. Funksjonaliteten kan testes del for del. Hvis du ikke får alle features til å fungere, lever en avgrenset, fungerende løsning og dokumenter hva som mangler.
+
+## Exam Priorities
+
+Prioriter oppgavene med `Original` og `Modified` fra eksamener og classroom exercises. For selvstendig eksamenstrening er særlig 05, 12–16, 19, 21, 23–25, 27, 31–32 og 36 relevante; de større kombinasjonsoppgavene er ment for anvendelse og øving, ikke som et anslag på hvor mye kode en enkelt eksamensoppgave krever. Bruk originaloppgavenes poeng der det er angitt, og vurder egne programmer ut fra oppgitte funksjonskrav. Oppgaver om robustness, timing, signal masking og full mini shell er supplerende trening der omfanget går utover de eksplisitte kravene i studieguiden.
+
+## Sources
+
+- `C Programming Exam Study Guide.rtf` — forventet kompetanse i C og relevante API-er.
+- `pensum-idatt2202-clean.txt`: Kernel Abstraction, `08-upcalls.qmd` og `11-practical.qmd`; Programming Interface, `01-process-managment.qmd`, `02-input-output.qmd`, `03-implementing-a-shell.qmd` og `06-practical.qmd`; Caching, `06-memory-mapped-files.qmd` og `08-practical.qmd`; File Systems, `03-file-system-api.qmd`.
+- `kernel-exercises-2-1.pdf` (part 2, §§1–2), `kernel-exercises-3.pdf` (part 1, §2).
+- `programming-api-exercises-2.pdf`, §§1–2.
+- `storage-systems-exercises-1 (1).pdf`, §2.
+- `caching-and-virtual-memory-exercises-2 (1).pdf`, §2.
+- `lab-øvinger-idatt2202.pdf`, laboppgave 2 — Write a simple shell in C.
+- `Operativsystemer_alle_quizer_oppdatert.pdf`, Quiz 03, spørsmål 6 og 8–10.
+- `exam-h2023-solutions.pdf.pdf`, oppgave 8–9; `idatt2202-exam-h2024-solutions.pdf.pdf`, oppgave 21–22; `idatt2202-exam-h2025-suggested-solution.pdf`, oppgave 20 og 22.
+
+De syv foregående kapitlene i denne C-guiden gir de nødvendige C- og POSIX-forkunnskapene. Nye oppgaver og utvidede testkrav er pedagogiske tillegg. Separate Canvas-filer er ikke tilgjengelige, og er derfor ikke fremstilt som inspisert originalkode.

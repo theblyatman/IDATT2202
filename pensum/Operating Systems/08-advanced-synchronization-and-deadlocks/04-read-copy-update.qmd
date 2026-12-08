@@ -1,0 +1,292 @@
+---
+title: "Read-Copy-Update (RCU)"
+toc-depth: 3
+---
+
+## Why Read-Copy-Update Is Needed {.semantic-numbered}
+
+I forrige del så vi hvordan **MCS locks** reduserer cache contention når mange threads må ta samme lock. Men noen ganger har vi et annet problem: Et shared object blir lest veldig ofte, mens det nesten aldri blir endret. Da kan selv en vanlig **readers/writers lock** bli en flaskehals.
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+`Read-Copy-Update (RCU)` — En synchronization-mekanisme som lar **mange readers lese shared data samtidig, uten å konkurrere om en vanlig read lock**. Writers lager eller klargjør en ny versjon av dataene og gjør den synlig gjennom en atomisk oppdatering. Gamle data beholdes til ingen tidligere readers kan bruke dem lenger.
+:::
+
+### Why a Readers/Writers Lock Can Be Slow
+
+En readers/writers lock tillater flere samtidige readers. Likevel må hver reader vanligvis oppdatere lockens interne state når den starter og avslutter en lesing. Hvis mange CPU cores utfører svært korte lesinger, kan denne delte state-en bli et nytt contention-punkt.
+
+```text
+Readers/Writers Lock
+
+Reader A ──► update shared lock state ──► read
+Reader B ──► update shared lock state ──► read
+Reader C ──► update shared lock state ──► read
+                         ▲
+                         │
+              Shared synchronization state
+```
+
+Selv om A, B og C får lov til å lese samtidig, må oppdateringene av lockens state koordineres mellom CPU-ene. For svært korte critical sections kan tiden brukt på synchronization bli stor sammenlignet med selve lesingen. En MCS lock kan gjøre denne koordineringen mer effektiv, men fjerner ikke behovet for å oppdatere felles synchronization-state ved hver lesing.
+
+**RCU angriper selve problemet:** Readers skal kunne lese uten å ta en vanlig lock eller oppdatere en felles reader-counter hver gang. Til gjengjeld blir det mer arbeid for writers.
+
+---
+
+## The RCU Approach {.semantic-numbered}
+
+RCU bygger på tre mekanismer som må fungere sammen: **restricted updates**, **multiple concurrent versions** og en måte å vite når gamle versjoner trygt kan frigjøres.
+
+### Copy, Update and Publish
+
+En writer kan ikke endre et shared object vilkårlig mens andre threads leser det. Den må organisere endringen slik at den **publiseres med én atomisk memory update**, vanligvis ved å oppdatere en pointer.
+
+Anta at flere threads leser et konfigurasjonsobjekt gjennom en shared pointer, `current`. Writer skal endre en verdi fra `10` til `20`.
+
+1. **Copy:** Writer allokerer en ny versjon og kopierer nødvendig data fra den gamle.
+2. **Update:** Writer endrer kopien til den nye verdien. Den gamle versjonen blir ikke endret.
+3. **Publish:** Writer oppdaterer `current` atomisk slik at nye readers kan finne den nye versjonen.
+
+```text
+Before update:
+
+current ─────► [ Version 0: value = 10 ]
+
+Writer prepares a separate copy:
+
+current ─────► [ Version 0: value = 10 ]
+                [ Version 1: value = 20 ]  ◄── Writer
+
+Atomic publish:
+
+current ─────► [ Version 1: value = 20 ]
+                [ Version 0: value = 10 ]  ◄── Old readers
+```
+
+Det viktige er at **writer bygger den nye versjonen før den gjør den synlig**. Hvis `current` ble oppdatert før objektet var ferdig initialisert, kunne en reader følge pointeren og lese uferdige data.
+
+`publish()` må derfor både oppdatere pointeren atomisk og sikre riktig **memory ordering**. Oppdateringene av det nye objektet må være synlige for en reader som får den nye pointeren. En vanlig, ubeskyttet pointer-assignment i C er ikke automatisk nok til å gi disse garantiene.
+
+Dette er et enkelt eksempel der vi kopierer hele objektet. I større data structures kan writer også kopiere bare den delen som skal endres, så lenge endringen kan publiseres på en trygg måte med én atomisk oppdatering.
+
+### Multiple Concurrent Versions
+
+Når writer publiserer Version 1, trenger ikke readers som allerede bruker Version 0 å stoppe. De kan fortsette på den gamle versjonen mens nye readers finner den nye.
+
+```text
+Time ─────────────────────────────────────────────────────►
+
+Reader A:  [ read Version 0 ────────────────── ]
+Writer:          [ build V1 ]── publish(V1) ───────────────
+Reader B:                          [ read Version 1 ]
+
+                   Old and new versions coexist
+```
+
+Dette gir en viktig forskjell fra en vanlig readers/writers lock: **Reader A kan lese samtidig som writer utfører en oppdatering**. Writer trenger ikke vente på at alle readers avslutter før den publiserer den nye versjonen.
+
+En reader som begynner før `publish()`, men først henter pointeren etterpå, kan få den nye versjonen. Hvis den leser den delte pointeren flere ganger mens en oppdatering skjer, kan den til og med observere forskjellige versjoner. Derfor er det ofte naturlig å **hente pointeren én gang og bruke den versjonen gjennom lesingen**, så lenge datagrunnlaget tillater det.
+
+### Why the Old Version Cannot Be Freed Immediately
+
+Tenk at Reader A fortsatt har en pointer til Version 0 når writer publiserer Version 1. Hvis writer kaller `free()` på Version 0 med en gang, kan A forsøke å lese memory som ikke lenger tilhører objektet. Dette er en **use-after-free** og kan føre til feil eller undefined behavior.
+
+RCU skiller derfor mellom to handlinger:
+
+- **Publish:** Nye readers kan begynne å bruke den nye versjonen.
+- **Reclaim:** Den gamle versjonen frigjøres først når alle readers som kan ha sett den, er ferdige.
+
+Tidsrommet systemet må vente før gammel data trygt kan frigjøres, kalles en **grace period**. Dette er en del av synchronization-mekanismen, ikke bare vanlig memory cleanup.
+
+---
+
+## RCU API and Shared Data Structures {.semantic-numbered}
+
+### Reader and Writer Operations
+
+En RCU-mekanisme kan presenteres med følgende operasjoner. Dette er et **forenklet API for å forstå prinsippet**, ikke funksjoner som finnes direkte i POSIX threads.
+
+| Operation | Hvem bruker den? | Hva gjør den? |
+|---|---|---|
+| `readLock()` | Reader | Starter en read-only critical section uten å ta en vanlig shared read lock. |
+| `readUnlock()` | Reader | Marker at reader ikke lenger bruker data gjennom denne critical section. |
+| `writeLock()` | Writer | Hindrer at flere writers endrer objektet samtidig. |
+| `publish()` | Writer | Gjør endringen synlig gjennom en atomisk oppdatering. |
+| `writeUnlock()` | Writer | Lar neste writer fortsette. |
+| `synchronize()` | Writer / cleanup | Venter på at tidligere readers ikke lenger kan bruke den gamle versjonen. |
+| `quiescentState()` | Scheduler | Registrerer at en CPU har passert et punkt der tidligere lesinger er ferdige. |
+
+En reader trenger altså ikke å vente på en writer. Men den må fortsatt bruke **RCU read-side protection** mens den leser. `readLock()` og `readUnlock()` forteller RCU-mekanismen hvilken periode dataene må holdes gyldige gjennom.
+
+For writer er rekkefølgen annerledes: Den tar en **write lock**, gjør endringen klar, publiserer den og slipper write locken. Først når den skal frigjøre gammel memory, må den vente på en grace period. Andre writers kan derfor få begynne på nye oppdateringer mens tidligere versjoner ennå ikke er frigjort.
+
+### Case Study: RCU Linked List
+
+En linked list viser hvorfor RCU kan være nyttig. Flere threads skal kunne søke etter elementer samtidig som en writer setter inn eller fjerner elementer.
+
+I C kan elementene organiseres slik:
+
+```c
+typedef struct Element {
+    int key;
+    int value;
+    struct Element *next;
+} Element;
+```
+
+Listen har en shared pointer `head`. Readers går gjennom elementene med `next`, mens writer kan legge til et nytt element ved å oppdatere `head` atomisk.
+
+**Reader – search:**
+
+```text
+search(key):
+    readLock()
+    current = read_published_pointer(head)
+
+    while (current != NULL):
+        if (current->key == key):
+            result = current->value
+            readUnlock()
+            return result
+        current = current->next
+
+    readUnlock()
+    return NOT_FOUND
+```
+
+Reader går gjennom listen uten å ta en vanlig mutex. Den kan møte den gamle eller den nye listen avhengig av hvilken versjon av pointeren den observerer. RCU sørger for at elementene den kan nå, ikke blir frigjort mens lesingen fortsatt er beskyttet.
+
+**Writer – insert at head:**
+
+```text
+insert(key, value):
+    writeLock()
+
+    newItem = allocate Element
+    newItem->key = key
+    newItem->value = value
+    newItem->next = head
+
+    publish(&head, newItem)    // atomic pointer update
+    writeUnlock()
+```
+
+Her initialiseres hele `newItem` før `head` oppdateres. Reader som allerede har begynt å gå gjennom den gamle listen, kan fortsette der. Reader som henter den nye `head`-pointeren, ser det nye elementet først. **Én atomic pointer update gjør den nye listen synlig.**
+
+**Writer – remove an element:** Når writer fjerner et element, må den først koble det ut av listen med en atomisk pointer update. Deretter kan nye traverseringer gå forbi elementet. Men readers som allerede holder en pointer til det, kan fortsatt bruke det.
+
+```text
+remove(item):
+    writeLock()
+    publish(link_to_item, item->next)  // unlink atomically
+    writeUnlock()
+
+    synchronize()   // wait for earlier readers
+    free(item)      // only now is removal safe
+```
+
+Dette er bevisst **pseudokode**, ikke et ferdig C-program. Vi har utelatt søket etter riktig element og detaljene rundt atomic pointers. Poenget er rekkefølgen: **unlink → wait for grace period → free**. Det er ikke nødvendig å vente på en grace period bare for å publisere et nytt element dersom ingen gammel memory skal frigjøres.
+
+---
+
+## Grace Period and Scheduler Integration {.semantic-numbered}
+
+### What Is a Quiescent State?
+
+`Quiescent State` — Et punkt der systemet vet at en CPU ikke lenger kjører en reader som var aktiv før en bestemt RCU-oppdatering. Når alle relevante CPU-er har passert et slikt punkt, kan RCU vite at gamle readers er ferdige.
+
+Se for deg følgende hendelsesforløp:
+
+```text
+Time ─────────────────────────────────────────────────────►
+
+Reader A:  [ reads old data ───────────── ]
+Writer:        publish(new) ───────────────────────────────
+Reader B:                       [ reads new data ]
+
+Grace period:  |─────────────────────────|
+               publish                   safe to free old
+                                         after old readers exit
+```
+
+**Det er ikke nok at writer er ferdig med å publisere.** Den må vite at ingen reader som kan ha hentet en gammel pointer, fortsatt bruker den. Readers som starter senere og bare bruker den nye versjonen, trenger derimot ikke nødvendigvis å være ferdige før den gamle kan frigjøres.
+
+### A Simplified Scheduler-Based Implementation
+
+En forenklet RCU-implementasjon kan samarbeide med kernel sin **scheduler**. Ideen er å gjøre lesingen svært billig og la scheduler bidra til å oppdage når gamle readers er ferdige.
+
+I denne modellen skjer følgende:
+
+1. En reader deaktiverer interrupts på **sin egen CPU** i starten av den korte read-only critical section, og aktiverer dem igjen etterpå. Da kan ikke scheduler preempte readeren gjennom vanlige lokale interrupts mens lesingen pågår.
+2. En writer tar en write lock, bygger eller endrer dataene, utfører `publish()` og slipper write locken.
+3. Når writer trenger å frigjøre gammel memory, starter den `synchronize()` og venter på en registrert **quiescent state fra hver CPU** etter oppdateringen.
+4. Når scheduler har registrert slike punkter på alle CPU-ene, kan ingen reader fra før oppdateringen fortsatt bruke den gamle versjonen. Writer kan da frigjøre den.
+
+```text
+CPU 1                  CPU 2                  Writer
+  │                      │                       │
+Read old data         Read old data           publish(new)
+  │                      │                       │
+Read finishes            │                       ├── synchronize()
+  │                      │                       │
+Quiescent state          │                       │  waits
+  │                  Read finishes               │
+  │                      │                       │
+  │                  Quiescent state ────────────►│
+  │                                              ▼
+  └────────── Both CPUs passed safe points ──► free(old)
+```
+
+Den forenklede modellen bruker en **global counter** for grace periods og en egen `quiescentCount` per CPU. Scheduler oppdaterer tellingen når CPU-en når en quiescent state. `synchronize()` venter til alle CPU-ene har registrert en telling som er minst like ny som den aktuelle grace period.
+
+```text
+readLock():
+    disableInterrupts()
+
+readUnlock():
+    enableInterrupts()
+
+quiescentState(cpu):
+    cpu.quiescentCount = globalCounter
+
+synchronize():
+    period = increment_global_counter_atomically()
+    wait until every CPU has quiescentCount >= period
+```
+
+Dette er en **forenklet kernel-modell**. Vanlige user-space threads kan ikke deaktivere hardware interrupts på denne måten, og moderne RCU-varianter trenger ikke å implementere `readLock()` slik. Det sentrale prinsippet er at RCU kan bruke informasjon om readers og scheduler for å vite **når det er trygt å frigjøre gamle data, uten at hver reader må oppdatere en felles lock**.
+
+### Why Multiple Versions May Exist
+
+Det er mulig at Writer A publiserer Version 1 og venter på sin grace period, mens Writer B senere publiserer Version 2. Da kan både Version 0, Version 1 og Version 2 eksistere i memory samtidig.
+
+```text
+current ───► Version 2
+
+             Version 1   ← older readers may still use it
+             Version 0   ← even older readers may still use it
+```
+
+Writers bruker fortsatt synchronization seg imellom, men de trenger ikke vente på at alle tidligere grace periods er ferdige før en ny versjon kan publiseres. **Hver gammel versjon må beholdes til det er trygt å frigjøre akkurat den versjonen.**
+
+---
+
+## RCU Performance and Tradeoffs {.semantic-numbered}
+
+RCU er spesielt nyttig når mange threads utfører **korte lesinger av data som sjelden endres**. Fordelen er at readers vanligvis slipper å konkurrere om en vanlig lock. Ulempen er at writers må organisere oppdateringer rundt atomic publication og håndtere levetiden til flere versjoner.
+
+| Mechanism | Readers | Writers | Passer best når |
+|---|---|---|---|
+| **Mutex** | Én thread om gangen | Eksklusiv tilgang | Shared state må beskyttes enkelt. |
+| **Readers/Writers Lock** | Flere readers samtidig, men de oppdaterer synchronization-state | Eksklusiv tilgang | Lesinger er vanlige, men read-lock overhead er akseptabelt. |
+| **RCU** | Leser uten vanlig read lock; gammel og ny versjon kan eksistere samtidig | Endringer publiseres atomisk; gammel memory frigjøres senere | Det er svært mange korte reads og få writes. |
+
+RCU har noen viktige begrensninger:
+
+- **Writers er mer kompliserte.** Endringer må kunne publiseres atomisk, og writers må fortsatt koordineres med hverandre.
+- **Readers kan se forskjellige versjoner.** RCU garanterer ikke at alle readers samtidig ser den aller nyeste verdien.
+- **Gammel memory kan ikke frigjøres straks.** Systemet må holde på gamle objekter gjennom en grace period. Det kan øke memory-bruken.
+- **Read-side critical sections må følge reglene.** En reader kan ikke fortsette å bruke en pointer etter at RCU-beskyttelsen er avsluttet, med mindre objektets levetid er sikret på en annen måte.
+
+**Forskjellen fra MCS:** MCS forbedrer hvordan threads **venter på en opptatt lock**. RCU prøver i stedet å gjøre det mulig for readers å **unngå den vanlige lock-konkurransen helt**. Derfor løser de to mekanismene forskjellige performance-problemer.
+
+---

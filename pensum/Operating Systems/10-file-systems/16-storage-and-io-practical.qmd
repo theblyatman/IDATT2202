@@ -1,0 +1,578 @@
+
+---
+title: "Storage and I/O Practical"
+toc-depth: 3
+---
+
+## Storage Systems Practical {.semantic-numbered}
+
+Denne praktiske delen kobler sammen hvordan en HDD utfører disk requests, og hvordan et C-program bruker system calls til å opprette, skrive til og slette filer.
+
+Vi bruker to oppgaver fra Storage Systems-øvingen:
+
+- **Disk Geometry and Scheduling:** Bruker OSTEP-simulatoren `disk.py` til å beregne seek time, rotational delay og transfer time, og undersøke hvordan rekkefølgen på requests påvirker total I/O time.
+- **File Operations and Timing:** Bruker C til å opprette en fil, skrive 100 KiB, synkronisere dataene med storage og slette filen. Vi måler hvor lang tid hver operasjon tar.
+
+Målet er å kunne **forutsi hva som skjer før programmet kjøres**, og deretter forklare resultatene ut fra hvordan kernel og storage hardware arbeider.
+
+---
+
+## Disk Geometry: Simulating a HDD {.semantic-numbered}
+
+### The Disk Simulator
+
+`disk.py` er en simulator fra OSTEP som viser hvordan en forenklet HDD håndterer disk requests. Den modellerer diskens tracks, rotasjon, head movement og tiden det tar å lese en block.
+
+Simulatoren bruker følgende standardverdier:
+
+| Property | Value |
+|---|---|
+| **Tracks** | 3 |
+| **Blocks per Track** | 12 |
+| **Outer Track** | Blocks 0–11 |
+| **Middle Track** | Blocks 12–23 |
+| **Inner Track** | Blocks 24–35 |
+| **Rotation Time** | 360 time units |
+| **Transfer Time** | 30 time units per block |
+| **Seek Time** | 40 time units mellom nabotracks |
+| **Initial Head Position** | Outer track, halvveis gjennom block 6 |
+
+Simulatorens `time units` er ikke millisekunder. Det er relative tidsenheter som brukes til å undersøke hvordan de forskjellige delene av en disk access bidrar til total tid.
+
+En full rotasjon tar 360 time units. Siden hvert track inneholder 12 blocks, tar overføringen av én block:
+
+$$
+\frac{360}{12} = \boxed{30 \text{ time units}}
+$$
+
+En disk access består av:
+
+$$
+T_{\text{access}} = T_{\text{seek}} + T_{\text{rotation}} + T_{\text{transfer}}
+$$
+
+`Seek Time` er tiden head bruker på å flytte seg til riktig track. `Rotational Delay` er ventetiden fra head er klar til den ønskede blocken begynner å passere under head. `Transfer Time` er tiden selve dataoverføringen tar.
+
+**Platen fortsetter å rotere mens head flytter seg.** Dette må tas hensyn til når vi beregner rotational delay.
+
+### Exercise 1: Reading Block 18
+
+Vi skal bruke simulatoren til å lese block `18`.
+
+```bash
+cd ostep-homework/file-disks
+python3 disk.py -G -a 18
+```
+
+`-a 18` angir hvilken block som skal leses, mens `-G` åpner den grafiske simulatoren. I simulatoren kan du bruke `s` for å starte, `p` for pause og `q` for å avslutte.
+
+Block 18 ligger på **middle track**, mens head starter på **outer track**, halvveis gjennom block 6.
+
+```text
+Outer Track:    Blocks  0–11   ← Head starts at block 6
+Middle Track:   Blocks 12–23   ← Target: block 18
+Inner Track:    Blocks 24–35
+```
+
+Block 6 og block 18 ligger i samme vinkelposisjon, men på forskjellige tracks. Head må derfor flyttes ett track innover før den kan lese block 18.
+
+**Seek Time:** Head flyttes fra outer til middle track, som tar 40 time units.
+
+**Rotational Delay:** Ved start er platen allerede halvveis gjennom block 6. Siden én block dekker 30 grader, har begynnelsen av block 6 passert head med 15 grader.
+
+Dermed må platen rotere:
+
+$$
+360 - 15 = 345 \text{ time units}
+$$
+
+Men under seeken på 40 time units fortsetter platen å rotere. Når head kommer frem til middle track, gjenstår derfor:
+
+$$
+345 - 40 = \boxed{305 \text{ time units}}
+$$
+
+**Transfer Time:** Når block 18 begynner å passere under head, tar lesingen 30 time units.
+
+Totalt blir dette:
+
+| Operation | Time Units |
+|---|---:|
+| Seek Time | 40 |
+| Rotational Delay | 305 |
+| Transfer Time | 30 |
+| **Total Access Time** | **375** |
+
+$$
+T_{\text{access}} = 40 + 305 + 30 = \boxed{375}
+$$
+
+Dette kan kontrolleres uten GUI:
+
+```bash
+python3 disk.py -a 18 -c
+```
+
+`-c` ber simulatoren beregne og skrive ut tidene.
+
+**Det viktige er at seek og rotation skjer samtidig.** Vi må derfor beregne hvor mye rotasjon som gjenstår *etter* seeken, i stedet for å legge hele rotasjonstiden til seek time.
+
+I dette eksemplet er rotational delay betydelig større enn både seek og transfer time. Det viser hvorfor en HDD kan bruke mye tid på å vente selv om den bare trenger å flytte head ett track.
+
+---
+
+## Disk Scheduling: FIFO vs. SSTF {.semantic-numbered}
+
+Når flere disk requests venter, kan operativsystemet eller storage controlleren endre rekkefølgen de utføres i. Målet er å redusere tiden som brukes på head movement og rotational waiting.
+
+Vi undersøker to scheduling policies:
+
+| Policy | Hvordan velges neste request? |
+|---|---|
+| **FIFO (First In, First Out)** | Requests utføres i ankomstrekkefølge |
+| **SSTF (Shortest Seek Time First)** | Requesten med kortest seek distance fra nåværende head-posisjon velges først |
+
+### Exercise 2: Request Queue
+
+Vi bruker følgende request queue:
+
+```text
+Pending Requests: [0, 35, 18]
+
+Initial Head Position: Outer Track
+```
+
+Block 0 ligger på outer track, block 35 på inner track og block 18 på middle track.
+
+Ved `FIFO` utføres requests i den opprinnelige rekkefølgen:
+
+```text
+FIFO:
+
+Block 0 → Block 35 → Block 18
+
+Outer → Inner → Middle
+```
+
+Ved `SSTF` velges først requesten som ligger nærmest head sin nåværende track:
+
+```text
+SSTF:
+
+Block 0 → Block 18 → Block 35
+
+Outer → Middle → Inner
+```
+
+SSTF unngår dermed å flytte head helt inn til inner track og deretter tilbake til middle track.
+
+Kjør begge policyene:
+
+```bash
+python3 disk.py -a 0,35,18 -p FIFO -c
+python3 disk.py -a 0,35,18 -p SSTF -c
+```
+
+`-p` velger scheduling policy, mens `-c` viser beregningene.
+
+### Comparing I/O Times
+
+Simulatoren gir følgende resultater:
+
+| Time | FIFO | SSTF |
+|---|---:|---:|
+| **Seek Time** | 120 | 80 |
+| **Rotational Delay** | 525 | 355 |
+| **Transfer Time** | 90 | 90 |
+| **Total I/O Time** | **735** | **525** |
+
+Begge policyene leser tre blocks, så transfer time blir den samme:
+
+$$
+3 \times 30 = 90 \text{ time units}
+$$
+
+Forskjellen ligger i seek og rotational delay. FIFO må utføre mer head movement, mens SSTF velger en rekkefølge som reduserer den samlede seek distance.
+
+I dette eksemplet sparer SSTF:
+
+$$
+735 - 525 = \boxed{210 \text{ time units}}
+$$
+
+Legg merke til at SSTF bare reduserer seek time med 40 units. Resten av forbedringen skyldes at den nye rekkefølgen også gir mindre rotational waiting.
+
+**Disk scheduling påvirker altså mer enn bare seek time.** Når en request fullføres på et annet tidspunkt, har platen også en annen vinkelposisjon når neste request begynner.
+
+### Why SSTF Is Not Always Optimal
+
+SSTF prioriterer requests som ligger fysisk nær head. Dette kan forbedre performance, men kan også føre til `starvation`.
+
+Hvis det stadig kommer nye requests nær head sin nåværende posisjon, kan requests på fjerne tracks bli utsatt gjentatte ganger.
+
+SSTF tar heller ikke direkte hensyn til rotational delay når den velger neste request. En request med kort seek kan derfor ha lang rotational waiting.
+
+**Hovedpoenget i pensum er at disk requests kan omorganiseres for å forbedre I/O-performance**, men at kortest seek distance ikke alltid betyr kortest total access time.
+
+---
+
+## File Operations: Measuring System Calls in C {.semantic-numbered}
+
+I den andre delen av øvingen skal vi lage et C-program som utfører fire filoperasjoner og måler hvor lang tid hver operasjon tar.
+
+Programmet skal:
+
+1. Opprette en ny fil med `open()`.
+2. Skrive 100 KiB med `write()`.
+3. Synkronisere filens data med `fsync()`.
+4. Slette filnavnet med `unlink()`.
+
+Mellom synkroniseringen og slettingen lukker vi filen med `close()`.
+
+```text
+C Program
+    │
+    ├── open()    → Create file
+    │
+    ├── write()   → Write 100 KiB
+    │
+    ├── fsync()   → Flush file changes to storage
+    │
+    ├── close()   → Close file descriptor
+    │
+    └── unlink()  → Remove filename
+```
+
+Alle operasjonene involverer kernel, men de utfører forskjellige typer arbeid. Spesielt er det viktig å skille mellom **at kernel har mottatt dataene**, og **at dataene er lagret på persistent storage**.
+
+### Timing With `clock_gettime()`
+
+For å måle hvor lang tid en operasjon tar, kan vi bruke:
+
+```c
+clock_gettime(CLOCK_MONOTONIC, &time);
+```
+
+`CLOCK_MONOTONIC` gir en klokke som egner seg for å måle elapsed time, fordi den ikke hopper frem eller tilbake ved endringer i systemets wall clock.
+
+Vi måler tidspunktet rett før og etter operasjonen:
+
+```text
+clock_gettime() → START
+        │
+        ▼
+    System Call
+        │
+        ▼
+clock_gettime() → END
+        │
+        ▼
+Elapsed Time = END - START
+```
+
+Forelesningen viser også `gettimeofday()`, som kan brukes til tidsmålinger. `CLOCK_MONOTONIC` er imidlertid bedre egnet når vi ønsker å måle hvor lenge en operasjon varer.
+
+### Exercise 3: `fops.c`
+
+Følgende eksempel implementerer oppgaven fra øvingen. Programmet bruker filnavnet fra `argv[1]` og allokerer en buffer på `100 × 1024 bytes`, altså 100 KiB.
+
+```c
+#define _POSIX_C_SOURCE 200809L
+
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+#define DATA_SIZE (100 * 1024)
+
+static double now_ms(void) {
+    struct timespec t;
+
+    if (clock_gettime(CLOCK_MONOTONIC, &t) == -1) {
+        perror("clock_gettime");
+        exit(EXIT_FAILURE);
+    }
+
+    return t.tv_sec * 1000.0 + t.tv_nsec / 1000000.0;
+}
+
+int main(int argc, char *argv[]) {
+    if (argc != 2) {
+        fprintf(stderr, "Usage: %s <filename>\n", argv[0]);
+        return EXIT_FAILURE;
+    }
+
+    char *data = malloc(DATA_SIZE);
+    if (data == NULL) {
+        perror("malloc");
+        return EXIT_FAILURE;
+    }
+
+    memset(data, 'A', DATA_SIZE);
+
+    double start, create_ms, write_ms, sync_ms, delete_ms;
+
+    // 1. Create the file
+    start = now_ms();
+    int fd = open(argv[1], O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    create_ms = now_ms() - start;
+
+    if (fd == -1) {
+        perror("open");
+        free(data);
+        return EXIT_FAILURE;
+    }
+
+    // 2. Write 100 KiB
+    size_t written = 0;
+    start = now_ms();
+
+    while (written < DATA_SIZE) {
+        ssize_t n = write(fd, data + written, DATA_SIZE - written);
+
+        if (n == -1 && errno == EINTR)
+            continue;
+
+        if (n < 0) {
+            perror("write");
+            close(fd);
+            free(data);
+            return EXIT_FAILURE;
+        }
+
+        if (n == 0) {
+            fprintf(stderr, "write made no progress\n");
+            close(fd);
+            free(data);
+            return EXIT_FAILURE;
+        }
+
+        written += (size_t)n;
+    }
+
+    write_ms = now_ms() - start;
+
+    // 3. Flush the file
+    start = now_ms();
+    int result = fsync(fd);
+    sync_ms = now_ms() - start;
+
+    if (result == -1) {
+        perror("fsync");
+        close(fd);
+        free(data);
+        return EXIT_FAILURE;
+    }
+
+    if (close(fd) == -1) {
+        perror("close");
+        free(data);
+        return EXIT_FAILURE;
+    }
+
+    // 4. Delete the filename
+    start = now_ms();
+    result = unlink(argv[1]);
+    delete_ms = now_ms() - start;
+
+    if (result == -1) {
+        perror("unlink");
+        free(data);
+        return EXIT_FAILURE;
+    }
+
+    printf("Create: %.3f ms\n", create_ms);
+    printf("Write:  %.3f ms\n", write_ms);
+    printf("Fsync:  %.3f ms\n", sync_ms);
+    printf("Delete: %.3f ms\n", delete_ms);
+
+    free(data);
+    return EXIT_SUCCESS;
+}
+```
+
+### Understanding the Code
+
+`malloc(DATA_SIZE)` allokerer 100 KiB i processens heap. `memset()` fyller bufferen med data før de sendes til kernel gjennom `write()`.
+
+`open()` bruker følgende flags:
+
+| Flag | Betydning |
+|---|---|
+| `O_WRONLY` | Åpner filen for skriving |
+| `O_CREAT` | Oppretter filen hvis den ikke finnes |
+| `O_TRUNC` | Setter størrelsen til 0 hvis filen allerede finnes |
+| `0644` | Ønskede permissions ved opprettelse, før eventuell `umask` |
+
+`write()` returnerer antallet bytes som faktisk ble skrevet, eller `-1` ved feil. Det er ikke garantert at én `write()` skriver hele bufferen. Derfor bruker programmet en loop som fortsetter til alle 100 KiB er skrevet.
+
+`fsync(fd)` ber kernel om å gjøre de nødvendige data- og metadata-endringene for filen durable før funksjonen returnerer. `close(fd)` frigjør file descriptoren, mens `unlink()` fjerner filnavnet fra directory-en.
+
+**Merk:** `O_TRUNC` sletter eksisterende filinnhold. Bruk derfor et eget testfilnavn og ikke en fil du vil beholde.
+
+### Compile and Run
+
+Kompiler programmet med GCC:
+
+```bash
+gcc -std=c11 -Wall -Wextra -o fops fops.c
+```
+
+Kjør programmet:
+
+```bash
+./fops testfile
+```
+
+Et eksempel på output kan være:
+
+```text
+Create: 0.140 ms
+Write:  0.080 ms
+Fsync:  2.400 ms
+Delete: 0.090 ms
+```
+
+Dette er bare illustrative måleverdier. De faktiske tidene varierer med maskinen, filesystemet, cache-status og storage device.
+
+Etter kjøringen kan du kontrollere at filnavnet er fjernet:
+
+```bash
+ls testfile
+```
+
+Kommandoen skal normalt rapportere at filen ikke finnes, fordi programmet allerede har utført `unlink()`.
+
+---
+
+## Understanding File Operation Performance {.semantic-numbered}
+
+### Why `write()` Can Be Faster Than `fsync()`
+
+Når et program kaller:
+
+```c
+write(fd, data, DATA_SIZE);
+```
+
+kopierer kernel normalt dataene inn i sin `page cache` og markerer relevante sider som dirty. `write()` kan derfor returnere før dataene faktisk er skrevet til persistent storage.
+
+```text
+write()
+   │
+   ▼
+Kernel Page Cache
+   │
+   │ Dirty Pages
+   ▼
+write() Returns
+```
+
+Når programmet deretter kaller:
+
+```c
+fsync(fd);
+```
+
+må kernel sørge for at nødvendige endringer blir skrevet til storage og fullført før `fsync()` returnerer med suksess.
+
+```text
+fsync()
+   │
+   ▼
+Kernel Flushes Dirty Data
+   │
+   ▼
+Storage Device Completes Writes
+   │
+   ▼
+fsync() Returns
+```
+
+**Dette forklarer hvorfor `write()` ofte kan være raskere enn `fsync()`.** `write()` kan nøye seg med å overføre data til RAM, mens `fsync()` kan måtte vente på tregere storage I/O.
+
+Det er likevel ingen garanti for at `fsync()` alltid blir den tregeste operasjonen. Resultatet avhenger blant annet av caching, filesystemet, andre aktive I/O-requests og om storage device er en HDD eller SSD.
+
+### `fflush()` vs. `fsync()`
+
+Det er viktig å skille mellom `fflush()` og `fsync()`.
+
+| Function | Hva gjør den? |
+|---|---|
+| `fflush(FILE *stream)` | Tømmer C-bibliotekets output buffer |
+| `fsync(int fd)` | Ber kernel om å synkronisere filendringer med persistent storage |
+
+`fflush()` brukes med buffered I/O gjennom `FILE *`, for eksempel ved `fwrite()`. Den sørger for at dataene sendes videre fra C-bibliotekets buffer, men garanterer ikke at de har nådd persistent storage.
+
+I oppgaven bruker vi `write()` og en file descriptor. Derfor bruker vi `fsync(fd)` for å undersøke kostnaden ved durability.
+
+`close()` lukker den åpne file descriptoren, men er heller ikke en generell erstatning for `fsync()` når programmet trenger en durability-garanti.
+
+### What Does `unlink()` Actually Delete?
+
+`unlink(path)` fjerner **en directory entry**, altså et filename som refererer til en fil.
+
+Hvis filen har flere hard links, kan den fortsatt finnes gjennom andre filenames. Hvis en process fortsatt har filen åpen, kan den også fortsette å bruke filen gjennom sin file descriptor, selv om det siste navnet er fjernet.
+
+```text
+Before unlink():
+
+"testfile" ──► File Data ◄── Open FD
+
+
+After unlink():
+
+              File Data ◄── Open FD
+```
+
+Når den siste hard linken er fjernet og ingen åpne referanser gjenstår, kan filesystemet frigjøre data blocks og metadata.
+
+I vårt program lukker vi filen før `unlink()`. Dermed kan filesystemet frigjøre ressursene når filnavnet fjernes, forutsatt at det ikke finnes andre referanser til filen.
+
+---
+
+## Observing System Calls With `strace` {.semantic-numbered}
+
+På Linux kan vi bruke `strace` for å undersøke hvilke system calls programmet faktisk utfører.
+
+```bash
+strace -e trace=openat,write,fsync,close,unlink ./fops testfile
+```
+
+`strace` viser system calls som processen utfører og hvilke verdier de returnerer.
+
+Eksempelvis kan vi se at:
+
+- `open()` fra C-biblioteket utføres som `openat()` i Linux.
+- `write()` returnerer antallet bytes som ble skrevet.
+- `fsync()` returnerer `0` ved suksess.
+- `close()` frigjør den aktuelle file descriptoren.
+- `unlink()` fjerner filnavnet.
+
+Det kan også vises andre system calls som kommer fra C-biblioteket og oppstarten av programmet.
+
+`strace` gjør det mulig å observere skillet mellom **C-programmets funksjonskall og det faktiske arbeidet kernel utfører**.
+
+---
+
+## Interpreting the Practical Results {.semantic-numbered}
+
+De to øvingsoppgavene viser forskjellige sider ved storage performance.
+
+**Disk Simulator:** HDD-en bruker tid på seek, rotational delay og transfer. Request order påvirker hvor head må flyttes og hvor mye rotasjon som gjenstår før neste block kan leses. Scheduling kan derfor forbedre performance uten at selve disken blir raskere.
+
+**C File Operations:** Et program kan levere data til kernel gjennom `write()` uten at dataene umiddelbart blir durable. Kernel bruker caching og buffering for å redusere ventetiden, mens `fsync()` brukes når programmet trenger å synkronisere endringene med persistent storage.
+
+| Practical | Hva undersøker vi? | Viktigste sammenheng |
+|---|---|---|
+| **Disk Geometry** | Seek, rotation og transfer | Fysisk plassering påvirker access time |
+| **Disk Scheduling** | FIFO vs. SSTF | Request order påvirker total I/O time |
+| **File Operations** | `open()`, `write()`, `fsync()`, `unlink()` | Kernel administrerer filer gjennom system calls |
+| **Timing** | `clock_gettime()` | Målt tid avhenger av cache, filesystem og storage |
+| **`strace`** | Observere system calls | Skiller programmets API fra kernel-operasjoner |
+
+**Sammenhengen er at filesystemet gir programmer et enkelt interface for persistent storage, mens kernel bruker caching, I/O scheduling og device drivers for å håndtere begrensningene i den fysiske lagringsenheten.** Den målte tiden for en filoperasjon avhenger derfor ikke bare av C-funksjonen som kalles, men også av hvor mye arbeid kernel og storage hardware faktisk må utføre.

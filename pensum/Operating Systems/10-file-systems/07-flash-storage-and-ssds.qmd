@@ -1,0 +1,199 @@
+---
+title: "Flash Storage and SSDs"
+toc-depth: 3
+---
+
+## Why an SSD Works Differently from a HDD {.semantic-numbered}
+
+En `Solid-State Drive (SSD)` lagrer data i **non-volatile flash memory**, uten roterende plater eller bevegelige lesehoder. Dermed slipper en SSD `seek time` og `rotational latency`, noe som særlig forbedrer random reads. Men flash kan ikke overskrives på samme måte som RAM: data programmeres i små enheter og slettes i større enheter.
+
+Vanlige SSD-er bruker **NAND flash**, som gir høy lagringstetthet. `NOR flash` brukes blant annet til firmware, men har en annen organisering og er ikke hovedtypen i vanlige SSD-er. Flash cells holder på elektrisk ladning uten strøm. `SLC` lagrer én bit per cell, mens `MLC` og beslektede teknologier lagrer flere bits ved å skille mellom flere ladningsnivåer. Flere bits per cell gir høyere tetthet, men kan også gjøre det vanskeligere å opprettholde hastighet og endurance.
+
+### Pages and Erase Blocks
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+`Page` — Den grunnleggende enheten NAND flash normalt leser og programmerer.
+:::
+
+`Erase Block` — En større samling pages som må **slettes samlet** før de kan programmeres på nytt.
+
+```text
+Erase block (illustrativt: 512 KiB)
+┌────────┬────────┬────────┬──────┬──────────┐
+│ Page 0 │ Page 1 │ Page 2 │ ...  │ Page 127 │
+└────────┴────────┴────────┴──────┴──────────┘
+     4 KiB per page i dette eksemplet
+```
+
+| Operasjon | Typisk enhet | Hva gjør den? |
+|---|---|---|
+| **Read** | Page | Leser lagrede bits |
+| **Program/write** | Page | Programmerer en klargjort page |
+| **Erase** | Hele erase blocken | Gjør alle tilhørende pages klare for ny bruk |
+
+Disse enhetene er **interne NAND-strukturer**, ikke nødvendigvis like store som de logical blocks operativsystemet bruker. En vanlig liten update kan ikke bare overskrive en brukt physical page. Å slette en hel erase block for hver slik update ville vært kostbart: erase kan ta millisekunder, mens en page read eller write i den forenklede NAND-modellen kan ta titalls mikrosekunder. Dette er illustrerende størrelsesordener, ikke faste tall for moderne SSD-er.
+
+Hvorfor kan ikke controlleren bare overskrive den gamle pagen? NAND flash må først være i en **erased state** før den kan programmeres på vanlig måte. I en forenklet bitmodell stiller en erase alle bits til `1`, mens programmering kan endre de aktuelle bitene mot `0`. En brukt page kan derfor ikke endres fritt tilbake fra `0` til `1` uten en erase av hele blocken. **Det er dette som gjør en liten in-place update dyr**, ikke at SSD-en er treg til å finne adressen.
+
+---
+
+## Flash Translation Layer (FTL) {.semantic-numbered}
+
+SSD-en eksponerer et vanlig **logical block interface** til operativsystemet. Inne i controlleren håndterer `Flash Translation Layer (FTL)` oversettelsen fra logical addresses til physical flash pages.
+
+```text
+Kernel: write logical block 42
+              │
+              ▼
+         FTL mapping
+              │
+              ▼
+      Ledig physical page
+              │
+              ▼
+        NAND programming
+```
+
+### Write Remapping
+
+Anta at logical block 42 opprinnelig ligger på physical page 7. Når kernel skriver en ny versjon, kan FTL bruke en annen allerede slettet page, for eksempel 28:
+
+```text
+Før:   LBA 42 ──► Physical page 7  [OLD]
+
+Etter: LBA 42 ──► Physical page 28 [NEW]
+                   Physical page 7  [INVALID]
+```
+
+Controlleren programmerer den nye pagen og oppdaterer mappingen slik at senere reads av LBA 42 finner nyeste versjon. Den gamle pagen kan markeres `invalid` og gjenvinnes senere. På denne måten trenger ikke SSD-en utføre en erase for hver liten logical write.
+
+FTL-remapping ligner idéen bak Copy-on-Write, men skjer **under** filesystemet og gjelder oversettelsen til physical flash. Et Copy-on-Write filesystem bruker samme grunnidé på et annet nivå.
+
+---
+
+## Garbage Collection and Write Amplification {.semantic-numbered}
+
+Etter flere oppdateringer kan én erase block inneholde både **valid** og **invalid** pages. De invalid pages kan ikke gjenbrukes før hele erase blocken slettes. Men gyldige data i samme erase block må bevares.
+
+[Garbage Collection (GC)]{.term} — Controlleren kopierer gyldige pages til et annet område, oppdaterer FTL-mappingene og sletter den gamle erase blocken.
+
+```text
+Før GC:    [ VALID A ][ INVALID ][ VALID C ][ INVALID ]
+                    │             │
+                    └──────┬──────┘
+                           ▼
+Flytt:                [ A ][ C ][ FREE ][ FREE ]
+                           │
+                           ▼
+              Slett gammel erase block
+```
+
+Garbage collection gjør plass til nye writes, men krever ekstra interne reads, writes og erase operations. Hvis SSD-en er nesten full, finnes det gjerne færre helt ledige blocks, og controlleren kan måtte kopiere mer gyldig data for å frigjøre plass. Det kan redusere write performance.
+
+`Write Amplification` — At SSD-en fysisk skriver mer data enn operativsystemet ba om, for eksempel fordi garbage collection må kopiere fortsatt gyldige pages.
+
+$$
+\text{Write Amplification Factor} =
+\frac{\text{Physical bytes written}}{\text{Host bytes written}}
+$$
+
+Hvis kernel skriver 4 KiB og controlleren samtidig flytter 12 KiB, blir fysisk skrevet mengde 16 KiB. Da er `WAF = 16/4 = 4`. Dette gir både ekstra arbeid og økt slitasje.
+
+### Why Remapping Is Cheaper: One Calculation
+
+Et eksempel fra NAND-modellen viser forskjellen. Anta 4 KiB pages, 512 KiB per erase block (128 pages), 50 µs per page read/write og 3 ms per erase. Hvis hver oppdatering krevde å lese og skrive tilbake alle 128 pages, ville kostnaden i en naiv modell bli:
+
+$$
+128(50+50)\,\mu s + 3000\,\mu s = 15.8\,ms
+$$
+
+Hvis FTL i stedet skriver til en allerede slettet page og **fordeler én erase over 128 nye page writes**, blir en idealisert gjennomsnittskostnad:
+
+$$
+50\,\mu s + \frac{3000\,\mu s}{128} \approx 73.4\,\mu s
+$$
+
+Dette er ikke et generelt ytelsestall for SSD-er. Beregningen isolerer fordelen ved remapping; faktisk garbage collection kan også kreve ekstra flytting av gyldige pages. Den samme mekanismen forklarer hvorfor write amplification oppstår.
+
+### TRIM / Discard
+
+Når filesystemet sletter en fil, markerer det de logiske blocks som ledige. SSD-en vet likevel ikke automatisk at dataene bak disse blockene ikke lenger trengs.
+
+`TRIM` eller `discard` lar filesystemet informere SSD-en om hvilke logical blocks som ikke brukes lenger. Da kan controlleren unngå å kopiere disse dataene under fremtidig garbage collection.
+
+```text
+unlink() / free file blocks
+             │
+             ▼
+File system knows logical blocks are free
+             │ TRIM / discard
+             ▼
+SSD can treat corresponding data as unnecessary
+```
+
+TRIM betyr **ikke** at bytes nødvendigvis slettes fysisk med en gang. Det er heller ikke en garanti om sikker sletting.
+
+---
+
+## Wear Leveling and Reliability {.semantic-numbered}
+
+Flash cells tåler bare et begrenset antall `Program/Erase (P/E) cycles`. Hvis den samme physical erase blocken brukes til alle writes, kan den slites ut lenge før resten av enheten.
+
+`Wear Leveling` — FTL fordeler writes og erase operations mellom forskjellige physical blocks. Den samme **logical address** kan derfor over tid peke til flere forskjellige physical pages. Dette forlenger levetiden ved å unngå at noen få områder blir utslitt raskere enn andre.
+
+SSD-en kan i tillegg bruke:
+
+| Mekanisme | Formål |
+|---|---|
+| **ECC** | Oppdage og rette mange bitfeil |
+| **Bad-block management** | Slutte å bruke defekte eller utslitte blocks |
+| **Spare blocks / overprovisioning** | Gi ekstra plass til remapping, GC og erstatning av defekte blocks |
+| **Read-disturb handling** | Håndtere feil som kan oppstå etter svært mange reads |
+
+`Overprovisioning` betyr at SSD-en har mer fysisk plass enn den eksponerer som vanlig logical storage. Dette gir FTL spillerom til å flytte data og utføre garbage collection selv når volumet begynner å fylles.
+
+Flash memory er non-volatile, men en SSD-controller kan fortsatt buffer writes i volatile RAM. **Power-loss protection** på noen enheter bruker ekstra energi til å fullføre nødvendige writes ved strømbrudd. Andre enheter har ikke en slik garanti. Derfor må vi fortsatt skille mellom en fullført vanlig `write()` og durable data.
+
+En gjentatt logical write sliter ikke nødvendigvis ut den samme fysiske pagen: FTL kan flytte mappingen til et nytt område. Hvis den likevel alltid gjenbrukte én erase block, ville akkurat denne blocken bli utslitt raskt. **Wear leveling fordeler derfor erase-belastningen mellom fysiske blocks**, mens spare blocks og ECC hjelper controlleren å håndtere områder som blir upålitelige.
+
+---
+
+## Performance: Random vs. Sequential I/O {.semantic-numbered}
+
+Fordi SSD-en ikke trenger mekanisk posisjonering, er random reads normalt langt raskere enn på HDD. Ved random writes må FTL imidlertid finne ledig plass, oppdatere mappings og senere utføre garbage collection. **Random reads og random writes kan derfor ha svært forskjellig throughput også på samme SSD.**
+
+| Workload | HDD | SSD |
+|---|---|---|
+| Small random reads | Kan domineres av seek/rotation | Ingen mekanisk posisjonering |
+| Large sequential reads | Godt egnet ved contiguous data | God throughput, også uten mekanisk seek |
+| Random writes | Mekanisk posisjonering | Remapping og eventuell GC |
+| Mange samtidige requests | Controller og mekanikk begrenser | Flere flash chips/channels kan arbeide parallelt |
+
+Noen SSD-er har flere interne flash channels og kan håndtere flere requests samtidig. Derfor kan **concurrent I/O** gi høyere samlet throughput enn én og én request. Dette er forskjellig fra at latency til én isolert request nødvendigvis blir lavere.
+
+Historiske ytelsestall for bestemte SSD-modeller er mindre viktige enn mekanismen: **Flash gjør random reads raske, men writes krever administrasjon av pages, erase blocks og slitasje.**
+
+---
+
+## What Happens During a Physical SSD Write? {.semantic-numbered}
+
+```text
+Program: write(fd, data, size)
+           │
+Kernel cache (kan først markeres dirty)
+           │ fysisk request ved behov
+Block I/O layer → SSD driver
+           │
+SSD controller / FTL
+           ├── finn ledig physical page
+           ├── programmer nye data
+           ├── oppdater mapping
+           └── marker gammel page invalid
+                       │
+                       ▼
+              garbage collection senere
+```
+
+Ved en read slår FTL opp hvor logical blocken ligger, controlleren leser riktig flash page, og data overføres til RAM. Ved en write må FTL også håndtere den fysiske plassen som brukes.
+
+**Filesystemet arbeider med logical blocks, mens FTL skjuler hvordan NAND flash faktisk er plassert og gjenbrukes.** Det er denne mekanismen som gjør at vanlige `read()` og `write()` kan brukes med både SSD og HDD, til tross for store forskjeller i hardware.

@@ -1,0 +1,395 @@
+---
+title: "Booting the Kernel"
+---
+
+## Booting the Kernel {.semantic-numbered}
+
+Når computeren slås på finnes det ennå ingen running operating system.
+
+```text
+No Kernel
+No Processes
+No System Calls
+No Interrupt Handlers
+```
+
+Men CPU-en må likevel begynne å execute instructions.
+
+Spørsmålet blir derfor:
+
+> **Hvordan går systemet fra Power On til en running kernel og den første user process?**
+
+Den grunnleggende boot-flowen er:
+
+```text
+Power On
+   ↓
+Boot ROM / BIOS
+   ↓
+Bootloader
+   ↓
+Kernel Image
+   ↓
+Kernel Initialization
+   ↓
+First User Process
+```
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+[Booting]{.term} — Prosessen hvor systemet gradvis laster og starter operating system kernel etter at maskinen slås på.
+:::
+
+---
+
+## The Boot Problem {.semantic-numbered}
+
+CPU-en trenger instructions med én gang maskinen starter.
+
+Men operating system ligger vanligvis på persistent storage:
+
+```text
+SSD / Disk
+```
+
+og kernel er ennå ikke lastet inn i memory.
+
+Vi får derfor et problem:
+
+```text
+CPU needs instructions
+        ↓
+Kernel is not running
+        ↓
+Who loads the kernel?
+```
+
+Vi trenger en liten amount startup code som allerede er tilgjengelig når CPU-en starter.
+
+Dette er rollen til `Boot ROM`.
+
+---
+
+## Boot ROM / BIOS {.semantic-numbered}
+
+`Boot ROM` — Non-volatile memory som inneholder de første instructions CPU-en kan execute etter power-on.
+
+På tradisjonelle x86-PC-er beskriver boka dette gjennom `BIOS`.
+
+Konseptuelt:
+
+```text
+Power On
+   ↓
+CPU starts at predefined address
+   ↓
+Boot ROM / BIOS
+```
+
+CPU-en vet altså på forhånd hvor den første startup instructionen finnes.
+
+Boot ROM trenger ikke inneholde hele operating system.
+
+Den trenger bare nok code til å starte neste steg i boot-processen.
+
+---
+
+### Why Not Store the Whole Kernel in ROM?
+
+Det kunne virke enklere å plassere hele kernel direkte i ROM:
+
+```text
+Power On
+   ↓
+Kernel in ROM
+   ↓
+Run Kernel
+```
+
+Problemet er at operating systems må kunne oppdateres.
+
+```text
+Bug Fixes
+Security Updates
+New Hardware Support
+Kernel Changes
+```
+
+Hvis hele kernel lå permanent i ROM ville den være vanskeligere å replace eller update.
+
+Derfor brukes i stedet en liten boot chain:
+
+```text
+Small Fixed Startup Code
+        ↓
+loads replaceable software
+        ↓
+Operating System Kernel
+```
+
+Dette gjør kernel enklere å oppdatere uten å endre den grunnleggende startup mechanismen.
+
+---
+
+## The Bootloader {.semantic-numbered}
+
+Boot ROM / BIOS starter ikke nødvendigvis kernel direkte.
+
+I stedet lastes et lite program kalt en `Bootloader`.
+
+`Bootloader` — Et lite program som finner operating system kernel, laster kernel image inn i memory og overfører control til den.
+
+Konseptuelt:
+
+```text
+BIOS
+ ↓
+load Bootloader
+ ↓
+Bootloader executes
+```
+
+Bootloader ligger på persistent storage.
+
+BIOS leser bootloader-code inn i memory og hopper deretter til bootloaderens entry point.
+
+---
+
+### Loading the Kernel
+
+Når bootloader kjører kan den gjøre mer komplekst arbeid enn den lille ROM-code-en.
+
+Hovedoppgaven er:
+
+```text
+Bootloader
+    ↓
+locate Kernel Image
+    ↓
+load Kernel into Memory
+    ↓
+find Kernel Entry Point
+    ↓
+jump to Kernel
+```
+
+Vi får dermed:
+
+```text
+Boot ROM / BIOS
+        ↓
+Bootloader
+        ↓
+Kernel Image
+        ↓
+Kernel Entry Point
+```
+
+Et viktig skille er:
+
+```text
+Kernel Image
+→ kernel stored on disk
+
+Running Kernel
+→ kernel instructions executing on CPU
+```
+
+Bootloaderen gjør overgangen mellom disse.
+
+---
+
+### Integrity Checking
+
+Boot chainen må også kunne beskytte seg mot corrupted eller modified code.
+
+Hvis en attacker får kontroll over bootloaderen:
+
+```text
+Modified Bootloader
+        ↓
+runs before Kernel
+        ↓
+can influence everything loaded afterwards
+```
+
+Boka beskriver derfor at boot stages kan kontrollere integriteten til neste stage, for eksempel gjennom en `cryptographic signature`.
+
+Konseptuelt:
+
+```text
+Next Boot Stage
+      ↓
+Verify
+      ↓
+valid?
+├── yes → execute
+└── no  → reject
+```
+
+Hovedpoenget er ikke cryptography-algoritmen, men at systemet kan kontrollere software **før den får execution control**.
+
+---
+
+## Starting the Kernel {.semantic-numbered}
+
+Bootloaderen har nå lastet kernel image inn i memory.
+
+Neste steg:
+
+```text
+Bootloader
+    ↓
+jump to Kernel Entry Point
+    ↓
+Kernel begins execution
+```
+
+På dette tidspunktet kjører kernel code, men operating system er fortsatt ikke fullstendig initialized.
+
+Kernel må først sette opp de structures og mechanisms resten av systemet trenger.
+
+---
+
+### Kernel Initialization
+
+Kernel initialiserer sine interne datastrukturer og hardware mechanisms.
+
+Konseptuelt:
+
+```text
+Kernel Starts
+    ↓
+Initialize Kernel Structures
+    ↓
+Initialize Protection Mechanisms
+    ↓
+Initialize Event Handling
+    ↓
+System becomes operational
+```
+
+Boka trekker blant annet frem initialization av `Interrupt Vector Table`.
+
+```text
+Kernel
+   ↓
+initialize Interrupt Vector Table
+   ↓
+Interrupt / Exception / System Call
+handlers become available
+```
+
+Dette kobler direkte tilbake til det vi tidligere har lært:
+
+```text
+Dual-Mode Operation
+        ↓
+Mode Transfers
+        ↓
+Safe Mode Transfer
+        ↓
+Interrupt Vector Table
+        ↓
+System Calls
+```
+
+Disse mechanisms må være satt opp før normal application execution kan begynne.
+
+---
+
+## Starting the First Process {.semantic-numbered}
+
+Når kernel er initialized må systemet komme videre fra:
+
+```text
+Kernel only
+```
+
+til:
+
+```text
+Kernel
++
+User Processes
+```
+
+Kernel starter derfor den første user process.
+
+Konseptuelt:
+
+```text
+Kernel
+   ↓
+load first user program
+   ↓
+create process environment
+   ↓
+prepare initial CPU state
+   ↓
+enter User Mode
+```
+
+Her trenger vi ikke en ny mechanism.
+
+Kernel kan bruke det vi allerede lærte i `Starting a New Process`:
+
+```text
+Executable
+    ↓
+Create PCB
+    ↓
+Create Address Space
+    ↓
+Create User + Kernel Stack
+    ↓
+Prepare Initial CPU State
+    ↓
+Return to User Mode
+```
+
+Dermed går systemet fra booting til vanlig operating system execution.
+
+---
+
+## From Boot to Normal Execution {.semantic-numbered}
+
+Når den første user process kjører har vi gått gjennom hele startup chainen:
+
+```text
+POWER ON
+   ↓
+Boot ROM / BIOS
+   ↓
+Bootloader
+   ↓
+Load Kernel Image
+   ↓
+Jump to Kernel
+   ↓
+Kernel Initialization
+   ↓
+Initialize Interrupt Vector Table
+   ↓
+Start First User Process
+   ↓
+USER MODE
+```
+
+Fra dette tidspunktet kan operating system begynne normal execution:
+
+```text
+User Processes
+      ↕
+Operating System Kernel
+      ↕
+Hardware
+```
+
+---
+
+## Complete Boot Model {.semantic-numbered}
+
+Hele boot-processen kan oppsummeres:
+
+![Safe Mode Transfer](images/Booting.png){#fig-process-abstraction width=100% fig-align="center"} 
+

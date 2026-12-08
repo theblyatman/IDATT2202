@@ -1,0 +1,576 @@
+
+---
+title: "File System Implementation"
+toc-depth: 3
+---
+
+## From File Names to Storage Blocks {.semantic-numbered}
+
+Et program bruker vanligvis et **filename** og en **file offset** for å angi hvilke data det vil lese eller skrive. Men en HDD eller SSD kjenner ikke filnavn eller hvilken byte som er nummer 9000 i en bestemt fil. Lagringsenheten håndterer blocks med numeriske adresser. **Filesystemet må derfor oversette mellom den logiske filen programmet ser, og storage blocks som faktisk inneholder dataene.**
+
+::: {.callout-note .semantic-definition title="Definisjon"}
+[File System Implementation]{.term} — De interne datastrukturene og mekanismene som gjør at filesystemet kan **finne, plassere og administrere file data og metadata på persistent storage**.
+:::
+
+Denne oversettelsen skjer i to hovedtrinn. Først brukes en `directory` til å finne hvilken fil navnet refererer til. Deretter brukes filens `index structure` til å finne hvilken storage block som inneholder dataene ved ønsket offset.
+
+```text
+    Filename + File Offset
+               │
+               ▼
+        Directory Lookup
+       filename → file number
+               │
+               ▼
+       File Number + Offset
+               │
+               ▼
+       File Index Structure
+               │
+               ▼
+          Storage Block
+               │
+               ▼
+            File Data
+```
+
+Dette er hovedmodellen for resten av filesystem-kapitlene. **Directory lookup finner filen, mens index structure finner den riktige delen av filinnholdet.** I tillegg trenger filesystemet en oversikt over ledige blocks og regler for hvor nye data bør plasseres.
+
+Modellen er generell. Et inode-basert filesystem bruker for eksempel et `inumber` som file number, mens FAT bruker en annen organisering. Uansett må filesystemet kunne koble et navn og en offset til riktig lagrede data.
+
+### Logical File Blocks vs. Storage Blocks
+
+En vanlig fil kan behandles som en logisk sekvens av bytes. Hver byte har en offset fra starten av filen, men filens bytes trenger ikke ligge sammenhengende på storage. Filesystemet deler derfor dataene inn i større enheter som kalles `file blocks`.
+
+`Logical File Block` — En block identifisert gjennom sin posisjon **i filen**, der block 0 inneholder de første bytene, block 1 de neste og så videre.
+
+`Storage Block` — En block identifisert gjennom en adresse **på lagringsenheten eller innenfor filesystemets storage-område**. Den forteller hvor filens data er plassert.
+
+Anta at filesystemet bruker blocks på `4096 bytes`, og programmet ønsker å lese fra offset `9000` i `notes.txt`.
+
+```text
+File: notes.txt
+
+Logical Block 0:  Bytes     0–4095
+Logical Block 1:  Bytes  4096–8191
+Logical Block 2:  Bytes  8192–12287  ← Offset 9000
+```
+
+Filesystemet kan beregne hvilken logical file block som inneholder offseten:
+
+$$
+\text{Logical Block} =
+\left\lfloor \frac{\text{File Offset}}{\text{Block Size}} \right\rfloor
+$$
+
+$$
+\left\lfloor \frac{9000}{4096} \right\rfloor = 2
+$$
+
+Offseten innenfor denne blocken blir:
+
+$$
+9000 - (2 \times 4096) = 808
+$$
+
+Programmet trenger altså data fra **logical file block 2, med start 808 bytes inn i blocken**. Filesystemet bruker filens index structure til å finne hvor denne blocken ligger på storage.
+
+```text
+Logical File Blocks:
+
+Block 0       Block 1       Block 2
+   │             │             │
+   ▼             ▼             ▼
+Storage 120   Storage 121   Storage 170
+                                │
+                                ▼
+                        Byte offset 808
+```
+
+Det er ikke noe krav om at logical file block 2 skal ligge rett etter block 1 på storage. Den kan for eksempel ligge på storage block `170`, selv om de to første ligger på `120` og `121`.
+
+Det er også viktig å skille en storage block-adresse fra den faktiske fysiske plasseringen i hardware. På en SSD kan controlleren oversette den logiske adressen til en annen fysisk flash page gjennom FTL.
+
+**File offset beskriver hvor dataene ligger i filen, mens index structure gjør det mulig å finne hvor dataene er lagret.**
+
+---
+
+## The Three Main File System Structures {.semantic-numbered}
+
+For å oversette fra filenames til storage blocks og samtidig administrere ledig plass, trenger filesystemet tre sentrale datastrukturer:
+
+1. `Directories` — Finner filen gjennom navnet.
+2. `File Index Structures` — Finner filens data blocks.
+3. `Free-Space Maps` — Finner ledige blocks når nye data skal lagres.
+
+Disse strukturene må også kunne lagres persistent. Kernel kan cache dem i RAM for bedre performance, men filesystemet må kunne finne og gjenopprette sin organisering etter en omstart.
+
+### Directories: Finding the File
+
+`Directory` — En struktur som kobler et **filename til en file identifier**, ofte kalt `file number`. I mange filesystems lagres directories som spesielle filer som inneholder directory entries.
+
+Anta at en directory inneholder:
+
+```text
+Directory: /home/student/
+
+Filename          File Number
+-----------------------------
+notes.txt               42
+report.pdf              57
+projects                91
+```
+
+Når et program åpner `notes.txt` gjennom denne directory-en, finner filesystemet entryen med navnet og får `file number 42`. Dette nummeret brukes videre for å finne filens metadata og data.
+
+Det er viktig at **filename og file number ikke er det samme**. Filename er navnet programmet bruker, mens file number identifiserer filen internt. Derfor kan flere navn i enkelte filesystems referere til samme underliggende fil.
+
+Directories kan også inneholde navn på andre directories. Dette gjør det mulig å følge en path som `/home/student/notes.txt` gjennom flere oppslag.
+
+Den detaljerte implementasjonen av directory entries, hierarchical lookup, hard links, hashing og B-trees gjennomgås i `09-directory-implementation.qmd`.
+
+### File Index Structures: Finding the Data
+
+Når filesystemet har identifisert filen, trenger det en måte å finne de forskjellige data blocks som tilhører den.
+
+[File Index Structure]{.term} — En persistent datastruktur som **kobler logical file blocks eller file offsets til storage blocks**.
+
+En index structure kan for eksempel være en linked list, et sett med pointers eller et tre. Den må gjøre det mulig å finne filens data selv om blocks ligger spredt på lagringsenheten.
+
+```text
+                 File 42
+                    │
+                    ▼
+             Index Structure
+                    │
+       ┌────────────┼────────────┐
+       ▼            ▼            ▼
+ Logical Block 0  Block 1       Block 2
+       │            │            │
+       ▼            ▼            ▼
+ Storage 120     Storage 121   Storage 170
+```
+
+Når programmet ønsker logical file block 2, må filesystemet bruke index structure til å finne storage block 170.
+
+**Hvordan index structure er organisert, påvirker hvor effektivt filesystemet kan utføre random access.** Hvis strukturen er en linked list, kan den måtte følge mange pointers for å finne en block langt ute i filen. Hvis strukturen er et tre, kan den finne riktig block gjennom et mindre antall oppslag.
+
+En index structure må også kunne håndtere at filer vokser eller krymper. Når en fil får en ny data block, må filesystemet oppdatere strukturen slik at den nye blocken kan finnes ved senere reads.
+
+Filens `metadata` inneholder informasjon som størrelse, permissions og det som trengs for å finne data blocks. I FFS er mye av dette samlet i en inode, mens FAT og NTFS organiserer metadata på andre måter.
+
+### Free-Space Maps: Finding Available Blocks
+
+Når et program oppretter en fil eller utvider en eksisterende fil, må filesystemet finne ledige storage blocks.
+
+`Free-Space Map` — En datastruktur som **holder oversikt over hvilke storage blocks som er ledige, og hvilke som allerede er i bruk**.
+
+En vanlig implementasjon er en `bitmap`, der hvert bit representerer én storage block. I eksemplet nedenfor bruker vi `1` for en block i bruk og `0` for en ledig block.
+
+```text
+Storage Block:   0  1  2  3  4  5  6  7
+Free Bitmap:     1  1  0  1  1  0  0  1
+                       ▲        ▲  ▲
+                      Free     Free
+```
+
+Hvis filesystemet trenger en ny block, kan det søke gjennom free-space map og finne en ledig plass. Når blocken blir allokert, oppdaterer filesystemet oversikten slik at den ikke blir tildelt en annen fil.
+
+```text
+Before Allocation:
+
+Block 5 = FREE (0)
+       │
+       ▼
+Allocate Block 5
+       │
+       ▼
+After Allocation:
+
+Block 5 = IN USE (1)
+```
+
+Når blocks ikke lenger tilhører noen fil eller annen nødvendig metadata, kan de frigjøres og markeres som ledige igjen.
+
+Free-space maps trenger ikke alltid være bitmaps. FAT bruker for eksempel sin File Allocation Table til å holde oversikt over både block chains og ledige blocks. FFS og NTFS bruker bitmap-baserte løsninger.
+
+**Free-space map forteller filesystemet hvilke blocks det kan bruke, men ikke nødvendigvis hvilke blocks det bør velge.** Det siste avgjøres av en `allocation policy`, som også kan ta hensyn til hvor eksisterende data ligger.
+
+---
+
+## Block Allocation and Storage Efficiency {.semantic-numbered}
+
+Filesystemet må bestemme hvor store dataenheter det skal administrere, hvordan det finner ledig plass, og hvordan nye blocks skal fordeles mellom filer. Disse valgene påvirker både storage efficiency og performance.
+
+### Sectors, Blocks and Extents
+
+En storage device eksponerer normalt logiske sectors eller blocks. Et filesystem kan gruppere flere slike enheter i én større `filesystem block`.
+
+For eksempel kan en disk eksponere sectors på `512 bytes`, mens filesystemet bruker blocks på `4096 bytes`.
+
+```text
+One File System Block (4096 bytes)
+
+┌──────┬──────┬──────┬──────┬──────┬──────┬──────┬──────┐
+│ 512B │ 512B │ 512B │ 512B │ 512B │ 512B │ 512B │ 512B │
+└──────┴──────┴──────┴──────┴──────┴──────┴──────┴──────┘
+
+                  8 logical sectors
+```
+
+Dette gjør at filesystemet kan administrere færre, større enheter i stedet for å holde oversikt over hver enkelt sector.
+
+`Allocation Granularity` — Størrelsen på enhetene filesystemet allokerer og administrerer for file data. I FAT og klassisk FFS brukes hovedsakelig blocks, mens NTFS kan beskrive flere sammenhengende blocks gjennom en `extent`.
+
+`Extent` — En sammenhengende rekke storage blocks som kan beskrives med en startadresse og en lengde.
+
+```text
+Individual Block Pointers:
+
+[ 20 ][ 21 ][ 22 ][ 23 ]
+
+
+One Extent:
+
+Start = 20
+Length = 4 blocks
+```
+
+Med én extent trenger filesystemet ikke lagre fire separate block pointers for denne sammenhengende datamengden. Det kan redusere metadata overhead, spesielt for store filer med mange contiguous blocks.
+
+FAT og NTFS bruker også betegnelsen `cluster` for en filesystem allocation unit. I disse notatene bruker vi hovedsakelig `block` for å holde terminologien konsekvent.
+
+### Block Size and Internal Fragmentation
+
+Størrelsen på filesystem blocks påvirker hvor effektivt lagringsplassen brukes.
+
+Anta at en fil inneholder `100 bytes`, mens filesystemet bruker blocks på `4096 bytes`. I et enkelt block-basert filesystem må filen reservere én hel data block, selv om den bare bruker en liten del.
+
+```text
+One 4096-byte Block
+
+┌──────────────┬──────────────────────────────┐
+│ 100 B data   │       3996 B unused         │
+└──────────────┴──────────────────────────────┘
+```
+
+Dette kalles `Internal Fragmentation` — ubrukt plass **innenfor en allerede allokert block**.
+
+Større blocks kan redusere antallet blocks filesystemet må administrere og gjøre store dataoverføringer mer effektive. Men de kan også føre til mer ubrukt plass når filene er små.
+
+Mindre blocks kan redusere internal fragmentation, men store filer trenger da flere blocks. Det betyr flere oppføringer i index structures og potensielt mer arbeid med allocation og metadata.
+
+| Block Size | Fordel | Ulempe |
+|---|---|---|
+| **Small Blocks** | Mindre ubrukt plass i små filer | Flere blocks og mer administrasjon for store filer |
+| **Large Blocks** | Færre blocks og mindre overhead per lagret datamengde | Mer internal fragmentation for små filer |
+
+En annen kostnad er `Metadata Overhead`, altså hvor mye plass filesystemet bruker på å beskrive filer i stedet for å lagre selve filinnholdet. Dette kan omfatte file metadata, block pointers, directories og free-space tracking.
+
+En fil på bare noen få bytes kan derfor kreve betydelig mer storage enn størrelsen på selve filinnholdet. Hvor mye som trengs, avhenger av filesystemets implementasjon.
+
+---
+
+## Data Placement and Spatial Locality {.semantic-numbered}
+
+Når filesystemet har funnet ledige blocks, må det bestemme **hvor den nye filens data skal plasseres**. Dette er viktig fordi to forskjellige plasseringer kan gi svært forskjellig I/O-performance, selv om begge er korrekte.
+
+### Spatial Locality
+
+`Spatial Locality` — At data som ofte brukes sammen, er plassert nær hverandre på storage.
+
+På en HDD kan en fil som ligger i sammenhengende blocks, ofte leses med færre seeks og mindre rotational delay. Dersom filens blocks ligger spredt, kan disken måtte flytte head flere ganger under en sequential read.
+
+```text
+Good Spatial Locality:
+
+[ A ][ A ][ A ][ A ][ _ ][ _ ][ _ ]
+
+
+Poor Spatial Locality:
+
+[ A ][ B ][ A ][ C ][ _ ][ A ][ _ ]
+
+A = Blocks from the same file
+```
+
+Spatial locality gjelder ikke bare blocks fra samme fil. Hvis et program ofte åpner flere små filer fra samme directory, kan det også være nyttig at disse filene og metadataene deres ligger nær hverandre.
+
+Filesystemet kan derfor forsøke å samle:
+
+- **Blocks from the same file**, slik at sequential access blir mer effektivt.
+- **Files in the same directory**, fordi de ofte brukes sammen.
+- **Metadata and file data**, slik at færre separate storage accesses trengs for å finne og lese en fil.
+
+### Free-Space Maps vs. Allocation Policies
+
+En free-space map gir informasjon om hvor det finnes ledig plass. Men filesystemet trenger også regler for hvilken ledig plass det skal velge.
+
+`Allocation Policy` — Reglene filesystemet bruker for å velge hvilke ledige blocks som skal tildeles en fil.
+
+`Locality Heuristic` — En praktisk regel som prøver å plassere data slik at fremtidige storage accesses blir mer effektive.
+
+Anta at en fil allerede bruker blocks `40–42`, og free-space map viser at både block `43` og block `200` er ledige.
+
+```text
+Existing File:
+
+[ 40 ][ 41 ][ 42 ]
+
+Possible New Blocks:
+
+[ 43 ]    or    [ 200 ]
+```
+
+Begge blocks kan brukes til å utvide filen. Men dersom filesystemet ønsker god spatial locality, er block `43` normalt et bedre valg fordi den ligger rett etter de eksisterende dataene.
+
+Dette viser skillet mellom **mechanism og policy**:
+
+| | Oppgave |
+|---|---|
+| **Free-Space Map (mechanism)** | Viser hvilke blocks som er ledige |
+| **Allocation Policy (policy)** | Bestemmer hvilken ledig block som skal brukes |
+| **File Index (mechanism)** | Gjør det mulig å finne blocken etter at den er allokert |
+
+Filesystemet må også oppdatere index structure etter allokeringen. Ellers ville det vite at blocken er i bruk, men ikke kunne finne den gjennom filens logical offsets.
+
+### Fragmentation
+
+`Fragmentation` — At blocks som logisk hører sammen, er fordelt på flere separate områder på storage.
+
+Fragmentation oppstår ofte når filer opprettes, utvides og slettes over tid. Hvis en fil vokser etter at andre filer har tatt de nærliggende blocks, må filesystemet kanskje plassere den nye delen et annet sted.
+
+```text
+Initially:
+
+[ A ][ A ][ B ][ B ][ C ][ C ][ _ ][ _ ]
+
+
+Delete File B:
+
+[ A ][ A ][ _ ][ _ ][ C ][ C ][ _ ][ _ ]
+
+
+Allocate File D (4 blocks):
+
+[ A ][ A ][ D ][ D ][ C ][ C ][ D ][ D ]
+```
+
+File D består nå av fire blocks, men de ligger i to separate områder. Dette kalles ofte `external fragmentation` eller file fragmentation.
+
+Ved sequential reading av D må lagringsenheten gå fra det første området til det andre. På en HDD kan dette gi ekstra seek og rotational delay.
+
+Dette er forskjellig fra internal fragmentation:
+
+| Type | Hva betyr det? |
+|---|---|
+| **Internal Fragmentation** | Ubrukt plass inni allokerte blocks |
+| **External / File Fragmentation** | Ledig plass eller filens blocks er fordelt på adskilte områder |
+
+Noen filesystems bruker `defragmentation`, der eksisterende data flyttes slik at de kan lagres mer sammenhengende. Andre bruker block groups, reserved free space eller allocation policies som forsøker å unngå fragmentation før den oppstår.
+
+Det er også verdt å merke seg at locality fortsatt kan påvirke SSD-performance, selv om SSD-er ikke har mekanisk seek. Store sammenhengende requests kan ha mindre overhead og utnytte storage-enheten bedre enn mange små, separate requests.
+
+---
+
+## File System Design Constraints {.semantic-numbered}
+
+Et filesystem skal fungere for mange typer programmer og workloads. Noen filer inneholder bare noen få bytes, mens andre kan være mange gigabytes. Noen leses sekvensielt fra start til slutt, mens andre oppdateres på tilfeldige offsets.
+
+**Filesystemet vet vanligvis ikke når en fil opprettes, hvor stor den kommer til å bli, eller hvordan programmet vil bruke den senere.** Derfor må det velge data structures og allocation policies som fungerer rimelig godt for flere ulike bruksmønstre.
+
+### Small Files vs. Large Files
+
+For små filer er det viktig å begrense ubrukt plass og antallet storage accesses som trengs for å finne filen. For store filer er det viktig å kunne overføre mye data effektivt og finne vilkårlige blocks uten å gå gjennom hele filen først.
+
+| Designkrav | Small Files | Large Files |
+|---|---|---|
+| **Storage Efficiency** | Begrense internal fragmentation og metadata overhead | Administrere mange blocks med lite overhead |
+| **Block Allocation** | Små blocks kan redusere bortkastet plass | Store eller sammenhengende blocks kan forbedre throughput |
+| **Spatial Locality** | Plassere filer som brukes sammen, nær hverandre | Plassere filens egne blocks sammenhengende |
+| **Random Access** | Ofte få blocks å finne | Index structure må kunne finne en vilkårlig block effektivt |
+| **I/O Operations** | Mange små, uavhengige requests | Store sequential transfers og random reads/writes |
+
+For små, uavhengige I/O-requests kan det være nyttig å utføre flere operasjoner concurrent, slik at ventetid kan overlappes. På en HDD må dette likevel balanseres mot kostnaden ved mange spredte seeks.
+
+Store filer kan på sin side ha stor fordel av contiguous allocation. Når mange blocks ligger sammenhengende, kan storage-enheten ofte overføre dataene mer effektivt enn hvis hver block ligger på en annen plass.
+
+Et annet krav er **maximum file size**. En index structure må kunne representere alle logical blocks i en stor fil. Hvor stor en fil kan bli, avhenger blant annet av block size, antallet index entries og hvordan index structure er bygget opp.
+
+Det er derfor ikke nok at et filesystem kan lagre store mengder data totalt. Det må også kunne representere og finne alle blocks som tilhører én enkelt stor fil.
+
+### The Four Design Challenges
+
+Filesystem implementation må balansere fire grunnleggende utfordringer:
+
+**Performance.** Filesystemet skal begrense antallet dyre I/O-operasjoner og forsøke å oppnå god spatial locality. Hvordan blocks og metadata plasseres, påvirker hvor raskt filene kan leses og skrives.
+
+**Flexibility.** Det samme filesystemet skal fungere for forskjellige filstørrelser og access patterns. Det kan ikke være avhengig av at alle filer brukes sekvensielt eller at alle filer forblir små.
+
+**Persistence.** Både file data og interne metadata må bevares på persistent storage. Hvis bare filens bytes blir lagret, men directory entries eller index structures går tapt, kan filesystemet miste muligheten til å finne dataene etter en omstart.
+
+**Reliability.** Filesystemet må håndtere risikoen for crashes og storage-feil. En oppdatering kan for eksempel kreve endringer både i free-space map og filens index structure. Hvis strømmen forsvinner etter at bare den ene strukturen er oppdatert, kan filesystemet bli inkonsistent.
+
+Persistence og reliability er altså ikke helt det samme. **Persistence handler om at data bevares over tid, mens reliability handler om at systemet fortsatt skal kunne bruke og stole på dem når noe går galt.**
+
+De videre kapitlene fokuserer særlig på performance, flexibility og hvordan data og metadata organiseres persistent. Mer avanserte mekanismer for crash consistency behandles bare der de er nødvendige for å forstå filesystem-designene, spesielt Copy-on-Write.
+
+---
+
+## How File Operations Affect the Data Structures {.semantic-numbered}
+
+Directories, index structures og free-space maps har forskjellige oppgaver, men må samarbeide når et program oppretter, leser, utvider eller sletter en fil.
+
+### Reading an Existing File
+
+Når et program åpner en fil, må kernel først finne hvilken underliggende fil pathen refererer til. Etter at filen er åpnet, kan kernel bruke dens metadata og index structure til å finne riktig block uten å gjenta hele pathname lookup for hver lesing.
+
+```text
+open("notes.txt")
+       │
+       ▼
+Directory Lookup
+       │
+       ▼
+File Metadata / Index
+       │
+       ▼
+read(fd, ...)
+       │
+       ▼
+Logical File Block
+       │
+       ▼
+Storage Block
+       │
+       ▼
+Requested File Data
+```
+
+Dataene kan allerede ligge i kernel sin cache. I så fall er det ikke nødvendig med en ny fysisk disk read. Index structure beskriver fortsatt hvor filens data hører hjemme, mens caching avgjør om storage-enheten faktisk må kontaktes.
+
+### Creating and Extending a File
+
+Når et program oppretter en ny fil, må filesystemet sørge for at filen får en identitet og kan finnes gjennom en directory entry. En tom fil trenger ikke nødvendigvis en egen data block, men filesystemet må ha metadata som beskriver filen.
+
+Når programmet senere skriver data som krever mer storage, må filesystemet allokere blocks og oppdatere index structure.
+
+```text
+Create File
+    │
+    ├── Create file metadata
+    └── Add directory entry
+
+Write New Data
+    │
+    ├── Find free blocks
+    ├── Allocate blocks
+    ├── Update file index
+    └── Update file size
+```
+
+Når en ny block blir allokert, må free-space map vise at blocken er opptatt, samtidig som filens index structure må peke til den. Hvis disse strukturene ikke stemmer overens, kan filesystemet miste oversikten over hvilke data som tilhører filen.
+
+### Deleting a File
+
+Når en fil slettes, fjernes først det aktuelle navnet fra directory-en. I et filesystem med hard links eller åpne filer betyr dette ikke nødvendigvis at selve filen kan frigjøres med en gang.
+
+Når ingen referanser lenger holder filen i bruk, kan filesystemet frigjøre dens data blocks og metadata. Free-space map oppdateres slik at blocks blir tilgjengelige for andre filer.
+
+```text
+Remove Directory Entry
+           │
+           ▼
+Last reference to file?
+       /         \
+      NO         YES
+      │           │
+      │           ▼
+      │      Free file blocks
+      │           │
+      │           ▼
+      │      Update free-space map
+      │           │
+      └───────────┘
+```
+
+**Opprettelse og sletting er derfor ikke bare operasjoner på filnavn.** De kan kreve oppdateringer av flere interne strukturer som må være konsistente med hverandre.
+
+---
+
+## Partitioning, Formatting and Superblocks {.semantic-numbered}
+
+Før et filesystem kan brukes, må operativsystemet vite hvor det ligger på lagringsenheten, og hvordan dets interne strukturer er organisert.
+
+En fysisk disk kan deles inn i flere `partitions`. Hver partition representerer et avgrenset område av diskens storage blocks og kan for eksempel brukes til et eget filesystem.
+
+`Partition Table` — Informasjon som beskriver hvordan en disk er delt inn i partitions, blant annet hvor de starter og slutter. Vanlige formater er MBR og GPT.
+
+`Formatting` — Å initialisere et storage-område med datastrukturene som et bestemt filesystem trenger. Dette kan omfatte metadata, free-space tracking, root directory og informasjon om filesystemets organisering.
+
+`Superblock` — En sentral metadata-struktur som beskriver filesystemets oppbygging, for eksempel block size, størrelse og hvor viktige interne strukturer finnes. Noen filesystems bruker andre navn på tilsvarende metadata, for eksempel en volume boot record.
+
+```text
+Physical Disk
+      │
+      ▼
+Partition Table
+      │
+      ▼
+Selected Partition
+      │
+      ▼
+Formatting
+      │
+      ├── File System Metadata
+      ├── Free-Space Structures
+      ├── Root Directory
+      └── Superblock / Equivalent Metadata
+                 │
+                 ▼
+          Ready to Mount
+```
+
+Når operativsystemet skal ta i bruk filesystemet, må det finne og lese denne informasjonen. Da kan kernel blant annet avgjøre hvilket filesystem som finnes på området, hvilken block size det bruker, og hvor de nødvendige metadata-strukturene ligger.
+
+Dette er viktig fordi **filesystemet også trenger en måte å finne sine egne datastrukturer på**. Det hjelper ikke å ha lagret inodes, directories og free-space maps hvis kernel ikke vet hvor den skal begynne å lete etter dem.
+
+Flere filesystems lagrer kopier av viktig metadata for å redusere risikoen ved korrupsjon. Hvordan dette gjøres, varierer mellom implementasjonene.
+
+---
+
+## Different File System Designs {.semantic-numbered}
+
+FAT, FFS og NTFS løser de samme grunnleggende problemene, men bruker forskjellige index structures, free-space management og locality heuristics. Disse forskjellene er hovedtemaet i de neste kapitlene.
+
+| Design | FAT | FFS | NTFS |
+|---|---|---|---|
+| **Index Structure** | Linked list | Fixed asymmetric tree | Flexible tree |
+| **Index Granularity** | Block | Block | Extent |
+| **Free-Space Management** | FAT array | Bitmap | Bitmap file |
+| **Locality Heuristics** | Defragmentation | Block groups og reserved free space | Extents, best-fit allocation og defragmentation |
+
+**FAT** bruker en enkel linked list av blocks. Dette gjør strukturen enkel å implementere, men random access langt ute i en stor fil kan kreve mange oppslag.
+
+**FFS** bruker en inode med direct og indirect pointers. Dette gir effektiv tilgang til bestemte file blocks, mens block groups hjelper filesystemet med å plassere relaterte data nær hverandre.
+
+**NTFS** bruker en mer fleksibel struktur og kan representere flere sammenhengende blocks som én extent. Det reduserer metadata overhead når store deler av en fil ligger sammenhengende på storage.
+
+Copy-on-Write filesystems, som ZFS, bruker en annen tilnærming ved oppdateringer: Nye versjoner av data og metadata skrives til nye blocks fremfor å overskrive de gamle direkte.
+
+Alle disse filesystemene må håndtere den samme grunnleggende sammenhengen:
+
+```text
+Filename + Offset
+       │
+       ▼
+Find File Identity
+       │
+       ▼
+Locate File Data
+       │
+       ▼
+Read / Write Storage Blocks
+```
+
+Forskjellen ligger i **hvordan filesystemet finner dataene, hvor mye metadata det trenger, og hvilke blocks det velger når filer opprettes eller vokser**. Disse valgene avgjør hvor godt filesystemet fungerer for små filer, store filer, sequential access, random access og forskjellige storage workloads.

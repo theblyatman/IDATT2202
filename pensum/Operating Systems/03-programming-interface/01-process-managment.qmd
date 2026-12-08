@@ -1,0 +1,1396 @@
+---
+title: "Process Management"
+---
+
+## Process Management {.semantic-numbered}
+
+Et operativsystem må gi user-level programmer en kontrollert måte å **opprette og administrere processes** på. Dette gjør at programmer kan bygge større oppgaver ved å starte og kombinere andre programmer, uten at denne logikken må implementeres direkte i kernel.
+
+Et viktig eksempel er et **shell**. Shell-et kjører selv som en vanlig user-level process, men kan bruke operating systemets `process-management interface` til å starte andre programmer.
+
+```text
+User
+  ↓
+Shell / Application
+  ↓
+Process Management Interface
+  ↓
+System Calls
+  ↓
+Kernel
+  ↓
+Processes
+```
+
+Dette er et viktig designprinsipp i operativsystemer:
+
+> Kernel tilbyr **mechanisms**, mens user-level programmer kan bruke disse mekanismene til å implementere sin egen **policy og funksjonalitet**.
+
+For eksempel kan en compiler bestå av flere separate programmer som utfører preprocessing, compilation, assembly og linking. Et shell kan starte disse programmene i riktig rekkefølge.
+
+```text
+Shell
+  │
+  ├── Compiler Process
+  │
+  ├── Assembler Process
+  │
+  └── Linker Process
+```
+
+Process management handler derfor ikke bare om å "starte et program", men om hvordan programmer kan:
+
+- opprette nye processes
+- bestemme hvilket program en process skal kjøre
+- vente på andre processes
+- motta informasjon når processes terminerer
+- sende notifications mellom processes
+
+Windows og UNIX løser dette på forskjellige måter.
+
+---
+
+## Windows Process Management {.semantic-numbered}
+
+Windows bruker hovedsakelig `CreateProcess()` for å opprette en ny process og starte et program i den.
+
+En forenklet modell er:
+
+```c
+CreateProcess(program, arguments);
+```
+
+Process-en som oppretter den nye process-en kalles **parent**, mens den nye process-en kalles **child**.
+
+```text
+Parent Process
+      │
+      │ CreateProcess(...)
+      ▼
+     Kernel
+      │
+      ▼
+Child Process
+      │
+      ▼
+New Program
+```
+
+`CreateProcess()` kombinerer i hovedsak to operasjoner:
+
+```text
+Create Process + Load Program
+```
+
+### Hva må kernel gjøre?
+
+Når `CreateProcess()` blir kalt, må kernel bygge execution environmentet til den nye process-en.
+
+Kernel må blant annet:
+
+1. **Create and initialize the Process Control Block (PCB)**  
+   Kernel trenger en datastruktur som representerer den nye process-en.
+
+2. **Create a new address space**  
+   Process-en må få sitt eget virtuelle address space.
+
+3. **Load the program**  
+   Programmets code og data må gjøres tilgjengelig i address space.
+
+4. **Copy program arguments into memory**  
+   Argumentene programmet trenger må plasseres i processens memory.
+
+5. **Initialize the hardware context**  
+   Registers, stack pointer og program counter må settes slik at execution kan begynne ved programmets startpunkt.
+
+6. **Inform the scheduler**  
+   Process-en markeres som `READY`, slik at scheduler senere kan gi den CPU-tid.
+
+```text
+Executable on Disk
+       │
+       ▼
+     Kernel
+       │
+       ├── PCB
+       ├── Address Space
+       ├── Program Code
+       ├── Arguments
+       └── CPU Context
+                │
+                ▼
+          READY Process
+```
+
+Den virkelige Windows `CreateProcess()`-API-en er mye større enn den forenklede modellen.
+
+Parent kan blant annet måtte spesifisere:
+
+```text
+Program
+Arguments
+Privileges
+Handle inheritance
+Environment
+Working directory
+Input / Output
+Creation flags
+Startup information
+```
+
+Dette er nødvendig fordi kernel ikke kan stole på at en ny process selv skal få velge ting som privileges eller scheduling priority etter at den har startet.
+
+Windows lar derfor parent konfigurere mye av childens runtime environment som en del av `CreateProcess()`.
+
+---
+
+## UNIX Process Management {.semantic-numbered}
+
+UNIX bruker en annen filosofi.
+
+I stedet for én stor operation deles process management opp i flere små operations:
+
+```text
+fork()    → create a process
+exec()    → change the program being executed
+wait()    → wait for a child process
+signals   → asynchronous notifications
+```
+
+De tre viktigste er:
+
+```text
+fork() → exec() → wait()
+```
+
+Dette skillet er sentralt:
+
+```text
+fork()
+→ oppretter en ny process
+
+exec()
+→ bytter hvilket ./executable en process kjører
+
+wait()
+→ lar parent vente på child
+```
+
+![Process](images/Process-Managment.png){#fig-process-abstraction width=100% fig-align="center"}
+
+---
+
+### `fork()` — Create a New Process
+
+`fork()` oppretter en ny **child process** som starter som en logisk kopi av process-en som kalte `fork()`.
+
+```c
+pid_t pid = fork();
+```
+
+Før `fork()` finnes én process:
+
+```text
+Process P
+   │
+   │ fork()
+   ▼
+```
+
+Etter `fork()` finnes to separate processes:
+
+```text
+             fork()
+               │
+        ┌──────┴──────┐
+        ▼             ▼
+     Parent         Child
+```
+
+Child får sitt eget:
+
+```text
+Process Control Block
+Address Space
+Execution State
+```
+
+men det initialiseres fra parentens state.
+
+Konseptuelt gjør kernel omtrent dette:
+
+```text
+fork()
+  │
+  ├── Create child PCB
+  ├── Create child address space
+  ├── Initialize it from parent's address space
+  ├── Inherit relevant execution context
+  └── Mark child READY
+```
+
+Boka beskriver dette som at child får en kopi av parentens address space.
+
+```text
+Before fork()
+
+Parent
+┌──────────────┐
+│ Code         │
+│ Data         │
+│ Heap         │
+│ Stack        │
+└──────────────┘
+
+
+After fork()
+
+Parent                  Child
+┌──────────────┐       ┌──────────────┐
+│ Code         │       │ Code         │
+│ Data         │       │ Data         │
+│ Heap         │       │ Heap         │
+│ Stack        │       │ Stack        │
+└──────────────┘       └──────────────┘
+```
+
+De starter med samme innhold, men er nå **separate processes med separate address spaces**.
+
+---
+
+### `fork()` Returns Twice
+
+Det spesielle med `fork()` er at **én system call fører til to execution flows**.
+
+Begge processene fortsetter fra instruksjonen rett etter `fork()`.
+
+```c
+printf("Before fork\n");
+
+pid_t pid = fork();
+
+printf("After fork\n");
+```
+
+Flyten blir:
+
+```text
+                    printf("Before fork")
+                            │
+                          fork()
+                            │
+                 ┌──────────┴──────────┐
+                 ▼                     ▼
+              Parent                 Child
+                 │                     │
+       printf("After fork")   printf("After fork")
+```
+
+Dermed kjøres:
+
+```text
+Before fork
+```
+
+én gang, mens:
+
+```text
+After fork
+```
+
+kan kjøres to ganger.
+
+Det er viktig å forstå at det **ikke** er én process som kjører samme linje to ganger.
+
+Det finnes nå faktisk to forskjellige processes.
+
+---
+
+### Return Value from `fork()`
+
+Parent og child må ha en måte å vite hvilken process de er.
+
+Derfor får de forskjellig return value fra `fork()`.
+
+```c
+pid_t pid = fork();
+
+if (pid == 0) {
+    // Child
+} else {
+    // Parent
+}
+```
+
+Return value betyr:
+
+```text
+pid < 0
+→ fork() failed
+→ no child was created
+
+pid == 0
+→ this is the child process
+
+pid > 0
+→ this is the parent process
+→ pid is the child's Process ID
+```
+
+Et konkret eksempel:
+
+```c
+#include <stdio.h>
+#include <unistd.h>
+
+int main(void) {
+
+    pid_t child_pid = fork();
+
+    if (child_pid == 0) {
+        printf("Child: my PID is %d\n", getpid());
+    } else if (child_pid > 0) {
+        printf("Parent: my child's PID is %d\n", child_pid);
+    } else {
+        perror("fork");
+    }
+
+    return 0;
+}
+```
+
+Anta at child får PID `495`.
+
+Parent kan da få:
+
+```text
+child_pid = 495
+```
+
+mens child får:
+
+```text
+child_pid = 0
+```
+
+Dette gjør at de to processene kan kjøre forskjellig kode selv om de startet som kopier av det samme programmet.
+
+---
+
+### Parent og Child Execution Order
+
+Etter `fork()` er både parent og child selvstendige schedulable processes.
+
+```text
+Parent ──┐
+         ├── Scheduler → CPU
+Child  ──┘
+```
+
+`fork()` garanterer **ikke** hvilken process som kjører først.
+
+```c
+pid_t pid = fork();
+
+if (pid == 0) {
+    printf("Child\n");
+} else {
+    printf("Parent\n");
+}
+```
+
+Programmet kan derfor skrive:
+
+```text
+Parent
+Child
+```
+
+men det kan også skrive:
+
+```text
+Child
+Parent
+```
+
+Hvorfor?
+
+På én CPU kan eksempelvis en timer interrupt gjøre at parent blir preempted før den rekker å skrive:
+
+```text
+Parent
+  │
+fork()
+  │
+  │ timer interrupt
+  ▼
+Scheduler
+  │
+  ▼
+Child runs
+```
+
+På et multicore-system kan parent og child til og med kjøre samtidig:
+
+```text
+CPU Core 1             CPU Core 2
+    │                       │
+ Parent                   Child
+    │                       │
+ running                  running
+```
+
+**Viktig:** med mindre programmet eksplisitt synkroniserer processene, skal vi ikke anta hvilken av dem som kjører først.
+
+Dette er den første smaken av **concurrency**, som blir et hovedtema senere i pensum.
+
+---
+
+### Hva arver Child fra Parent?
+
+Når UNIX `fork()` oppretter child, starter child med mye av execution contexten til parent.
+
+Blant annet arves åpne resources som files.
+
+Konseptuelt:
+
+```text
+Parent
+  │
+  ├── Address Space
+  ├── CPU State
+  ├── Open Files
+  └── Process Context
+          │
+        fork()
+          ▼
+Child
+  │
+  ├── Copied Address Space
+  ├── Copied CPU State
+  ├── Inherited Open Files
+  └── Related Process Context
+```
+
+Dette blir spesielt viktig senere når vi bruker `fork()` sammen med:
+
+```c
+open();
+close();
+pipe();
+dup2();
+exec();
+```
+
+Da kan child konfigurere sitt eget environment **etter `fork()` men før `exec()`**.
+
+Dette er en av de viktigste grunnene til at UNIX deler process creation og program loading i to operations.
+
+---
+
+### Why Separate `fork()` and `exec()`?
+
+Ved første øyekast kan UNIX-modellen virke merkelig.
+
+Hvorfor gjøre:
+
+```text
+Parent
+  ↓
+fork()
+  ↓
+Copy Parent
+  ↓
+exec()
+  ↓
+Replace Copy
+```
+
+i stedet for å bare opprette den riktige process-en med en gang?
+
+Fordelen er at child får en periode mellom `fork()` og `exec()` hvor den fortsatt kjører parentens kode og kan konfigurere sitt environment.
+
+```text
+Parent
+  │
+  │ fork()
+  ▼
+Child
+  │
+  ├── configure I/O
+  ├── close files
+  ├── open files
+  ├── change privileges
+  ├── change priority
+  │
+  └── exec()
+          │
+          ▼
+      New Program
+```
+
+Dermed kan det samme enkle interface-et brukes til svært mange forskjellige situasjoner.
+
+Et shell kan for eksempel gjøre:
+
+```text
+fork()
+  ↓
+Child
+  ↓
+redirect stdout
+  ↓
+exec(program)
+```
+
+Dette er grunnlaget for shell-funksjoner som:
+
+```bash
+program > output.txt
+```
+
+Vi kommer tilbake til dette i **Implementing a Shell**.
+
+---
+
+### `exec()` — Replace the Current Program
+
+Etter `fork()` kjører child fremdeles det samme programmet som parent.
+
+Hvis child skal kjøre et annet program, bruker den `exec`.
+
+```text
+Process
+running Program A
+       │
+       │ exec()
+       ▼
+Same Process
+running Program B
+```
+
+Den viktigste regelen er:
+
+> **`exec()` oppretter ikke en ny process.**
+
+Process-en eksisterer allerede.
+
+`exec()` erstatter programmet process-en kjører.
+
+```text
+Before exec()
+
+Process PID 495
+┌──────────────────┐
+│ Program A        │
+│ Code             │
+│ Data             │
+│ Heap             │
+│ Stack            │
+└──────────────────┘
+        │
+        │ exec()
+        ▼
+
+After exec()
+
+Process PID 495
+┌──────────────────┐
+│ Program B        │
+│ New Code         │
+│ New Data         │
+│ New Heap         │
+│ New Stack        │
+└──────────────────┘
+```
+
+Det er fortsatt **samme process identity**, men process image er erstattet.
+
+---
+
+### Hva gjør Kernel under `exec()`?
+
+Konseptuelt utfører kernel tre hovedoppgaver:
+
+```text
+exec(program, args)
+        │
+        ├── Load Program
+        ├── Copy Arguments
+        └── Initialize Hardware Context
+                    │
+                    ▼
+             Start New Program
+```
+
+Mer konkret:
+
+1. programmet lastes inn i processens address space
+2. arguments legges inn i memory
+3. CPU context initialiseres slik at execution begynner ved det nye programmets startpunkt
+
+Når dette er ferdig fortsetter process-en **ikke** der den var før `exec()`.
+
+Execution starter i det nye programmet.
+
+---
+
+### `exec()` Does Not Return on Success
+
+Dette er svært viktig i C.
+
+Eksempel:
+
+```c
+char *args[] = {"ls", "-l", NULL};
+
+execvp(args[0], args);
+
+printf("After exec\n");
+```
+
+Hvis `execvp()` lykkes:
+
+```text
+Current Program
+      │
+      │ execvp()
+      ▼
+     ls
+```
+
+Det gamle programmet er erstattet.
+
+Dermed blir:
+
+```c
+printf("After exec\n");
+```
+
+aldri kjørt.
+
+Hvis `exec()` **returnerer**, betyr det normalt at den feilet.
+
+Derfor ser man ofte:
+
+```c
+execvp(args[0], args);
+
+perror("execvp");
+```
+
+```text
+exec succeeds
+→ program replaced
+→ function never returns
+
+exec fails
+→ old program still exists
+→ exec returns -1
+→ error handling runs
+```
+
+Vanlige grunner til at `exec()` kan feile er blant annet:
+
+```text
+program does not exist
+permission denied
+invalid executable
+invalid path
+```
+
+---
+
+### The `exec` Family
+
+I UNIX/POSIX finnes det flere `exec`-functions:
+
+```text
+execl()
+execv()
+execle()
+execve()
+execlp()
+execvp()
+```
+
+De gjør samme grunnleggende ting:
+
+> erstatter programmet i den nåværende process-en.
+
+Forskjellen handler hovedsakelig om hvordan arguments, environment og program path spesifiseres.
+
+Et vanlig eksempel er:
+
+```c
+char *args[] = {"ls", "-l", NULL};
+
+execvp(args[0], args);
+```
+
+Her:
+
+```text
+args[0] → "ls"
+args[1] → "-l"
+args[2] → NULL
+```
+
+`execvp()` bruker `PATH` til å finne executable-filen for `ls`.
+
+På lavere nivå er `execve()` den sentrale POSIX/Linux-operasjonen:
+
+```c
+execve(path, argv, envp);
+```
+
+Men til eksamen er det viktigste å forstå **hva `exec` gjør**, ikke å memorere alle variantene.
+
+---
+
+### `fork()` + `exec()`
+
+Nå kan vi koble operasjonene sammen.
+
+```text
+             Parent
+                │
+              fork()
+                │
+        ┌───────┴───────┐
+        ▼               ▼
+     Parent           Child
+                        │
+                      exec()
+                        │
+                        ▼
+                   New Program
+```
+
+Eksempel:
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+int main(void) {
+
+    pid_t pid = fork();
+
+    if (pid == 0) {
+
+        char *args[] = {"ls", "-l", NULL};
+
+        execvp(args[0], args);
+
+        perror("execvp");
+        exit(1);
+    }
+
+    return 0;
+}
+```
+
+Flyten er:
+
+```text
+Program
+  │
+  │ fork()
+  ▼
+Parent + Child
+          │
+          │ execvp("ls")
+          ▼
+        ls
+```
+
+Parent fortsetter å kjøre det originale programmet.
+
+Child blir erstattet av `ls`.
+
+---
+
+### `wait()` — Wait for a Child
+
+Etter at parent har opprettet child, trenger parent ofte å vente på at child blir ferdig.
+
+Dette gjøres med `wait()` eller `waitpid()`.
+
+En enkel variant er:
+
+```c
+wait(NULL);
+```
+
+Når parent kaller `wait()`:
+
+```text
+Parent                         Child
+  │                              │
+  │ wait()                       │ running
+  ▼                              │
+BLOCKED                          │
+                                 │
+                                 │ exit()
+                                 ▼
+  ◄──────────────────────────────┘
+  │
+  ▼
+READY
+  │
+  ▼
+continues
+```
+
+Parent bruker altså ikke CPU mens den venter.
+
+Kernel kan schedule andre processes i mellomtiden.
+
+```text
+Parent calls wait()
+        │
+        ▼
+Parent BLOCKED
+        │
+        ▼
+Scheduler runs something else
+        │
+        ▼
+Child terminates
+        │
+        ▼
+Parent becomes READY
+```
+
+Dette er forskjellig fra **busy waiting**, hvor parent aktivt hadde brukt CPU på å sjekke child om og om igjen.
+
+---
+
+### `wait()` vs `waitpid()`
+
+Det er nyttig å skille den generelle pensumideen fra den faktiske POSIX C-API-en.
+
+```c
+wait(NULL);
+```
+
+venter på at **en child process** terminerer.
+
+Hvis parent har flere children og ønsker å vente på én bestemt process, kan vi bruke:
+
+```c
+waitpid(pid, NULL, 0);
+```
+
+Eksempel:
+
+```c
+pid_t pid = fork();
+
+if (pid == 0) {
+    // child
+    return 0;
+}
+
+waitpid(pid, NULL, 0);
+```
+
+```text
+Parent
+  │
+  │ fork()
+  ├─────────────► Child PID 495
+  │
+  │ waitpid(495)
+  ▼
+BLOCKED
+                  │
+                  │ exit()
+                  ▼
+Parent continues
+```
+
+Boka omtaler dette konseptuelt som UNIX `wait`; i faktisk POSIX C brukes `wait()` og `waitpid()` avhengig av hva vi ønsker å vente på.
+
+---
+
+### When Can `wait()` Return Immediately?
+
+`wait()` trenger ikke alltid å blocke.
+
+Hvis child allerede har terminert før parent kaller `wait()`, finnes termination-informationen allerede hos kernel.
+
+```text
+Child
+  │
+  │ exit()
+  ▼
+Kernel stores termination status
+
+        later...
+
+Parent
+  │
+  │ wait()
+  ▼
+status already available
+  │
+  ▼
+returns immediately
+```
+
+Dermed betyr ikke `wait()` nødvendigvis:
+
+```text
+"sleep for a while"
+```
+
+Det betyr:
+
+```text
+"do not continue until a child has terminated"
+```
+
+Hvis dette allerede har skjedd, kan `wait()` returnere med en gang.
+
+---
+
+### `wait()` Is Optional
+
+Parent er ikke tvunget til å vente på child.
+
+Dette gjør blant annet background processes mulig.
+
+I et shell:
+
+```bash
+program
+```
+
+betyr vanligvis at shell-et venter:
+
+```text
+Shell
+  │
+  │ fork()
+  ├──────────────► Child
+  │                 │
+wait()             program
+  │                 │
+BLOCKED            exit()
+  │                 │
+  ◄─────────────────┘
+  │
+new prompt
+```
+
+Men:
+
+```bash
+program &
+```
+
+ber shell-et starte programmet i background.
+
+```text
+Shell
+  │
+  │ fork()
+  ├──────────────► Child
+  │                 │
+continues          program
+  │
+new prompt
+```
+
+Shell-et kan altså fortsette uten å vente på at child avsluttes.
+
+---
+
+## `fork()` + `exec()` + `wait()` {.semantic-numbered}
+
+Dette er den viktigste process-management-sekvensen i UNIX.
+
+```text
+                         fork()
+                           │
+                 ┌─────────┴─────────┐
+                 ▼                   ▼
+              Parent               Child
+                 │                   │
+                 │                 exec()
+                 │                   │
+               wait()                ▼
+                 │               New Program
+                 │                   │
+              BLOCKED              running
+                 │                   │
+                 │                 exit()
+                 │                   │
+                 ◄───────────────────┘
+                 │
+                 ▼
+              continues
+```
+
+Et kort C-eksempel:
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <sys/wait.h>
+
+int main(void) {
+
+    pid_t pid = fork();
+
+    if (pid < 0) {
+        perror("fork");
+        return 1;
+    }
+
+    if (pid == 0) {
+
+        char *args[] = {"ls", "-l", NULL};
+
+        execvp(args[0], args);
+
+        // Only reached if exec fails
+        perror("execvp");
+        exit(1);
+    }
+
+    waitpid(pid, NULL, 0);
+
+    printf("Child finished\n");
+
+    return 0;
+}
+```
+
+Hele flyten:
+
+```text
+main()
+  │
+  │ fork()
+  │
+  ├────────────────────────────┐
+  │                            │
+  ▼                            ▼
+Parent                        Child
+  │                            │
+waitpid()                    execvp()
+  │                            │
+BLOCKED                        ▼
+  │                           ls
+  │                            │
+  │                          exit()
+  │                            │
+  ◄────────────────────────────┘
+  │
+printf("Child finished")
+```
+
+Dette er kjernen i hvordan et UNIX-shell kan starte programmer uten å erstatte seg selv.
+
+---
+
+### Why Doesn't the Shell Just Call `exec()`?
+
+Anta at shell-et gjorde dette:
+
+```text
+Shell
+  │
+  │ exec("ls")
+  ▼
+ ls
+```
+
+`exec()` erstatter programmet i den samme process-en.
+
+Dermed ville shell-programmet forsvinne.
+
+Når `ls` avsluttes finnes det ikke lenger noe shell som kan gi brukeren en ny prompt.
+
+Ved å bruke `fork()` først:
+
+```text
+Shell
+  │
+  │ fork()
+  │
+  ├─────────────────────┐
+  ▼                     ▼
+Shell                  Child
+  │                     │
+wait()                exec("ls")
+  │                     │
+  │                     ▼
+  │                    ls
+  │                     │
+  │                   exit()
+  │                     │
+  ◄─────────────────────┘
+  │
+new prompt
+```
+
+beholder parent sitt shell-program, mens child kan bli erstattet av programmet brukeren ønsker å kjøre.
+
+Dette er et av de viktigste eksemplene på **hvorfor UNIX skiller `fork()` og `exec()`**.
+
+---
+
+## Process Termination and Kernel Handles {.semantic-numbered}
+
+Når en process terminerer kan operating system frigjøre store deler av ressursene dens.
+
+```text
+Process exits
+   │
+   ├── Address Space
+   ├── Stack
+   ├── Heap
+   └── Other resources
+```
+
+Men kernel kan ikke nødvendigvis slette **all informasjon om process-en umiddelbart**.
+
+Parent kan fortsatt komme til å spørre:
+
+```text
+Did my child finish?
+How did it finish?
+What was its exit status?
+```
+
+gjennom `wait()` eller `waitpid()`.
+
+```text
+Child exits
+    │
+    ▼
+Kernel retains termination information
+    │
+    ▼
+Parent calls wait()
+    │
+    ▼
+Parent receives status
+    │
+    ▼
+Remaining process metadata can be reclaimed
+```
+
+Dette er en viktig del av **resource management**.
+
+---
+
+### Process IDs as Handles
+
+Når `fork()` returnerer til parent får parent childens **Process ID — PID**.
+
+```c
+pid_t child_pid = fork();
+```
+
+PID-en fungerer som en **handle** som user-level code kan bruke for å referere til en process kontrollert av kernel.
+
+```text
+User Process
+     │
+     │ PID
+     ▼
+Kernel
+     │
+     ▼
+Process Information / PCB
+```
+
+En handle er **ikke en pointer direkte inn i kernel memory**.
+
+Dette ville vært farlig:
+
+```text
+User Program
+    │
+    │ arbitrary pointer
+    ▼
+Kernel Memory
+```
+
+Et buggy eller malicious program kunne da pekt på vilkårlig kernel data.
+
+I stedet:
+
+```text
+User Program
+    │
+    │ handle / ID
+    ▼
+Kernel
+    │
+    ├── validate handle
+    └── find kernel object
+```
+
+Dette mønsteret kommer igjen gjennom hele operativsystemet.
+
+```text
+Process          → PID
+Open File        → File Descriptor
+Other Resources  → Kernel Handle
+```
+
+User program får altså et **kontrollert navn på ressursen**, ikke direkte tilgang til kernelens interne data structures.
+
+---
+
+### Reference Counting and Cleanup
+
+Boka bruker **reference counting** som modell for å forklare hvordan kernel vet når et kernel object kan slettes.
+
+Ideen er:
+
+```text
+Kernel Object
+     │
+     └── reference count
+```
+
+Når en ny reference opprettes:
+
+```text
+count++
+```
+
+Når en reference forsvinner:
+
+```text
+count--
+```
+
+Når:
+
+```text
+count == 0
+```
+
+kan kernel reclaim objectet.
+
+For en child process må kernel blant annet ta hensyn til at parent kan trenge childens termination-information senere.
+
+Det viktige prinsippet er derfor:
+
+> Et kernel object kan ikke slettes så lenge noen fortsatt kan ha en gyldig reference til informasjonen.
+
+I POSIX-systemer omtales en terminert child som ennå ikke er **reaped** av parent ofte som en **zombie process**.
+
+```text
+Child running
+     │
+     │ exit()
+     ▼
+Child terminated
+but status retained
+     │
+     │ parent wait()
+     ▼
+Status collected
+     │
+     ▼
+Process entry reclaimed
+```
+
+En zombie kjører altså **ikke** og bruker ikke CPU.
+
+Det som gjenstår er hovedsakelig metadata som parent fortsatt kan hente.
+
+---
+
+## Signals {.semantic-numbered}
+
+UNIX tilbyr også en mekanisme for **asynchronous notifications** mellom processes.
+
+Disse notificationene kalles **signals**.
+
+```text
+Process A
+    │
+    │ send signal
+    ▼
+Kernel
+    │
+    ▼
+Process B
+```
+
+Signals kan blant annet brukes ved:
+
+```text
+process termination
+suspension
+resume
+timer expiration
+user interrupts
+```
+
+Et kjent eksempel fra terminalen er:
+
+```text
+Ctrl+C
+  │
+  ▼
+SIGINT
+  │
+  ▼
+Running Process
+```
+
+Signalet leveres gjennom kernel.
+
+Hvis process-en har installert en signal handler kan denne kjøres når signalet blir levert.
+
+```text
+Process
+   │
+normal execution
+   │
+   │ signal arrives
+   ▼
+Signal Handler
+   │
+   ▼
+normal execution
+```
+
+Hvis programmet ikke har definert sin egen handler, bruker operating system signalets default behavior.
+
+::: {.callout-note .semantic-information}
+### `signal()` vs sending a signal
+
+Pensummaterialet omtaler **signals** som UNIX-mekanismen for notifications mellom processes.
+
+I POSIX C brukes vanligvis:
+
+```c
+signal(...)
+```
+
+eller `sigaction()` for å konfigurere hvordan en process **håndterer** et signal, mens:
+
+```c
+kill(pid, signal);
+```
+
+kan brukes for å **sende** et signal til en annen process.
+
+Det viktige her er selve mekanismen: kernel leverer en asynchronous notification til process-en.
+:::
+
+---
