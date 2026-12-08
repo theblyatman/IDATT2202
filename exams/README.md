@@ -1,3 +1,3 @@
-# Exam assets
+# Previous exams
 
-The original exam PDFs are not included or published until redistribution permission has been confirmed. Once confirmed, add the original, unmodified PDFs as `pdfs/2023.pdf`, `pdfs/2024.pdf`, and `pdfs/2025.pdf`; explicitly include the authorized files as Quarto project resources, and set `data-pdf-available="true"` on the matching year pages. Enable the corresponding exam checklist items in `index.qmd` as well. Remove or narrow the PDF ignore rule only after authorization. The native browser viewer provides an open-in-new-tab fallback for mobile browsers, including iOS; viewer controls depend on the browser.
+The PDFs in `pdfs/` are the original exam documents with suggested solutions, included with the user's permission. Quarto copies them through the project resources in `_quarto.yml`. Each exam page embeds the full PDF and provides direct open and download links. PDF controls depend on the browser; on mobile, opening the PDF directly provides a full-document fallback.
