@@ -1,0 +1,2544 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.10.18">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+
+<title>Implementing Multi-Threaded Processes – IDATT2202</title>
+<style>
+/* Default styles provided by pandoc.
+** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+*/
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: 1.5em;}
+div.column{flex: auto;}
+@media screen {
+div.columns{gap: min(4vw, 1.5em);}
+div.column{overflow-x: auto;}
+}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+/* CSS for syntax highlighting */
+html { -webkit-text-size-adjust: 100%; }
+pre > code.sourceCode { white-space: pre; position: relative; }
+pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+pre > code.sourceCode > span:empty { height: 1.2em; }
+.sourceCode { overflow: visible; }
+code.sourceCode > span { color: inherit; text-decoration: inherit; }
+div.sourceCode { margin: 1em 0; }
+pre.sourceCode { margin: 0; }
+@media screen {
+div.sourceCode { overflow: auto; }
+}
+@media print {
+pre > code.sourceCode { white-space: pre-wrap; }
+pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+}
+pre.numberSource code
+  { counter-reset: source-line 0; }
+pre.numberSource code > span
+  { position: relative; left: -4em; counter-increment: source-line; }
+pre.numberSource code > span > a:first-child::before
+  { content: counter(source-line);
+    position: relative; left: -1em; text-align: right; vertical-align: baseline;
+    border: none; display: inline-block;
+    -webkit-touch-callout: none; -webkit-user-select: none;
+    -khtml-user-select: none; -moz-user-select: none;
+    -ms-user-select: none; user-select: none;
+    padding: 0 4px; width: 4em;
+  }
+pre.numberSource { margin-left: 3em;  padding-left: 4px; }
+div.sourceCode
+  {   }
+@media screen {
+pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+}
+</style>
+
+
+<script src="../../../site_libs/quarto-nav/quarto-nav.js"></script>
+<script src="../../../site_libs/quarto-nav/headroom.min.js"></script>
+<script src="../../../site_libs/clipboard/clipboard.min.js"></script>
+<script src="../../../site_libs/quarto-search/autocomplete.umd.js"></script>
+<script src="../../../site_libs/quarto-search/fuse.min.js"></script>
+<script src="../../../site_libs/quarto-search/quarto-search.js"></script>
+<meta name="quarto:offset" content="../../../">
+<script src="../../../site_libs/quarto-html/quarto.js" type="module"></script>
+<script src="../../../site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="../../../site_libs/quarto-html/popper.min.js"></script>
+<script src="../../../site_libs/quarto-html/tippy.umd.min.js"></script>
+<script src="../../../site_libs/quarto-html/anchor.min.js"></script>
+<link href="../../../site_libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="../../../site_libs/quarto-html/quarto-syntax-highlighting-dark-b85bc7c33db8c58e0ec93c3465666fed.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<script src="../../../site_libs/bootstrap/bootstrap.min.js"></script>
+<link href="../../../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="../../../site_libs/bootstrap/bootstrap-70e62c07278502d365a9c96796cc0f84.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="dark">
+<script id="quarto-search-options" type="application/json">{
+  "location": "sidebar",
+  "copy-button": false,
+  "collapse-after": 1,
+  "panel-placement": "start",
+  "type": "overlay",
+  "limit": 15,
+  "keyboard-shortcut": [
+    "/"
+  ],
+  "show-item-context": "tree",
+  "language": {
+    "search-no-results-text": "No results",
+    "search-matching-documents-text": "matching documents",
+    "search-copy-link-title": "Copy link to search",
+    "search-hide-matches-text": "Hide additional matches",
+    "search-more-match-text": "more match in this document",
+    "search-more-matches-text": "more matches in this document",
+    "search-clear-button-title": "Clear",
+    "search-text-placeholder": "Search notes...",
+    "search-detached-cancel-button-title": "Cancel",
+    "search-submit-button-title": "Submit",
+    "search-label": "Search"
+  }
+}</script>
+<script>
+// Restore the local preference before layout; the control joins the existing search bar.
+(() => {
+  const root = document.documentElement;
+  const storageKey = "idatt2202.focus-mode";
+  try {
+    root.classList.toggle("focus-mode", localStorage.getItem(storageKey) === "on");
+  } catch (_) { /* Reading still works when storage is unavailable. */ }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    const desktop = document.querySelector(".quarto-title-breadcrumbs");
+    const mobile = document.querySelector(".quarto-secondary-nav .quarto-page-breadcrumbs");
+    if (!desktop || !mobile || !document.getElementById("quarto-search")) {
+      root.classList.remove("focus-mode");
+      return;
+    }
+
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "focus-mode-toggle";
+    const icon = document.createElement("i");
+    icon.setAttribute("aria-hidden", "true");
+    button.append(icon);
+    const desktopQuery = window.matchMedia("(min-width: 992px)");
+
+    function updateButton() {
+      const active = root.classList.contains("focus-mode");
+      const label = active ? "Exit focus mode" : "Focus mode";
+      button.setAttribute("aria-pressed", String(active));
+      button.setAttribute("aria-label", label);
+      button.title = label;
+      icon.className = active ? "bi bi-fullscreen-exit" : "bi bi-fullscreen";
+    }
+
+    function placeButton() {
+      (desktopQuery.matches ? desktop : mobile).append(button);
+    }
+
+    function setFocus(active) {
+      // Keep the text nearest the upper reading area at the same viewport position.
+      const main = document.querySelector("main.content");
+      const anchor = main && [...main.querySelectorAll("p, li, pre, table, h2, h3, h4")]
+        .find(el => {
+          const rect = el.getBoundingClientRect();
+          return rect.bottom > 120 && rect.top < window.innerHeight && rect.height > 0;
+        });
+      const before = anchor?.getBoundingClientRect().top;
+      root.classList.toggle("focus-mode", active);
+      updateButton();
+      if (anchor && before !== undefined) {
+        window.scrollBy({ top: anchor.getBoundingClientRect().top - before, behavior: "instant" });
+      }
+      try { localStorage.setItem(storageKey, active ? "on" : "off"); } catch (_) {}
+      window.dispatchEvent(new Event("resize"));
+    }
+
+    button.addEventListener("click", () => setFocus(!root.classList.contains("focus-mode")));
+    document.addEventListener("keydown", event => {
+      if (event.key !== "Escape" || event.defaultPrevented || !root.classList.contains("focus-mode")) return;
+      const target = event.target;
+      if (target instanceof Element && target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='dialog'], [role='menu'], [aria-expanded='true']")) return;
+      if (document.querySelector("body.aa-Detached, .modal.show, dialog[open], [role='dialog'][aria-modal='true'], :popover-open")) return;
+      setFocus(false);
+    });
+    placeButton();
+    updateButton();
+    desktopQuery.addEventListener("change", placeButton);
+  });
+})();
+</script>
+
+
+<link rel="stylesheet" href="../../../notebook.css">
+<link rel="stylesheet" href="../../../active-recall/active-recall.css">
+</head>
+
+<body class="nav-sidebar docked quarto-light">
+
+<div id="quarto-search-results"></div>
+  <header id="quarto-header" class="headroom fixed-top">
+  <nav class="quarto-secondary-nav">
+    <div class="container-fluid d-flex">
+      <button type="button" class="quarto-btn-toggle btn" data-bs-toggle="collapse" role="button" data-bs-target=".quarto-sidebar-collapse-item" aria-controls="quarto-sidebar" aria-expanded="false" aria-label="Toggle sidebar navigation" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
+        <i class="bi bi-layout-text-sidebar-reverse"></i>
+      </button>
+        <nav class="quarto-page-breadcrumbs" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item">Operating Systems</li><li class="breadcrumb-item"><a href="../../../pensum/Operating Systems/04-concurency-threads/00-concurrency-and-threads.html">Concurrency &amp; Threads</a></li><li class="breadcrumb-item"><a href="../../../pensum/Operating Systems/04-concurency-threads/06-implementing-multithreaded-processes.html">Implementing Multi-Threaded Processes</a></li></ol></nav>
+        <a class="flex-grow-1" role="navigation" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item" aria-controls="quarto-sidebar" aria-expanded="false" aria-label="Toggle sidebar navigation" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">      
+        </a>
+      <button type="button" class="btn quarto-search-button" aria-label="Search" onclick="window.quartoOpenSearch();">
+        <i class="bi bi-search"></i>
+      </button>
+    </div>
+  </nav>
+</header>
+<!-- content -->
+<div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article">
+<!-- sidebar -->
+  <nav id="quarto-sidebar" class="sidebar collapse collapse-horizontal quarto-sidebar-collapse-item sidebar-navigation docked overflow-auto">
+    <div class="pt-lg-2 mt-2 text-left sidebar-header">
+    <div class="sidebar-title mb-0 py-0">
+      <a href="../../../">IDATT2202</a> 
+    </div>
+      </div>
+        <div class="mt-2 flex-shrink-0 align-items-center">
+        <div class="sidebar-search">
+        <div id="quarto-search" class="" title="Search"></div>
+        </div>
+        </div>
+    <div class="sidebar-menu-container"> 
+    <ul class="list-unstyled mt-1">
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-1" role="navigation" aria-expanded="true">
+ <span class="menu-text">Background</span></a>
+          <a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-1" role="navigation" aria-expanded="true" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-1" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-2" role="navigation" aria-expanded="false">
+ <span class="menu-text">Hardware</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-2" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-2" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/00-computer-basics/00-overview.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Introduksjon</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/00-computer-basics/01-ram.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">RAM</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/00-computer-basics/02-cpu-alu.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">ALU</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/00-computer-basics/03-cpu-cu.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Control Unit</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/00-computer-basics/04-cpu-cache.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Cache</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/00-computer-basics/05-cpu-registers.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Registers</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/00-computer-basics/06-instruction-cycle.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Instruction Cycle</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-3" role="navigation" aria-expanded="false">
+ <span class="menu-text">Linux</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-3" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-3" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/03-linux-unix/00-linux-cli.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Linux CLI</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/03-linux-unix/01-filesystem-cli.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Filesystem CLI</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/03-linux-unix/02-process-tools.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Process Tools</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/03-linux-unix/03-permissions.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Permissions</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/03-linux-unix/04-redirection-pipes.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Redirection and Pipes</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/03-linux-unix/05-compiling-debugging.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Compiling and Debugging</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-4" role="navigation" aria-expanded="true">
+ <span class="menu-text">C Programming</span></a>
+          <a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-4" role="navigation" aria-expanded="true" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-4" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-5" role="navigation" aria-expanded="false">
+ <span class="menu-text">Fundamentals</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-5" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-5" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/01-introduction-to-c.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Introduction to C</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/02-data-types-and-operators.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Data Types and Operators</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/03-control-flow-and-functions.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Control Flow and Functions</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/04-arrays-and-strings.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Arrays and Strings</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/05-pointers.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Pointers</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/06-memory-management.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Memory Management</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/07-structs-and-function-pointers.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Structs and Function Pointers</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/08-standard-io.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Standard I/O</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/09-command-line-arguments.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Command-Line Arguments</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/10-c-fundamentals-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">C Fundamentals - Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-6" role="navigation" aria-expanded="false">
+ <span class="menu-text">System Programming</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-6" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-6" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/01-libc-and-system-calls.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">libc and System Calls</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/02-file-io.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File I/O</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/03-process-management.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Process Management</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/04-pipes-and-redirection.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Pipes and Redirection</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/05-implementing-a-shell.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Implementing a Shell</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/06-signals.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Signals</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/07-memory-mapping.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Memory Mapping</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/08-system-programming-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">System Programming - Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-7" role="navigation" aria-expanded="false">
+ <span class="menu-text">Concurrency &amp; Safety</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-7" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-7" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/03-concurrency-and-memory-safety/01-posix-threads.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">POSIX Threads</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/03-concurrency-and-memory-safety/02-thread-synchronization.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Thread Synchronization</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/03-concurrency-and-memory-safety/03-memory-safety.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Memory Safety</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/03-concurrency-and-memory-safety/04-concurrency-and-safety-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Concurrency and Safety - Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-8" role="navigation" aria-expanded="true">
+ <span class="menu-text">Operating Systems</span></a>
+          <a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-8" role="navigation" aria-expanded="true" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-8" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-9" role="navigation" aria-expanded="false">
+ <span class="menu-text">Introduction</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-9" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-9" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/01-introduction/1.1-what-is-an-operating-system.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">What Is an Operating System?</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/01-introduction/1.2-operating-system-evaluation.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Operating System Evaluation</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/01-introduction/1.3-operating-system-past-present-and-future.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Operating Systems: Past, Present, and Future</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-10" role="navigation" aria-expanded="false">
+ <span class="menu-text">Kernel Abstraction</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-10" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-10" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/01-process-abstraction.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">The Process Abstraction</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/02-process.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Process</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/03-dual-mode-operation.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Dual-Mode Operation</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/04-mode-transfers.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Types of Mode Transfer</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/05-safe-mode-transfer.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Safe Mode Transfer</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/06-secure-system-calls.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Secure System Calls</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/07-starting-a-new-processes.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Starting a New Process</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/08-upcalls.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Upcalls</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/09-booting-the-kernel.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Booting the Kernel</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/10-virtual-machines.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Virtual Machines</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/11-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Kernel Abstraction — Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-11" role="navigation" aria-expanded="false">
+ <span class="menu-text">Programming Interface</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-11" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-11" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/03-programming-interface/00-programming-interface.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">The Programming Interface</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/03-programming-interface/01-process-managment.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Process Management</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/03-programming-interface/02-input-output.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Input / Output</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/03-programming-interface/03-implementing-a-shell.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Implementing a Shell</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/03-programming-interface/04-interprocess-communication.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Interprocess Communication</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/03-programming-interface/05-operating-system-structure.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Operating System Structure</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/03-programming-interface/06-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">The Programming Interface - Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-12" role="navigation" aria-expanded="true">
+ <span class="menu-text">Concurrency &amp; Threads</span></a>
+          <a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-12" role="navigation" aria-expanded="true" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-12" class="collapse list-unstyled sidebar-section depth2 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/00-concurrency-and-threads.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Concurrency and Threads</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/01-thread-use-cases.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Thread Use Cases</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/02-thread-abstraction.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Thread Abstraction</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/03-simple-thread-api.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Simple Thread API</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/04-thread-data-structures.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Thread Data Structures</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/05-thread-life-cycle.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Thread Life Cycle</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/06-implementing-multithreaded-processes.html" class="sidebar-item-text sidebar-link active">
+ <span class="menu-text">Implementing Multi-Threaded Processes</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/07-concurrency-and-threads-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Concurrency and Threads — Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-13" role="navigation" aria-expanded="false">
+ <span class="menu-text">Address Translation</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-13" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-13" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/01-address-translation-concept.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Address Translation Concept</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/02-base-and-bounds.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Base and Bounds</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/03-segmentation.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Segmentation</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/04-paging.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Paging</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/05-multi-level-translation.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Multi-Level Translation</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/06-efficient-address-translation.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Efficient Address Translation</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/07-software-protection.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Software Protection</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/08-address-translation-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Address Translation — Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-14" role="navigation" aria-expanded="false">
+ <span class="menu-text">Caching</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-14" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-14" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/01-cache-concept.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Cache Concept</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/02-memory-hierarchy.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Memory Hierarchy</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/03-when-caches-work-and-when-they-dont.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">When Caches Work and When They Do Not</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/04-memory-cache-lookup.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Memory Cache Lookup</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/05-replacement-policies.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Replacement Policies</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/06-memory-mapped-files.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Memory-Mapped Files</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/07-virtual-memory.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Virtual Memory</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/08-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Caching and Virtual Memory — Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-15" role="navigation" aria-expanded="false">
+ <span class="menu-text">Synchronization</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-15" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-15" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/01-synchronization-challenges.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Synchronization Challenges</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/02-shared-objects.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Shared Objects</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/03-locks-mutual-exclusion.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Locks: Mutual Exclusion</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/04-condition-variables.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Condition Variables</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/05-designing-shared-objects.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Designing and Implementing Shared Objects</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/06-synchronization-case-studies.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Synchronization Case Studies</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/07-implementing-synchronization.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Implementing Synchronization</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/08-semaphores.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Semaphores</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/09-synchronization-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Synchronization Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-16" role="navigation" aria-expanded="false">
+ <span class="menu-text">Deadlocks</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-16" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-16" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/01-multiprocessor-lock-performance.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Multiprocessor Lock Performance</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/02-lock-design-patterns.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Lock Design Patterns</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/03-mcs-locks.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">MCS Locks</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/04-read-copy-update.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Read-Copy-Update (RCU)</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/05-deadlock-fundamentals.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Deadlock Fundamentals</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/06-deadlock-prevention.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Deadlock Prevention</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/07-bankers-algorithm.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Deadlock Avoidance and Banker’s Algorithm</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/08-deadlock-detection-and-recovery.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Deadlock Detection and Recovery</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/09-advanced-sync-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Advanced Synchronization Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-17" role="navigation" aria-expanded="false">
+ <span class="menu-text">Scheduling</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-17" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-17" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/01-scheduling-fundamentals.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Scheduling Fundamentals</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/02-fifo-and-sjf.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">FIFO and Shortest Job First</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/03-round-robin.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Round Robin Scheduling</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/04-max-min-fairness.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Max-Min Fairness</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/05-multilevel-feedback-queue.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Multi-Level Feedback Queue</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/06-multiprocessor-affinity-scheduling.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Multiprocessor Affinity Scheduling</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/07-parallel-application-scheduling.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Scheduling Parallel Applications</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/08-scheduling-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Scheduling Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-18" role="navigation" aria-expanded="false">
+ <span class="menu-text">File Systems</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-18" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-18" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/01-persistent-storage-fundamentals.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Persistent Storage Fundamentals</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/02-file-system-abstraction.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File System Abstraction</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/03-file-system-api.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File System API</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/04-file-system-layers-and-caching.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File System Layers and Caching</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/05-device-io-mechanisms.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Device I/O Mechanisms</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/06-magnetic-disks-and-scheduling.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Magnetic Disks and Scheduling</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/07-flash-storage-and-ssds.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Flash Storage and SSDs</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/08-file-system-implementation.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File System Implementation</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/09-directory-implementation.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Directory Implementation</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/10-fat-file-system.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">FAT File System</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/11-ffs-inodes-and-locality.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">FFS: Inodes and Locality</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/12-ntfs-extents-and-mft.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">NTFS: Extents and Master File Table</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/13-copy-on-write-file-systems.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Copy-on-Write File Systems</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/14-file-and-directory-access.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File and Directory Access</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/15-file-system-design-comparison.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File System Design Comparison</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/16-storage-and-io-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Storage and I/O Practical</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/17-file-system-layout-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File System Layout Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+      </ul>
+  </li>
+    </ul>
+    </div>
+</nav>
+<div id="quarto-sidebar-glass" class="quarto-sidebar-collapse-item" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item"></div>
+<!-- margin-sidebar -->
+    <div id="quarto-margin-sidebar" class="sidebar margin-sidebar">
+        <nav id="TOC" role="doc-toc" class="toc-active">
+    <h2 id="toc-title">On this page</h2>
+   
+  <ul>
+  <li><a href="#implementing-multi-threaded-processes" id="toc-implementing-multi-threaded-processes" class="nav-link active" data-scroll-target="#implementing-multi-threaded-processes">Implementing Multi-Threaded Processes</a></li>
+  <li><a href="#where-should-threads-be-managed" id="toc-where-should-threads-be-managed" class="nav-link" data-scroll-target="#where-should-threads-be-managed">Where Should Threads Be Managed?</a></li>
+  <li><a href="#kernel-threads" id="toc-kernel-threads" class="nav-link" data-scroll-target="#kernel-threads">Kernel Threads</a>
+  <ul class="collapse">
+  <li><a href="#per-thread-kernel-state" id="toc-per-thread-kernel-state" class="nav-link" data-scroll-target="#per-thread-kernel-state">Per-Thread Kernel State</a></li>
+  <li><a href="#creating-a-kernel-thread" id="toc-creating-a-kernel-thread" class="nav-link" data-scroll-target="#creating-a-kernel-thread">Creating a Kernel Thread</a></li>
+  <li><a href="#thread-operations-and-kernel-transitions" id="toc-thread-operations-and-kernel-transitions" class="nav-link" data-scroll-target="#thread-operations-and-kernel-transitions">Thread Operations and Kernel Transitions</a></li>
+  </ul></li>
+  <li><a href="#user-level-threads-without-kernel-support" id="toc-user-level-threads-without-kernel-support" class="nav-link" data-scroll-target="#user-level-threads-without-kernel-support">User-Level Threads Without Kernel Support</a>
+  <ul class="collapse">
+  <li><a href="#user-level-scheduler" id="toc-user-level-scheduler" class="nav-link" data-scroll-target="#user-level-scheduler">User-Level Scheduler</a></li>
+  <li><a href="#why-user-level-threads-are-cheap" id="toc-why-user-level-threads-are-cheap" class="nav-link" data-scroll-target="#why-user-level-threads-are-cheap">Why User-Level Threads Are Cheap</a></li>
+  <li><a href="#blocking-system-calls" id="toc-blocking-system-calls" class="nav-link" data-scroll-target="#blocking-system-calls">Blocking System Calls</a></li>
+  <li><a href="#the-multiprocessor-problem" id="toc-the-multiprocessor-problem" class="nav-link" data-scroll-target="#the-multiprocessor-problem">The Multiprocessor Problem</a></li>
+  <li><a href="#preemptive-user-level-threads" id="toc-preemptive-user-level-threads" class="nav-link" data-scroll-target="#preemptive-user-level-threads">Preemptive User-Level Threads</a></li>
+  </ul></li>
+  <li><a href="#user-level-threads-with-kernel-support" id="toc-user-level-threads-with-kernel-support" class="nav-link" data-scroll-target="#user-level-threads-with-kernel-support">User-Level Threads With Kernel Support</a>
+  <ul class="collapse">
+  <li><a href="#the-hybrid-idea" id="toc-the-hybrid-idea" class="nav-link" data-scroll-target="#the-hybrid-idea">The Hybrid Idea</a></li>
+  <li><a href="#hybrid-thread_join" id="toc-hybrid-thread_join" class="nav-link" data-scroll-target="#hybrid-thread_join">Hybrid <code>thread_join()</code></a></li>
+  <li><a href="#user-threads-over-kernel-threads" id="toc-user-threads-over-kernel-threads" class="nav-link" data-scroll-target="#user-threads-over-kernel-threads">User Threads over Kernel Threads</a></li>
+  <li><a href="#per-processor-kernel-threads" id="toc-per-processor-kernel-threads" class="nav-link" data-scroll-target="#per-processor-kernel-threads">Per-Processor Kernel Threads</a></li>
+  <li><a href="#remaining-problems" id="toc-remaining-problems" class="nav-link" data-scroll-target="#remaining-problems">Remaining Problems</a></li>
+  </ul></li>
+  <li><a href="#scheduler-activations" id="toc-scheduler-activations" class="nav-link" data-scroll-target="#scheduler-activations">Scheduler Activations</a>
+  <ul class="collapse">
+  <li><a href="#virtual-processors" id="toc-virtual-processors" class="nav-link" data-scroll-target="#virtual-processors">Virtual Processors</a></li>
+  <li><a href="#increasing-the-number-of-virtual-processors" id="toc-increasing-the-number-of-virtual-processors" class="nav-link" data-scroll-target="#increasing-the-number-of-virtual-processors">Increasing the Number of Virtual Processors</a></li>
+  <li><a href="#decreasing-the-number-of-virtual-processors" id="toc-decreasing-the-number-of-virtual-processors" class="nav-link" data-scroll-target="#decreasing-the-number-of-virtual-processors">Decreasing the Number of Virtual Processors</a></li>
+  <li><a href="#transition-to-waiting" id="toc-transition-to-waiting" class="nav-link" data-scroll-target="#transition-to-waiting">Transition to <code>WAITING</code></a></li>
+  <li><a href="#waiting-ready" id="toc-waiting-ready" class="nav-link" data-scroll-target="#waiting-ready"><code>WAITING → READY</code></a></li>
+  <li><a href="#running-idle" id="toc-running-idle" class="nav-link" data-scroll-target="#running-idle"><code>RUNNING → Idle</code></a></li>
+  <li><a href="#why-scheduler-activations-matter" id="toc-why-scheduler-activations-matter" class="nav-link" data-scroll-target="#why-scheduler-activations-matter">Why Scheduler Activations Matter</a></li>
+  </ul></li>
+  <li><a href="#comparing-the-three-models" id="toc-comparing-the-three-models" class="nav-link" data-scroll-target="#comparing-the-three-models">Comparing the Three Models</a></li>
+  </ul>
+</nav>
+    </div>
+<!-- main -->
+<main class="content" id="quarto-document-content">
+
+<header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item">Operating Systems</li><li class="breadcrumb-item"><a href="../../../pensum/Operating Systems/04-concurency-threads/00-concurrency-and-threads.html">Concurrency &amp; Threads</a></li><li class="breadcrumb-item"><a href="../../../pensum/Operating Systems/04-concurency-threads/06-implementing-multithreaded-processes.html">Implementing Multi-Threaded Processes</a></li></ol></nav>
+<div class="quarto-title">
+<h1 class="title">Implementing Multi-Threaded Processes</h1>
+</div>
+
+
+
+<div class="quarto-title-meta">
+
+    
+  
+    
+  </div>
+  
+
+
+</header>
+
+
+<section id="implementing-multi-threaded-processes" class="level2 semantic-numbered">
+<h2 class="semantic-numbered anchored" data-anchor-id="implementing-multi-threaded-processes">Implementing Multi-Threaded Processes</h2>
+<p>I de forrige delene har vi brukt thread abstractionen uten å fokusere på <strong>hvor thread management faktisk implementeres</strong>.</p>
+<p>Vi har allerede sett at et <code>thread system</code> trenger:</p>
+<ul>
+<li>TCBs</li>
+<li>ready list</li>
+<li>waiting lists</li>
+<li>finished list</li>
+<li>scheduler</li>
+<li>context switching</li>
+</ul>
+<p>Spørsmålet i 4.8 er:</p>
+<blockquote class="blockquote">
+<p><strong>Skal dette håndteres av kernel, av et user-level thread library, eller av begge?</strong></p>
+</blockquote>
+<p>Boka beskriver tre hovedmodeller:</p>
+<div id="fig-process-abstraction" class="quarto-float quarto-figure quarto-figure-center anchored" data-fig-align="center">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-process-abstraction-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="images/ThreadImplementation.png" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:95.0%">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-process-abstraction-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;1: Process Abstraction
+</figcaption>
+</figure>
+</div>
+<p>De gir programmereren omtrent samme <strong>thread abstraction</strong>, men <code>implementation</code>, <code>overhead</code> og <code>limitations</code> er forskjellige.</p>
+<hr>
+</section>
+<section id="where-should-threads-be-managed" class="level2 semantic-numbered">
+<h2 class="semantic-numbered anchored" data-anchor-id="where-should-threads-be-managed">Where Should Threads Be Managed?</h2>
+<p>Et program kan bruke calls som:</p>
+<pre class="text"><code>thread_create() // init
+thread_yield()  // give way to other thread
+thread_join()   // wait for child thread
+thread_exit()   // finish</code></pre>
+<p>men <code>noen</code> må implementere det som faktisk skjer:</p>
+<pre class="text"><code>thread_create()
+      ↓
+create stack + TCB
+      ↓
+place thread on ready list
+      ↓
+scheduler eventually runs it</code></pre>
+<p><strong>Det finnes to naturlige steder å gjøre dette:</strong></p>
+<pre class="text"><code>Application Address Space
+        ↓
+(User-Level Thread Library)
+
+ELLER
+
+Kernel
+ ↓
+(Kernel Thread System)</code></pre>
+<p>Hybrid-modeller kombinerer begge.</p>
+<p>Den viktigste forskjellen gjennom hele 4.8 er derfor:</p>
+<pre class="text"><code>Who knows that the individual threads exist?
+
+Kernel Threads
+→ kernel knows each thread
+
+Pure User-Level Threads
+→ only the application knows
+
+Hybrid
+→ both levels cooperate</code></pre>
+<hr>
+</section>
+<section id="kernel-threads" class="level2 semantic-numbered">
+<h2 class="semantic-numbered anchored" data-anchor-id="kernel-threads">Kernel Threads</h2>
+<p>Den enkleste måten å implementere multi-threaded processes på er å la <code>kernel representere og administrere hver thread direkte</code>.</p>
+<div id="fig-kernel-thread-implementation" class="quarto-float quarto-figure quarto-figure-center anchored" data-fig-align="center">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-kernel-thread-implementation-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="images/KernelThreadImplementation.png" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:85.0%">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-kernel-thread-implementation-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;2: Process Abstraction
+</figcaption>
+</figure>
+</div>
+<p>Kernel scheduler kan derfor schedule hver thread uavhengig av de andre.</p>
+<pre class="text"><code>Core 0 → Thread A
+Core 1 → Thread B
+Core 2 → Thread C</code></pre>
+<p>Dette passer direkte med lifecycle-modellen fra 4.5:</p>
+<pre class="text"><code>READY
+ ↓
+Kernel Scheduler
+ ↓
+RUNNING</code></pre>
+<hr>
+<section id="per-thread-kernel-state" class="level3">
+<h3 class="anchored" data-anchor-id="per-thread-kernel-state">Per-Thread Kernel State</h3>
+<p>Boka beskriver tre sentrale pieces for en thread i en user process:</p>
+<pre class="text"><code>Thread
+  │
+  ├── User-Level Stack
+  │
+  ├── Kernel Interrupt Stack
+  │
+  └── Kernel TCB</code></pre>
+<section id="user-level-stack" class="level4">
+<h4 class="anchored" data-anchor-id="user-level-stack">User-Level Stack</h4>
+<p>User-level Stack brukes mens thread-en kjører <code>vanlig application code i user mode</code>.</p>
+<pre class="text"><code>User Mode -&gt; User-Level Stack</code></pre>
+<p>Her ligger blant annet function calls, local variables og return addresses fra application code.</p>
+</section>
+<section id="kernel-interrupt-stack" class="level4">
+<h4 class="anchored" data-anchor-id="kernel-interrupt-stack">Kernel Interrupt Stack</h4>
+<p>Når thread-en går inn i kernel, <code>brukes en egen kernel stack</code>.</p>
+<p>Dette kan skje ved:</p>
+<pre class="text"><code>system call
+processor exception
+interrupt</code></pre>
+<p>Konseptuelt:</p>
+<pre class="text"><code>Thread A
+User Mode
+   │
+   │ system call
+   ▼
+Kernel Mode
+   │
+   ▼
+Thread A's Kernel Stack</code></pre>
+<p>Denne stack-en brukes til <strong>kernel-level execution</strong> knyttet til den aktuelle thread-en.</p>
+</section>
+<section id="kernel-tcb" class="level4">
+<h4 class="anchored" data-anchor-id="kernel-tcb">Kernel TCB</h4>
+<p>Kernel TCB-en holder per-thread state som kernel trenger for:</p>
+<pre class="text"><code>scheduling
+save / restore registers
+thread lifecycle
+thread metadata</code></pre>
+<p>Dette er TCB-modellen fra 4.4, men nå ligger den i kernel.</p>
+<hr>
+</section>
+</section>
+<section id="creating-a-kernel-thread" class="level3">
+<h3 class="anchored" data-anchor-id="creating-a-kernel-thread">Creating a Kernel Thread</h3>
+<p>Når user code oppretter en thread, samarbeider <code>thread library</code> (POSIX) og <code>kernel</code>.</p>
+<p>Boka beskriver flowen omtrent slik:</p>
+<pre class="text"><code>User Thread Library
+        │
+        │ allocate user-level stack
+        ▼
+     system call
+        │
+        ▼
+      Kernel
+        │
+        ├── allocate TCB
+        ├── allocate kernel interrupt stack
+        ├── initialize register state
+        └── set starting procedure
+                │
+                ▼
+              READY
+                │
+          put on ready list</code></pre>
+<p>Thread library oppretter altså user stack-en, mens kernel oppretter kernel state-en.</p>
+<p>Kernel arrangerer initial register state slik at thread-en senere starter i den requested procedure-en når scheduler kjører den.</p>
+<pre class="text"><code>thread_create(..., worker, arg)
+            ↓
+new thread becomes READY
+            ↓
+scheduler selects it
+            ↓
+execution begins in worker(arg)</code></pre>
+<p>Kernel returnerer også en <strong>unique thread identifier</strong> til user programmet.</p>
+<p>Denne kan senere brukes av for eksempel:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb14"><pre class="sourceCode c code-with-copy"><code class="sourceCode c"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a>thread_join<span class="op">(</span>thread<span class="op">);</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Kernel må også ha en kobling mellom process-en og threadene dens:</p>
+<pre class="text"><code>Process Control Block
+        │
+        ├── TCB A
+        ├── TCB B
+        └── TCB C</code></pre>
+<p>Hvis process-en terminerer, må kernel kunne terminere de andre threadene som tilhører process-en.</p>
+<hr>
+</section>
+<section id="thread-operations-and-kernel-transitions" class="level3">
+<h3 class="anchored" data-anchor-id="thread-operations-and-kernel-transitions">Thread Operations and Kernel Transitions</h3>
+<p>Med kernel threads må user-level thread operations be kernel om å utføre thread management.</p>
+<p>For eksempel:</p>
+<pre class="text"><code>Application
+    │
+thread_yield()
+    │
+    ▼
+ system call
+    │
+    ▼
+  Kernel
+    │
+    ▼
+change thread state
+    +
+run scheduler</code></pre>
+<p>Det samme gjelder conceptually:</p>
+<pre class="text"><code>thread_create()
+thread_join()
+thread_yield()
+thread_exit()</code></pre>
+<p>Dette gir en viktig tradeoff:</p>
+<pre class="text"><code>Kernel knows every thread
+        ↓
+kernel can schedule threads independently
+        ↓
+blocking and multicore work naturally
+
+MEN
+
+thread management from user mode
+        ↓
+often requires kernel transition (mode-switching)</code></pre>
+<hr>
+</section>
+</section>
+<section id="user-level-threads-without-kernel-support" class="level2 semantic-numbered">
+<h2 class="semantic-numbered anchored" data-anchor-id="user-level-threads-without-kernel-support">User-Level Threads Without Kernel Support</h2>
+<p><code>User-Level Thread Library</code> - Threads kan også implementeres <strong>helt i user space</strong>, uten at kernel vet at de eksisterer. User-Level Thread Library er en software package som lar utviklere å opprette og manage threads i user-space uten direkte innblanding eller støtte fra Kernel.</p>
+<p>Boka bruker betegnelsen:</p>
+<blockquote class="blockquote">
+<p><strong>green threads</strong></p>
+</blockquote>
+<p>Her ligger thread implementationen som et library inne i process-en.</p>
+<div id="fig-user-level-thread" class="quarto-float quarto-figure quarto-figure-center anchored" data-fig-align="center">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-user-level-thread-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="images/User-Level-Thread.png" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:95.0%">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-user-level-thread-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;3: Process Abstraction
+</figcaption>
+</figure>
+</div>
+<p>Alle data structures fra thread systemet ligger i processens <code>eget</code> <strong>address space</strong>.</p>
+<p>Fra kernel sitt perspektiv ser application-en derimot ut som en vanlig <strong>single-threaded process</strong>:</p>
+<blockquote class="blockquote">
+<p><strong>Kernel vet altså ikke hvilken green thread som kjører.</strong></p>
+</blockquote>
+<hr>
+<section id="user-level-scheduler" class="level3">
+<h3 class="anchored" data-anchor-id="user-level-scheduler">User-Level Scheduler</h3>
+<p>Thread library implementerer selv funksjoner som:</p>
+<pre class="text"><code>thread_create()
+thread_yield()
+thread_join()
+thread_exit()
+
+TCBs
+ready list
+waiting lists
+scheduler</code></pre>
+<p>Et call som <code>thread_yield()</code> kan derfor håndteres som en vanlig user-level function/procedure call:</p>
+<pre class="text"><code>Thread A
+RUNNING
+   │
+   │ thread_yield()
+   ▼
+User-Level Scheduler
+   │
+   │ choose Thread B
+   ▼
+restore TCB B
+   │
+   ▼
+Thread B
+RUNNING</code></pre>
+<p>Kernel trenger <code>ikke involveres</code> i selve user-thread switch-en.</p>
+<hr>
+</section>
+<section id="why-user-level-threads-are-cheap" class="level3">
+<h3 class="anchored" data-anchor-id="why-user-level-threads-are-cheap">Why User-Level Threads Are Cheap</h3>
+<p>Kernel-thread modellen kan kreve:</p>
+<pre class="text"><code>thread operation
+      ↓
+user → kernel transition
+      ↓
+kernel thread management
+      ↓
+kernel → user</code></pre>
+<p>Pure user-level threads kan i stedet gjøre:</p>
+<pre class="text"><code>thread operation
+      ↓
+ordinary procedure call
+      ↓
+user-level scheduler</code></pre>
+<p>Det gjør operations som thread creation, switching og synchronization potensielt <strong>lightweight</strong>.</p>
+<p>User-level scheduler kan også implementere application-specific scheduling policies uten at kernel må endres.</p>
+<p>Men denne modellen har to store problemer.</p>
+<hr>
+</section>
+<section id="blocking-system-calls" class="level3">
+<h3 class="anchored" data-anchor-id="blocking-system-calls">Blocking System Calls</h3>
+<p>Kernel kjenner bare process-en som én schedulable execution context.</p>
+<p>Anta:</p>
+<pre class="text"><code>Process P
+
+Thread A → RUNNING
+Thread B → READY
+Thread C → READY</code></pre>
+<p>Thread A gjør en blocking system call:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb24"><pre class="sourceCode c code-with-copy"><code class="sourceCode c"><span id="cb24-1"><a href="#cb24-1" aria-hidden="true" tabindex="-1"></a>read<span class="op">(</span>fd<span class="op">,</span> buffer<span class="op">,</span> size<span class="op">);</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Hvis data ikke er tilgjengelig:</p>
+<pre class="text"><code>Thread A
+   │
+   │ blocking read()
+   ▼
+Kernel
+   │
+   ▼
+Process P blocks</code></pre>
+<p>Kernel vet ikke at B og C finnes som READY user-level threads.</p>
+<p>Resultatet blir:</p>
+<pre class="text"><code>Thread A blocks in kernel
+          ↓
+entire process is blocked
+          ↓
+Thread B cannot run
+Thread C cannot run</code></pre>
+<p>Dette er en sentral begrensning ved pure green threads:</p>
+<blockquote class="blockquote">
+<p><strong>Én blocking system call kan blokkere alle user-level threads i process-en.</strong></p>
+</blockquote>
+<hr>
+</section>
+<section id="the-multiprocessor-problem" class="level3">
+<h3 class="anchored" data-anchor-id="the-multiprocessor-problem">The Multiprocessor Problem</h3>
+<p>Den andre store begrensningen oppstår på multi-core systems.</p>
+<p>User-level thread library kan ha:</p>
+<pre class="text"><code>Thread A
+Thread B
+Thread C
+Thread D</code></pre>
+<p>men kernel ser fortsatt bare:</p>
+<pre class="text"><code>Process P
+→ one schedulable execution context</code></pre>
+<p>Dermed kan kernel ikke direkte gjøre:</p>
+<pre class="text"><code>Core 0 → Thread A
+Core 1 → Thread B</code></pre>
+<p>for <code>kernel vet ikke at A og B finnes som separate schedulable threads</code>.</p>
+<pre class="text"><code>Many Green Threads
+       ↓
+One kernel-visible execution context
+       ↓
+Cannot execute multiple user threads
+simultaneously on multiple processors</code></pre>
+<p>Kernel kan bare schedule process-en som den ene execution context-en den kjenner.</p>
+<hr>
+</section>
+<section id="preemptive-user-level-threads" class="level3">
+<h3 class="anchored" data-anchor-id="preemptive-user-level-threads">Preemptive User-Level Threads</h3>
+<p>Pure user-level threads kan likevel implementere <strong>preemption</strong>.</p>
+<p>Problemet er:</p>
+<blockquote class="blockquote">
+<p>Hvis kernel ikke scheduler green threads, hvordan får user-level scheduler kontroll tilbake fra en running thread?</p>
+</blockquote>
+<p>Boka bruker mechanismen fra Chapter 2:</p>
+<pre class="text"><code>upcalls / signals</code></pre>
+<p>På UNIX kan et timer signal brukes.</p>
+<p><strong>Først</strong> registrerer thread library hos kernel:</p>
+<pre class="text"><code>timer signal handler
+       +
+  signal stack</code></pre>
+<p><strong>Deretter</strong>:</p>
+<pre class="text"><code>User Thread A
+RUNNING
+   │
+   │ hardware timer interrupt
+   ▼
+Kernel Interrupt Handler
+   │
+   │ save process register state
+   ▼
+Signal Stack
+   │
+   ▼
+User-Level Signal Handler</code></pre>
+<p>Signal handler-en fungerer nå som user-level scheduler.</p>
+<p>Den gjør conceptually:</p>
+<pre class="text"><code>saved state of Thread A
+        ↓
+copy into TCB A
+        ↓
+choose next user thread
+        ↓
+load its state from TCB
+        ↓
+resume execution</code></pre>
+<div id="fig-preemptive-user-level-threads" class="quarto-float quarto-figure quarto-figure-center anchored" data-fig-align="center">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-preemptive-user-level-threads-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="images/PreemtiveUserLevelThreads.png" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:95.0%">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-preemptive-user-level-threads-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;4: Process Abstraction
+</figcaption>
+</figure>
+</div>
+<p>Poenget er:</p>
+<blockquote class="blockquote">
+<p>Kernel leverer timer event-en, men user-level thread library bestemmer hvilken green thread som skal kjøre videre.</p>
+</blockquote>
+<p>Boka beskriver dette som en måte å <strong>virtualize interrupts and processor exceptions</strong> for user-level thread systemet.</p>
+<hr>
+</section>
+</section>
+<section id="user-level-threads-with-kernel-support" class="level2 semantic-numbered">
+<h2 class="semantic-numbered anchored" data-anchor-id="user-level-threads-with-kernel-support">User-Level Threads With Kernel Support</h2>
+<p>Pure green threads er <strong>lightweight</strong>, men kernel <strong>mangler viktig informasjon</strong>.</p>
+<p>Kernel threads løser dette, men mange thread operations kan kreve kernel transitions.</p>
+<p>Derfor beskriver boka <strong>hybrid-modeller</strong>:</p>
+<pre class="text"><code>User-Level Threads
+→ lightweight operations
+→ application controls scheduling
+
++
+
+Kernel Support
+→ blocking awareness
+→ multiple processors
+→ execution resources</code></pre>
+<p><code>Målet er å kombinere fordelene.</code></p>
+<hr>
+<section id="the-hybrid-idea" class="level3">
+<h3 class="anchored" data-anchor-id="the-hybrid-idea">The Hybrid Idea</h3>
+<p><code>I en hybrid model kan mye thread management fortsatt skje i user space</code>:</p>
+<pre class="text"><code>thread_create()
+thread_yield()
+thread_exit()
+thread_join()</code></pre>
+<p>når kernel ikke trenger å involveres.</p>
+<p>Men når en operation faktisk krever kernel support:</p>
+<pre class="text"><code>blocking
+processor allocation
+kernel event</code></pre>
+<p>kan thread library gjøre en system call eller motta en upcall.</p>
+<pre class="text"><code>                   Application
+                       │
+             User-Level Scheduler
+                       │
+              many user threads
+                       │
+                       ▼
+                 Kernel Threads
+                       │
+                       ▼
+                 Physical CPUs</code></pre>
+<hr>
+</section>
+<section id="hybrid-thread_join" class="level3">
+<h3 class="anchored" data-anchor-id="hybrid-thread_join">Hybrid <code>thread_join()</code></h3>
+<p>Boka bruker <code>thread_join()</code> som et konkret eksempel.</p>
+<p>Anta at:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb39"><pre class="sourceCode c code-with-copy"><code class="sourceCode c"><span id="cb39-1"><a href="#cb39-1" aria-hidden="true" tabindex="-1"></a>thread_join<span class="op">(</span>T1<span class="op">);</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>blir kalt.</p>
+<section id="fast-path-target-already-finished" class="level4">
+<h4 class="anchored" data-anchor-id="fast-path-target-already-finished">Fast Path — Target Already Finished</h4>
+<p><code>thread_exit()</code> kan lagre exit value i processens address space.</p>
+<p>Hvis T1 allerede er <code>FINISHED</code>:</p>
+<pre class="text"><code>T1 calls thread_exit(105)
+          ↓
+exit value stored in user memory
+          ↓
+later: thread_join(T1)
+          ↓
+read value
+          ↓
+return immediately</code></pre>
+<p>Ingen kernel transition er <strong>nødvendig</strong>.</p>
+<pre class="text"><code>FAST PATH
+
+target already FINISHED
+        ↓
+user-level lookup
+        ↓
+return result</code></pre>
+</section>
+<section id="slow-path-target-still-running" class="level4">
+<h4 class="anchored" data-anchor-id="slow-path-target-still-running">Slow Path — Target Still Running</h4>
+<p>Hvis <code>thread_join(T1)</code> skjer <strong>før</strong> T1 har avsluttet:</p>
+<pre class="text"><code>thread_join(T1)
+      ↓
+T1 still running
+      ↓
+caller must WAIT
+      ↓
+system call
+      ↓
+kernel changes state to WAITING</code></pre>
+<p>Her trenger kernel å involveres fordi current execution context må slutte å bruke processor-en.</p>
+<pre class="text"><code>SLOW PATH
+
+target not finished
+      ↓
+kernel transition
+      ↓
+WAITING</code></pre>
+<p>På en multiprocessor kan library noen ganger spinne kort før system call-en:</p>
+<pre class="text"><code>thread_join(T1)
+      ↓
+spin briefly
+      ↓
+T1 finished?
+   /       \
+ YES       NO
+  │         │
+return    enter kernel</code></pre>
+<blockquote class="blockquote">
+<p>Ideen er å unngå en dyrere kernel transition dersom target thread-en sannsynligvis blir ferdig svært snart.</p>
+</blockquote>
+<hr>
+</section>
+</section>
+<section id="user-threads-over-kernel-threads" class="level3">
+<h3 class="anchored" data-anchor-id="user-threads-over-kernel-threads">User Threads over Kernel Threads</h3>
+<p>Boka beskriver så en mer generell hybrid model.</p>
+<p>I stedet for:</p>
+<pre class="text"><code>User Thread → directly managed by kernel</code></pre>
+<p>kan thread library <strong>multiplexe user-level threads over kernel threads</strong>.</p>
+<div id="fig-user-thread-over-kernel-threads" class="quarto-float quarto-figure quarto-figure-center anchored" data-fig-align="center">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-user-thread-over-kernel-threads-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="images/UserThreadOverKernelThreads.png" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:95.0%">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-user-thread-over-kernel-threads-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;5: Process Abstraction
+</figcaption>
+</figure>
+</div>
+<p>Dette skjer på to scheduling levels:</p>
+<pre class="text"><code>Kernel Scheduler
+→ maps kernel threads onto physical processors
+
+User-Level Scheduler
+→ maps user threads onto kernel threads</code></pre>
+<p>Samme basic abstraction brukes altså to ganger:</p>
+<pre class="text"><code>User Threads
+      ↓ multiplexed onto
+Kernel Threads
+      ↓ multiplexed onto
+Physical CPUs</code></pre>
+<hr>
+</section>
+<section id="per-processor-kernel-threads" class="level3">
+<h3 class="anchored" data-anchor-id="per-processor-kernel-threads">Per-Processor Kernel Threads</h3>
+<p>Boka beskriver en variant der thread library oppretter omtrent <strong>én kernel thread per processor</strong> når application-en starter.</p>
+<pre class="text"><code>CPU 0 → Kernel Thread 0
+CPU 1 → Kernel Thread 1
+CPU 2 → Kernel Thread 2</code></pre>
+<p>Hver kernel thread kjører user-level scheduler:</p>
+<pre class="text"><code>Kernel Thread
+     │
+     ▼
+User-Level Scheduler
+     │
+     │ remove next thread from ready list
+     ▼
+User Thread
+RUNNING</code></pre>
+<p>På flere processors kan dette skje samtidig:</p>
+<pre class="text"><code>CPU 0
+  ↓
+Kernel T0
+  ↓
+User Thread A
+
+
+CPU 1
+  ↓
+Kernel T1
+  ↓
+User Thread B</code></pre>
+<p>Dermed får programmet <strong>real parallelism</strong>, samtidig som mange thread scheduling decisions kan gjøres billig i user space.</p>
+<p>Application-specific scheduling blir også mulig:</p>
+<pre class="text"><code>user scheduler
+→ can choose its own priorities
+→ can react to application-specific information</code></pre>
+<hr>
+</section>
+<section id="remaining-problems" class="level3">
+<h3 class="anchored" data-anchor-id="remaining-problems">Remaining Problems</h3>
+<p>Per-processor kernel threads løser multicore-problemet fra pure green threads, men ikke alle problemene.</p>
+<section id="user-thread-enters-kernel" class="level4">
+<h4 class="anchored" data-anchor-id="user-thread-enters-kernel">User Thread Enters Kernel</h4>
+<p>Anta:</p>
+<pre class="text"><code>User Thread A
+      ↓
+runs on Kernel Thread 0
+      ↓
+blocking system call</code></pre>
+<p>Da:</p>
+<pre class="text"><code>Kernel Thread 0
+      ↓
+BLOCKED</code></pre>
+<p>User-level scheduler kan ikke bruke <strong>den kernel thread-en</strong> til å kjøre en annen user thread mens den er blocked.</p>
+<pre class="text"><code>User Thread A blocks
+       ↓
+host Kernel Thread 0 blocks
+       ↓
+that execution resource is unavailable</code></pre>
+</section>
+<section id="kernel-preempts-a-kernel-thread" class="level4">
+<h4 class="anchored" data-anchor-id="kernel-preempts-a-kernel-thread">Kernel Preempts a Kernel Thread</h4>
+<p>Kernel scheduler kan også time-slice:</p>
+<pre class="text"><code>Kernel Thread 0
+      ↓
+preempted by kernel</code></pre>
+<p>User thread-en som kjører på den følger med:</p>
+<pre class="text"><code>Kernel Thread 0 preempted
+          ↓
+User Thread A also suspended</code></pre>
+<p>User-level scheduler kan ikke resume A før kernel execution resource-en blir tilgjengelig igjen.</p>
+<p>Dette leder til <code>scheduler activations</code>.</p>
+<hr>
+</section>
+</section>
+</section>
+<section id="scheduler-activations" class="level2 semantic-numbered">
+<h2 class="semantic-numbered anchored" data-anchor-id="scheduler-activations">Scheduler Activations</h2>
+<p><code>Scheduler activations</code> gir eksplisitt samarbeid mellom:</p>
+<pre class="text"><code>Kernel Thread Scheduler &lt;-&gt; User-Level Thread Scheduler</code></pre>
+<p>Kernel informerer user-level scheduler når en <code>kernel event påvirker resources eller lifecycle til user threads</code>.</p>
+<pre class="text"><code>Kernel Event
+    ↓
+Scheduler Activation
+    ↓
+User-Level Scheduler
+    ↓
+update user-thread state
+    ↓
+choose what should run</code></pre>
+<p>Boka beskriver scheduler activations som lignende upcalls/signals, men i stedet for å returnere til kernel utfører activation-en direkte user-level thread suspend/resume.</p>
+<hr>
+<section id="virtual-processors" class="level3">
+<h3 class="anchored" data-anchor-id="virtual-processors">Virtual Processors</h3>
+<p>Fra user-level scheduler sitt perspektiv gir kernel process-en et antall <strong>virtual processors</strong>.</p>
+<pre class="text"><code>Physical CPUs
+      ↓
+Kernel allocates execution resources
+      ↓
+Virtual Processors
+      ↓
+User-Level Scheduler
+      ↓
+User Threads</code></pre>
+<p>Et virtual processor betyr conceptually:</p>
+<blockquote class="blockquote">
+<p><strong>En execution resource som user-level scheduler kan plassere en READY user thread på.</strong></p>
+</blockquote>
+<p>User-level scheduler må derfor vite når kernel:</p>
+<pre class="text"><code>gives it a processor
+takes one away
+blocks a host execution context
+makes a blocked thread runnable again</code></pre>
+<p>Det er dette activations informerer om.</p>
+<hr>
+</section>
+<section id="increasing-the-number-of-virtual-processors" class="level3">
+<h3 class="anchored" data-anchor-id="increasing-the-number-of-virtual-processors">Increasing the Number of Virtual Processors</h3>
+<p>Når process-en får en ekstra virtual processor:</p>
+<pre class="text"><code>Kernel
+  │
+  │ scheduler activation
+  ▼
+User Scheduler
+  │
+  │ choose READY thread
+  ▼
+User Thread RUNNING</code></pre>
+<p>Når programmet starter får det også en initial activation som lar main thread begynne execution.</p>
+<hr>
+</section>
+<section id="decreasing-the-number-of-virtual-processors" class="level3">
+<h3 class="anchored" data-anchor-id="decreasing-the-number-of-virtual-processors">Decreasing the Number of Virtual Processors</h3>
+<p>Kernel kan ta tilbake en processor, for eksempel for å schedule en annen process.</p>
+<pre class="text"><code>Virtual Processor
+      ↓
+kernel preempts it
+      ↓
+activation on another processor
+      ↓
+user scheduler notified
+      ↓
+preempted user thread → READY</code></pre>
+<p>User-level scheduler kan dermed holde sin egen ready list korrekt.</p>
+<hr>
+</section>
+<section id="transition-to-waiting" class="level3">
+<h3 class="anchored" data-anchor-id="transition-to-waiting">Transition to <code>WAITING</code></h3>
+<p>Anta at en user thread blocker i kernel waiting for I/O:</p>
+<pre class="text"><code>User Thread A
+RUNNING
+   │
+   │ blocking I/O
+   ▼
+WAITING</code></pre>
+<p>Kernel sender en activation:</p>
+<pre class="text"><code>Kernel detects blocking
+        ↓
+Scheduler Activation
+        ↓
+User Scheduler
+        ↓
+choose another READY user thread</code></pre>
+<p>Dermed kan processor-en fortsatt brukes til nyttig work mens A venter.</p>
+<hr>
+</section>
+<section id="waiting-ready" class="level3">
+<h3 class="anchored" data-anchor-id="waiting-ready"><code>WAITING → READY</code></h3>
+<p>Når I/O-en blir ferdig:</p>
+<pre class="text"><code>I/O completes
+     ↓
+Kernel
+     ↓
+Scheduler Activation
+     ↓
+User Scheduler
+     ↓
+Thread A → READY</code></pre>
+<p>User scheduler vet nå at A kan kjøres igjen.</p>
+<hr>
+</section>
+<section id="running-idle" class="level3">
+<h3 class="anchored" data-anchor-id="running-idle"><code>RUNNING → Idle</code></h3>
+<p>Hvis user scheduler ikke har flere READY threads:</p>
+<pre class="text"><code>User-Level Ready List
+        ↓
+      empty
+        ↓
+no useful work</code></pre>
+<p>kan den gi virtual processor-en tilbake til kernel:</p>
+<pre class="text"><code>User Scheduler
+      ↓
+system call
+      ↓
+return virtual processor
+      ↓
+Kernel can run another process</code></pre>
+<hr>
+</section>
+<section id="why-scheduler-activations-matter" class="level3">
+<h3 class="anchored" data-anchor-id="why-scheduler-activations-matter">Why Scheduler Activations Matter</h3>
+<p>Resultatet er at mange vanlige operations fortsatt kan implementeres som user-level procedure calls:</p>
+<pre class="text"><code>thread_create()
+thread_yield()
+thread_exit()
+thread_join()
+synchronization operations</code></pre>
+<p>samtidig som user-level thread systemet vet:</p>
+<pre class="text"><code>how many execution resources it has
+which user threads blocked
+which became ready
+which processor resources were removed</code></pre>
+<p>Mental modell:</p>
+<pre class="text"><code>Kernel manages physical processors
+              ↕
+      Scheduler Activations
+              ↕
+User scheduler manages user threads</code></pre>
+<p>Kernel og user-level scheduler deler altså ansvaret.</p>
+<hr>
+</section>
+</section>
+<section id="comparing-the-three-models" class="level2 semantic-numbered">
+<h2 class="semantic-numbered anchored" data-anchor-id="comparing-the-three-models">Comparing the Three Models</h2>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+</colgroup>
+<thead>
+<tr class="header">
+<th></th>
+<th><strong>Kernel Threads</strong></th>
+<th><strong>Pure User-Level Threads</strong></th>
+<th><strong>Hybrid</strong></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Hvem kjenner threadene?</td>
+<td>Kernel</td>
+<td>User library</td>
+<td>Begge nivåer</td>
+</tr>
+<tr class="even">
+<td>TCB / ready lists</td>
+<td>Kernel</td>
+<td>Process address space</td>
+<td>Begge nivåer</td>
+</tr>
+<tr class="odd">
+<td>Thread operations</td>
+<td>Ofte system calls</td>
+<td>Procedure calls</td>
+<td>Ofte user-level, kernel ved behov</td>
+</tr>
+<tr class="even">
+<td>Blocking system call</td>
+<td>Bare aktuell kernel thread blocker</td>
+<td>Kan blokkere hele process-en</td>
+<td>Kernel support kan håndtere det</td>
+</tr>
+<tr class="odd">
+<td>Multiple processors</td>
+<td>Ja</td>
+<td>Ikke direkte</td>
+<td>Ja</td>
+</tr>
+<tr class="even">
+<td>Application-specific scheduling</td>
+<td>Begrenset</td>
+<td>Stor kontroll</td>
+<td>Stor kontroll</td>
+</tr>
+<tr class="odd">
+<td>Implementation complexity</td>
+<td>Relativt direkte</td>
+<td>Enkel thread library-model</td>
+<td>Mest kompleks</td>
+</tr>
+</tbody>
+</table>
+<p>Den grunnleggende tradeoffen er:</p>
+<pre class="text"><code>Kernel Threads
+→ kernel has full visibility
+→ good blocking / multicore behavior
+→ kernel transitions for thread operations
+
+Pure User-Level Threads
+→ very lightweight operations
+→ application controls scheduling
+→ kernel cannot see individual threads
+
+Hybrid
+→ user-level speed and control
++
+kernel awareness and processor support</code></pre>
+<hr>
+
+
+</section>
+
+</main> <!-- /main -->
+<script>
+// Quarto renders search in the sidebar and breadcrumbs in the page header.
+// Move the existing search control between Quarto's desktop and mobile headers.
+document.addEventListener("DOMContentLoaded", () => {
+  const search = document.getElementById("quarto-search");
+  const desktop = document.querySelector(".quarto-title-breadcrumbs");
+  const mobile = document.querySelector(".quarto-secondary-nav .quarto-page-breadcrumbs");
+  if (!search || !desktop || !mobile) return;
+
+  const desktopQuery = window.matchMedia("(min-width: 992px)");
+  let header;
+  function placeSearch() {
+    header = desktopQuery.matches ? desktop : mobile;
+    header.prepend(search);
+    document.documentElement.classList.add("search-header-ready");
+    positionDialog();
+  }
+  function positionDialog() {
+    if (!header) return;
+    const rect = header.getBoundingClientRect();
+    const root = document.documentElement.style;
+    root.setProperty("--header-search-left", `${rect.left}px`);
+    root.setProperty("--header-search-top", `${Math.max(8, rect.top)}px`);
+    root.setProperty("--header-search-width", `${rect.width}px`);
+  }
+  placeSearch();
+  desktopQuery.addEventListener("change", placeSearch);
+  window.addEventListener("resize", positionDialog);
+  window.addEventListener("scroll", positionDialog, { passive: true });
+  document.addEventListener("keydown", positionDialog, true);
+  search.addEventListener("click", positionDialog, true);
+  new MutationObserver(positionDialog).observe(document.body, { childList: true });
+});
+</script>
+<script>
+// Quarto 1.10 renders collapsible callout headers as non-focusable divs.
+// Keep Bootstrap's native click handling and expanded-state updates.
+document.addEventListener("DOMContentLoaded", () => {
+  const selector = ".semantic-solution .callout-header[data-bs-toggle='collapse']";
+  document.querySelectorAll(selector).forEach(header => {
+    header.tabIndex = 0;
+    header.setAttribute("role", "button");
+    const titleNode = header.querySelector(".callout-title-container")?.cloneNode(true);
+    titleNode?.querySelectorAll(".screen-reader-only").forEach(node => node.remove());
+    const title = titleNode?.textContent.trim();
+    if (title) header.setAttribute("aria-label", title);
+  });
+  document.addEventListener("keydown", event => {
+    if (event.defaultPrevented || event.repeat || !["Enter", " "].includes(event.key)) return;
+    if (!(event.target instanceof Element) || !event.target.matches(selector)) return;
+    event.preventDefault();
+    event.target.click();
+  });
+});
+</script>
+<script>
+(() => {
+   const root = document.querySelector('meta[name="quarto:offset"]')?.content || './';
+   const script = document.createElement('script');
+   script.src = root + 'active-recall/active-recall.js';
+   script.defer = true;
+   document.head.appendChild(script);
+ })();
+</script>
+<script id="quarto-html-after-body" type="application/javascript">
+  window.document.addEventListener("DOMContentLoaded", function (event) {
+    const icon = "";
+    const anchorJS = new window.AnchorJS();
+    anchorJS.options = {
+      placement: 'right',
+      icon: icon
+    };
+    anchorJS.add('.anchored');
+    const isCodeAnnotation = (el) => {
+      for (const clz of el.classList) {
+        if (clz.startsWith('code-annotation-')) {                     
+          return true;
+        }
+      }
+      return false;
+    }
+    const onCopySuccess = function(e) {
+      // button target
+      const button = e.trigger;
+      // don't keep focus
+      button.blur();
+      // flash "checked"
+      button.classList.add('code-copy-button-checked');
+      var currentTitle = button.getAttribute("title");
+      button.setAttribute("title", "Copied!");
+      let tooltip;
+      if (window.bootstrap) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "Copied!");
+        tooltip = new bootstrap.Tooltip(button, 
+          { trigger: "manual", 
+            customClass: "code-copy-button-tooltip",
+            offset: [0, -8]});
+        tooltip.show();    
+      }
+      setTimeout(function() {
+        if (tooltip) {
+          tooltip.hide();
+          button.removeAttribute("data-bs-title");
+          button.removeAttribute("data-bs-toggle");
+          button.removeAttribute("data-bs-placement");
+        }
+        button.setAttribute("title", currentTitle);
+        button.classList.remove('code-copy-button-checked');
+      }, 1000);
+      // clear code selection
+      e.clearSelection();
+    }
+    const getTextToCopy = function(trigger) {
+      const outerScaffold = trigger.parentElement.cloneNode(true);
+      const codeEl = outerScaffold.querySelector('code');
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+    }
+    const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+      text: getTextToCopy
+    });
+    clipboard.on('success', onCopySuccess);
+    if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+      const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+        text: getTextToCopy,
+        container: window.document.getElementById('quarto-embedded-source-code-modal')
+      });
+      clipboardModal.on('success', onCopySuccess);
+    }
+      var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+      var mailtoRegex = new RegExp(/^mailto:/);
+        var filterRegex = new RegExp('/' + window.location.host + '/');
+      var isInternal = (href) => {
+          return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+      }
+      // Inspect non-navigation links and adorn them if external
+     var links = window.document.querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+      for (var i=0; i<links.length; i++) {
+        const link = links[i];
+        if (!isInternal(link.href)) {
+          // undo the damage that might have been done by quarto-nav.js in the case of
+          // links that we want to consider external
+          if (link.dataset.originalHref !== undefined) {
+            link.href = link.dataset.originalHref;
+          }
+        }
+      }
+    function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+      const config = {
+        allowHTML: true,
+        maxWidth: 500,
+        delay: 100,
+        arrow: false,
+        appendTo: function(el) {
+            return el.parentElement;
+        },
+        interactive: true,
+        interactiveBorder: 10,
+        theme: 'quarto',
+        placement: 'bottom-start',
+      };
+      if (contentFn) {
+        config.content = contentFn;
+      }
+      if (onTriggerFn) {
+        config.onTrigger = onTriggerFn;
+      }
+      if (onUntriggerFn) {
+        config.onUntrigger = onUntriggerFn;
+      }
+      window.tippy(el, config); 
+    }
+    const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+    for (var i=0; i<noterefs.length; i++) {
+      const ref = noterefs[i];
+      tippyHover(ref, function() {
+        // use id or data attribute instead here
+        let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+        try { href = new URL(href).hash; } catch {}
+        const id = href.replace(/^#\/?/, "");
+        const note = window.document.getElementById(id);
+        if (note) {
+          return note.innerHTML;
+        } else {
+          return "";
+        }
+      });
+    }
+    const xrefs = window.document.querySelectorAll('a.quarto-xref');
+    const processXRef = (id, note) => {
+      // Strip column container classes
+      const stripColumnClz = (el) => {
+        el.classList.remove("page-full", "page-columns");
+        if (el.children) {
+          for (const child of el.children) {
+            stripColumnClz(child);
+          }
+        }
+      }
+      stripColumnClz(note)
+      if (id === null || id.startsWith('sec-')) {
+        // Special case sections, only their first couple elements
+        const container = document.createElement("div");
+        if (note.children && note.children.length > 2) {
+          container.appendChild(note.children[0].cloneNode(true));
+          for (let i = 1; i < note.children.length; i++) {
+            const child = note.children[i];
+            if (child.tagName === "P" && child.innerText === "") {
+              continue;
+            } else {
+              container.appendChild(child.cloneNode(true));
+              break;
+            }
+          }
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(container);
+          }
+          return container.innerHTML
+        } else {
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(note);
+          }
+          return note.innerHTML;
+        }
+      } else {
+        // Remove any anchor links if they are present
+        const anchorLink = note.querySelector('a.anchorjs-link');
+        if (anchorLink) {
+          anchorLink.remove();
+        }
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(note);
+        }
+        if (note.classList.contains("callout")) {
+          return note.outerHTML;
+        } else {
+          return note.innerHTML;
+        }
+      }
+    }
+    for (var i=0; i<xrefs.length; i++) {
+      const xref = xrefs[i];
+      tippyHover(xref, undefined, function(instance) {
+        instance.disable();
+        let url = xref.getAttribute('href');
+        let hash = undefined; 
+        if (url.startsWith('#')) {
+          hash = url;
+        } else {
+          try { hash = new URL(url).hash; } catch {}
+        }
+        if (hash) {
+          const id = hash.replace(/^#\/?/, "");
+          const note = window.document.getElementById(id);
+          if (note !== null) {
+            try {
+              const html = processXRef(id, note.cloneNode(true));
+              instance.setContent(html);
+            } finally {
+              instance.enable();
+              instance.show();
+            }
+          } else {
+            // See if we can fetch this
+            fetch(url.split('#')[0])
+            .then(res => res.text())
+            .then(html => {
+              const parser = new DOMParser();
+              const htmlDoc = parser.parseFromString(html, "text/html");
+              const note = htmlDoc.getElementById(id);
+              if (note !== null) {
+                const html = processXRef(id, note);
+                instance.setContent(html);
+              } 
+            }).finally(() => {
+              instance.enable();
+              instance.show();
+            });
+          }
+        } else {
+          // See if we can fetch a full url (with no hash to target)
+          // This is a special case and we should probably do some content thinning / targeting
+          fetch(url)
+          .then(res => res.text())
+          .then(html => {
+            const parser = new DOMParser();
+            const htmlDoc = parser.parseFromString(html, "text/html");
+            const note = htmlDoc.querySelector('main.content');
+            if (note !== null) {
+              // This should only happen for chapter cross references
+              // (since there is no id in the URL)
+              // remove the first header
+              if (note.children.length > 0 && note.children[0].tagName === "HEADER") {
+                note.children[0].remove();
+              }
+              const html = processXRef(null, note);
+              instance.setContent(html);
+            } 
+          }).finally(() => {
+            instance.enable();
+            instance.show();
+          });
+        }
+      }, function(instance) {
+      });
+    }
+        let selectedAnnoteEl;
+        const selectorForAnnotation = ( cell, annotation) => {
+          let cellAttr = 'data-code-cell="' + cell + '"';
+          let lineAttr = 'data-code-annotation="' +  annotation + '"';
+          const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+          return selector;
+        }
+        const selectCodeLines = (annoteEl) => {
+          const doc = window.document;
+          const targetCell = annoteEl.getAttribute("data-target-cell");
+          const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+          const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+          const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+          const lineIds = lines.map((line) => {
+            return targetCell + "-" + line;
+          })
+          let top = null;
+          let height = null;
+          let parent = null;
+          if (lineIds.length > 0) {
+              //compute the position of the single el (top and bottom and make a div)
+              const el = window.document.getElementById(lineIds[0]);
+              top = el.offsetTop;
+              height = el.offsetHeight;
+              parent = el.parentElement.parentElement;
+            if (lineIds.length > 1) {
+              const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+              const bottom = lastEl.offsetTop + lastEl.offsetHeight;
+              height = bottom - top;
+            }
+            if (top !== null && height !== null && parent !== null) {
+              // cook up a div (if necessary) and position it 
+              let div = window.document.getElementById("code-annotation-line-highlight");
+              if (div === null) {
+                div = window.document.createElement("div");
+                div.setAttribute("id", "code-annotation-line-highlight");
+                div.style.position = 'absolute';
+                parent.appendChild(div);
+              }
+              div.style.top = top - 2 + "px";
+              div.style.height = height + 4 + "px";
+              div.style.left = 0;
+              let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+              if (gutterDiv === null) {
+                gutterDiv = window.document.createElement("div");
+                gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+                gutterDiv.style.position = 'absolute';
+                const codeCell = window.document.getElementById(targetCell);
+                const gutter = codeCell.querySelector('.code-annotation-gutter');
+                gutter.appendChild(gutterDiv);
+              }
+              gutterDiv.style.top = top - 2 + "px";
+              gutterDiv.style.height = height + 4 + "px";
+            }
+            selectedAnnoteEl = annoteEl;
+          }
+        };
+        const unselectCodeLines = () => {
+          const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+          elementsIds.forEach((elId) => {
+            const div = window.document.getElementById(elId);
+            if (div) {
+              div.remove();
+            }
+          });
+          selectedAnnoteEl = undefined;
+        };
+          // Handle positioning of the toggle
+      window.addEventListener(
+        "resize",
+        throttle(() => {
+          elRect = undefined;
+          if (selectedAnnoteEl) {
+            selectCodeLines(selectedAnnoteEl);
+          }
+        }, 10)
+      );
+      function throttle(fn, ms) {
+      let throttle = false;
+      let timer;
+        return (...args) => {
+          if(!throttle) { // first call gets through
+              fn.apply(this, args);
+              throttle = true;
+          } else { // all the others get throttled
+              if(timer) clearTimeout(timer); // cancel #2
+              timer = setTimeout(() => {
+                fn.apply(this, args);
+                timer = throttle = false;
+              }, ms);
+          }
+        };
+      }
+        // Attach click handler to the DT
+        const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+        for (const annoteDlNode of annoteDls) {
+          annoteDlNode.addEventListener('click', (event) => {
+            const clickedEl = event.target;
+            if (clickedEl !== selectedAnnoteEl) {
+              unselectCodeLines();
+              const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+              if (activeEl) {
+                activeEl.classList.remove('code-annotation-active');
+              }
+              selectCodeLines(clickedEl);
+              clickedEl.classList.add('code-annotation-active');
+            } else {
+              // Unselect the line
+              unselectCodeLines();
+              clickedEl.classList.remove('code-annotation-active');
+            }
+          });
+        }
+    const findCites = (el) => {
+      const parentEl = el.parentElement;
+      if (parentEl) {
+        const cites = parentEl.dataset.cites;
+        if (cites) {
+          return {
+            el,
+            cites: cites.split(' ')
+          };
+        } else {
+          return findCites(el.parentElement)
+        }
+      } else {
+        return undefined;
+      }
+    };
+    var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+    for (var i=0; i<bibliorefs.length; i++) {
+      const ref = bibliorefs[i];
+      const citeInfo = findCites(ref);
+      if (citeInfo) {
+        tippyHover(citeInfo.el, function() {
+          var popup = window.document.createElement('div');
+          citeInfo.cites.forEach(function(cite) {
+            var citeDiv = window.document.createElement('div');
+            citeDiv.classList.add('hanging-indent');
+            citeDiv.classList.add('csl-entry');
+            var biblioDiv = window.document.getElementById('ref-' + cite);
+            if (biblioDiv) {
+              citeDiv.innerHTML = biblioDiv.innerHTML;
+            }
+            popup.appendChild(citeDiv);
+          });
+          return popup.innerHTML;
+        });
+      }
+    }
+  });
+  </script>
+</div> <!-- /content -->
+
+
+
+
+</body></html>

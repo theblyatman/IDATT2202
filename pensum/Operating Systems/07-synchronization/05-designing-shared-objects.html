@@ -1,0 +1,1948 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.10.18">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+
+<title>Designing and Implementing Shared Objects – IDATT2202</title>
+<style>
+/* Default styles provided by pandoc.
+** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+*/
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: 1.5em;}
+div.column{flex: auto;}
+@media screen {
+div.columns{gap: min(4vw, 1.5em);}
+div.column{overflow-x: auto;}
+}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+/* CSS for syntax highlighting */
+html { -webkit-text-size-adjust: 100%; }
+pre > code.sourceCode { white-space: pre; position: relative; }
+pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+pre > code.sourceCode > span:empty { height: 1.2em; }
+.sourceCode { overflow: visible; }
+code.sourceCode > span { color: inherit; text-decoration: inherit; }
+div.sourceCode { margin: 1em 0; }
+pre.sourceCode { margin: 0; }
+@media screen {
+div.sourceCode { overflow: auto; }
+}
+@media print {
+pre > code.sourceCode { white-space: pre-wrap; }
+pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+}
+pre.numberSource code
+  { counter-reset: source-line 0; }
+pre.numberSource code > span
+  { position: relative; left: -4em; counter-increment: source-line; }
+pre.numberSource code > span > a:first-child::before
+  { content: counter(source-line);
+    position: relative; left: -1em; text-align: right; vertical-align: baseline;
+    border: none; display: inline-block;
+    -webkit-touch-callout: none; -webkit-user-select: none;
+    -khtml-user-select: none; -moz-user-select: none;
+    -ms-user-select: none; user-select: none;
+    padding: 0 4px; width: 4em;
+  }
+pre.numberSource { margin-left: 3em;  padding-left: 4px; }
+div.sourceCode
+  {   }
+@media screen {
+pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+}
+</style>
+
+
+<script src="../../../site_libs/quarto-nav/quarto-nav.js"></script>
+<script src="../../../site_libs/quarto-nav/headroom.min.js"></script>
+<script src="../../../site_libs/clipboard/clipboard.min.js"></script>
+<script src="../../../site_libs/quarto-search/autocomplete.umd.js"></script>
+<script src="../../../site_libs/quarto-search/fuse.min.js"></script>
+<script src="../../../site_libs/quarto-search/quarto-search.js"></script>
+<meta name="quarto:offset" content="../../../">
+<script src="../../../site_libs/quarto-html/quarto.js" type="module"></script>
+<script src="../../../site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="../../../site_libs/quarto-html/popper.min.js"></script>
+<script src="../../../site_libs/quarto-html/tippy.umd.min.js"></script>
+<script src="../../../site_libs/quarto-html/anchor.min.js"></script>
+<link href="../../../site_libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="../../../site_libs/quarto-html/quarto-syntax-highlighting-dark-b85bc7c33db8c58e0ec93c3465666fed.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<script src="../../../site_libs/bootstrap/bootstrap.min.js"></script>
+<link href="../../../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="../../../site_libs/bootstrap/bootstrap-70e62c07278502d365a9c96796cc0f84.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="dark">
+<script id="quarto-search-options" type="application/json">{
+  "location": "sidebar",
+  "copy-button": false,
+  "collapse-after": 1,
+  "panel-placement": "start",
+  "type": "overlay",
+  "limit": 15,
+  "keyboard-shortcut": [
+    "/"
+  ],
+  "show-item-context": "tree",
+  "language": {
+    "search-no-results-text": "No results",
+    "search-matching-documents-text": "matching documents",
+    "search-copy-link-title": "Copy link to search",
+    "search-hide-matches-text": "Hide additional matches",
+    "search-more-match-text": "more match in this document",
+    "search-more-matches-text": "more matches in this document",
+    "search-clear-button-title": "Clear",
+    "search-text-placeholder": "Search notes...",
+    "search-detached-cancel-button-title": "Cancel",
+    "search-submit-button-title": "Submit",
+    "search-label": "Search"
+  }
+}</script>
+<script>
+// Restore the local preference before layout; the control joins the existing search bar.
+(() => {
+  const root = document.documentElement;
+  const storageKey = "idatt2202.focus-mode";
+  try {
+    root.classList.toggle("focus-mode", localStorage.getItem(storageKey) === "on");
+  } catch (_) { /* Reading still works when storage is unavailable. */ }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    const desktop = document.querySelector(".quarto-title-breadcrumbs");
+    const mobile = document.querySelector(".quarto-secondary-nav .quarto-page-breadcrumbs");
+    if (!desktop || !mobile || !document.getElementById("quarto-search")) {
+      root.classList.remove("focus-mode");
+      return;
+    }
+
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "focus-mode-toggle";
+    const icon = document.createElement("i");
+    icon.setAttribute("aria-hidden", "true");
+    button.append(icon);
+    const desktopQuery = window.matchMedia("(min-width: 992px)");
+
+    function updateButton() {
+      const active = root.classList.contains("focus-mode");
+      const label = active ? "Exit focus mode" : "Focus mode";
+      button.setAttribute("aria-pressed", String(active));
+      button.setAttribute("aria-label", label);
+      button.title = label;
+      icon.className = active ? "bi bi-fullscreen-exit" : "bi bi-fullscreen";
+    }
+
+    function placeButton() {
+      (desktopQuery.matches ? desktop : mobile).append(button);
+    }
+
+    function setFocus(active) {
+      // Keep the text nearest the upper reading area at the same viewport position.
+      const main = document.querySelector("main.content");
+      const anchor = main && [...main.querySelectorAll("p, li, pre, table, h2, h3, h4")]
+        .find(el => {
+          const rect = el.getBoundingClientRect();
+          return rect.bottom > 120 && rect.top < window.innerHeight && rect.height > 0;
+        });
+      const before = anchor?.getBoundingClientRect().top;
+      root.classList.toggle("focus-mode", active);
+      updateButton();
+      if (anchor && before !== undefined) {
+        window.scrollBy({ top: anchor.getBoundingClientRect().top - before, behavior: "instant" });
+      }
+      try { localStorage.setItem(storageKey, active ? "on" : "off"); } catch (_) {}
+      window.dispatchEvent(new Event("resize"));
+    }
+
+    button.addEventListener("click", () => setFocus(!root.classList.contains("focus-mode")));
+    document.addEventListener("keydown", event => {
+      if (event.key !== "Escape" || event.defaultPrevented || !root.classList.contains("focus-mode")) return;
+      const target = event.target;
+      if (target instanceof Element && target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='dialog'], [role='menu'], [aria-expanded='true']")) return;
+      if (document.querySelector("body.aa-Detached, .modal.show, dialog[open], [role='dialog'][aria-modal='true'], :popover-open")) return;
+      setFocus(false);
+    });
+    placeButton();
+    updateButton();
+    desktopQuery.addEventListener("change", placeButton);
+  });
+})();
+</script>
+
+
+<link rel="stylesheet" href="../../../notebook.css">
+<link rel="stylesheet" href="../../../active-recall/active-recall.css">
+</head>
+
+<body class="nav-sidebar docked quarto-light">
+
+<div id="quarto-search-results"></div>
+  <header id="quarto-header" class="headroom fixed-top">
+  <nav class="quarto-secondary-nav">
+    <div class="container-fluid d-flex">
+      <button type="button" class="quarto-btn-toggle btn" data-bs-toggle="collapse" role="button" data-bs-target=".quarto-sidebar-collapse-item" aria-controls="quarto-sidebar" aria-expanded="false" aria-label="Toggle sidebar navigation" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
+        <i class="bi bi-layout-text-sidebar-reverse"></i>
+      </button>
+        <nav class="quarto-page-breadcrumbs" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item">Operating Systems</li><li class="breadcrumb-item"><a href="../../../pensum/Operating Systems/07-synchronization/01-synchronization-challenges.html">Synchronization</a></li><li class="breadcrumb-item"><a href="../../../pensum/Operating Systems/07-synchronization/05-designing-shared-objects.html">Designing and Implementing Shared Objects</a></li></ol></nav>
+        <a class="flex-grow-1" role="navigation" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item" aria-controls="quarto-sidebar" aria-expanded="false" aria-label="Toggle sidebar navigation" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">      
+        </a>
+      <button type="button" class="btn quarto-search-button" aria-label="Search" onclick="window.quartoOpenSearch();">
+        <i class="bi bi-search"></i>
+      </button>
+    </div>
+  </nav>
+</header>
+<!-- content -->
+<div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article">
+<!-- sidebar -->
+  <nav id="quarto-sidebar" class="sidebar collapse collapse-horizontal quarto-sidebar-collapse-item sidebar-navigation docked overflow-auto">
+    <div class="pt-lg-2 mt-2 text-left sidebar-header">
+    <div class="sidebar-title mb-0 py-0">
+      <a href="../../../">IDATT2202</a> 
+    </div>
+      </div>
+        <div class="mt-2 flex-shrink-0 align-items-center">
+        <div class="sidebar-search">
+        <div id="quarto-search" class="" title="Search"></div>
+        </div>
+        </div>
+    <div class="sidebar-menu-container"> 
+    <ul class="list-unstyled mt-1">
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-1" role="navigation" aria-expanded="true">
+ <span class="menu-text">Background</span></a>
+          <a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-1" role="navigation" aria-expanded="true" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-1" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-2" role="navigation" aria-expanded="false">
+ <span class="menu-text">Hardware</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-2" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-2" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/00-computer-basics/00-overview.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Introduksjon</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/00-computer-basics/01-ram.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">RAM</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/00-computer-basics/02-cpu-alu.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">ALU</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/00-computer-basics/03-cpu-cu.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Control Unit</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/00-computer-basics/04-cpu-cache.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Cache</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/00-computer-basics/05-cpu-registers.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Registers</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/00-computer-basics/06-instruction-cycle.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Instruction Cycle</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-3" role="navigation" aria-expanded="false">
+ <span class="menu-text">Linux</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-3" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-3" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/03-linux-unix/00-linux-cli.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Linux CLI</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/03-linux-unix/01-filesystem-cli.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Filesystem CLI</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/03-linux-unix/02-process-tools.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Process Tools</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/03-linux-unix/03-permissions.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Permissions</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/03-linux-unix/04-redirection-pipes.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Redirection and Pipes</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/03-linux-unix/05-compiling-debugging.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Compiling and Debugging</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-4" role="navigation" aria-expanded="true">
+ <span class="menu-text">C Programming</span></a>
+          <a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-4" role="navigation" aria-expanded="true" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-4" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-5" role="navigation" aria-expanded="false">
+ <span class="menu-text">Fundamentals</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-5" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-5" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/01-introduction-to-c.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Introduction to C</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/02-data-types-and-operators.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Data Types and Operators</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/03-control-flow-and-functions.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Control Flow and Functions</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/04-arrays-and-strings.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Arrays and Strings</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/05-pointers.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Pointers</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/06-memory-management.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Memory Management</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/07-structs-and-function-pointers.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Structs and Function Pointers</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/08-standard-io.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Standard I/O</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/09-command-line-arguments.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Command-Line Arguments</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/10-c-fundamentals-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">C Fundamentals - Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-6" role="navigation" aria-expanded="false">
+ <span class="menu-text">System Programming</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-6" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-6" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/01-libc-and-system-calls.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">libc and System Calls</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/02-file-io.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File I/O</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/03-process-management.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Process Management</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/04-pipes-and-redirection.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Pipes and Redirection</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/05-implementing-a-shell.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Implementing a Shell</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/06-signals.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Signals</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/07-memory-mapping.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Memory Mapping</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/08-system-programming-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">System Programming - Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-7" role="navigation" aria-expanded="false">
+ <span class="menu-text">Concurrency &amp; Safety</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-7" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-7" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/03-concurrency-and-memory-safety/01-posix-threads.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">POSIX Threads</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/03-concurrency-and-memory-safety/02-thread-synchronization.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Thread Synchronization</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/03-concurrency-and-memory-safety/03-memory-safety.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Memory Safety</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/03-concurrency-and-memory-safety/04-concurrency-and-safety-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Concurrency and Safety - Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-8" role="navigation" aria-expanded="true">
+ <span class="menu-text">Operating Systems</span></a>
+          <a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-8" role="navigation" aria-expanded="true" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-8" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-9" role="navigation" aria-expanded="false">
+ <span class="menu-text">Introduction</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-9" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-9" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/01-introduction/1.1-what-is-an-operating-system.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">What Is an Operating System?</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/01-introduction/1.2-operating-system-evaluation.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Operating System Evaluation</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/01-introduction/1.3-operating-system-past-present-and-future.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Operating Systems: Past, Present, and Future</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-10" role="navigation" aria-expanded="false">
+ <span class="menu-text">Kernel Abstraction</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-10" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-10" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/01-process-abstraction.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">The Process Abstraction</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/02-process.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Process</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/03-dual-mode-operation.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Dual-Mode Operation</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/04-mode-transfers.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Types of Mode Transfer</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/05-safe-mode-transfer.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Safe Mode Transfer</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/06-secure-system-calls.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Secure System Calls</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/07-starting-a-new-processes.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Starting a New Process</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/08-upcalls.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Upcalls</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/09-booting-the-kernel.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Booting the Kernel</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/10-virtual-machines.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Virtual Machines</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/11-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Kernel Abstraction — Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-11" role="navigation" aria-expanded="false">
+ <span class="menu-text">Programming Interface</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-11" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-11" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/03-programming-interface/00-programming-interface.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">The Programming Interface</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/03-programming-interface/01-process-managment.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Process Management</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/03-programming-interface/02-input-output.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Input / Output</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/03-programming-interface/03-implementing-a-shell.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Implementing a Shell</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/03-programming-interface/04-interprocess-communication.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Interprocess Communication</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/03-programming-interface/05-operating-system-structure.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Operating System Structure</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/03-programming-interface/06-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">The Programming Interface - Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-12" role="navigation" aria-expanded="false">
+ <span class="menu-text">Concurrency &amp; Threads</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-12" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-12" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/00-concurrency-and-threads.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Concurrency and Threads</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/01-thread-use-cases.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Thread Use Cases</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/02-thread-abstraction.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Thread Abstraction</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/03-simple-thread-api.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Simple Thread API</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/04-thread-data-structures.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Thread Data Structures</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/05-thread-life-cycle.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Thread Life Cycle</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/06-implementing-multithreaded-processes.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Implementing Multi-Threaded Processes</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/07-concurrency-and-threads-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Concurrency and Threads — Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-13" role="navigation" aria-expanded="false">
+ <span class="menu-text">Address Translation</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-13" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-13" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/01-address-translation-concept.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Address Translation Concept</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/02-base-and-bounds.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Base and Bounds</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/03-segmentation.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Segmentation</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/04-paging.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Paging</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/05-multi-level-translation.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Multi-Level Translation</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/06-efficient-address-translation.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Efficient Address Translation</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/07-software-protection.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Software Protection</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/08-address-translation-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Address Translation — Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-14" role="navigation" aria-expanded="false">
+ <span class="menu-text">Caching</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-14" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-14" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/01-cache-concept.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Cache Concept</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/02-memory-hierarchy.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Memory Hierarchy</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/03-when-caches-work-and-when-they-dont.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">When Caches Work and When They Do Not</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/04-memory-cache-lookup.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Memory Cache Lookup</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/05-replacement-policies.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Replacement Policies</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/06-memory-mapped-files.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Memory-Mapped Files</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/07-virtual-memory.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Virtual Memory</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/08-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Caching and Virtual Memory — Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-15" role="navigation" aria-expanded="true">
+ <span class="menu-text">Synchronization</span></a>
+          <a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-15" role="navigation" aria-expanded="true" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-15" class="collapse list-unstyled sidebar-section depth2 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/01-synchronization-challenges.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Synchronization Challenges</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/02-shared-objects.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Shared Objects</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/03-locks-mutual-exclusion.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Locks: Mutual Exclusion</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/04-condition-variables.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Condition Variables</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/05-designing-shared-objects.html" class="sidebar-item-text sidebar-link active">
+ <span class="menu-text">Designing and Implementing Shared Objects</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/06-synchronization-case-studies.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Synchronization Case Studies</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/07-implementing-synchronization.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Implementing Synchronization</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/08-semaphores.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Semaphores</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/09-synchronization-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Synchronization Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-16" role="navigation" aria-expanded="false">
+ <span class="menu-text">Deadlocks</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-16" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-16" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/01-multiprocessor-lock-performance.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Multiprocessor Lock Performance</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/02-lock-design-patterns.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Lock Design Patterns</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/03-mcs-locks.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">MCS Locks</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/04-read-copy-update.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Read-Copy-Update (RCU)</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/05-deadlock-fundamentals.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Deadlock Fundamentals</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/06-deadlock-prevention.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Deadlock Prevention</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/07-bankers-algorithm.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Deadlock Avoidance and Banker’s Algorithm</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/08-deadlock-detection-and-recovery.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Deadlock Detection and Recovery</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/09-advanced-sync-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Advanced Synchronization Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-17" role="navigation" aria-expanded="false">
+ <span class="menu-text">Scheduling</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-17" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-17" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/01-scheduling-fundamentals.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Scheduling Fundamentals</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/02-fifo-and-sjf.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">FIFO and Shortest Job First</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/03-round-robin.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Round Robin Scheduling</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/04-max-min-fairness.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Max-Min Fairness</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/05-multilevel-feedback-queue.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Multi-Level Feedback Queue</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/06-multiprocessor-affinity-scheduling.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Multiprocessor Affinity Scheduling</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/07-parallel-application-scheduling.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Scheduling Parallel Applications</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/08-scheduling-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Scheduling Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-18" role="navigation" aria-expanded="false">
+ <span class="menu-text">File Systems</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-18" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-18" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/01-persistent-storage-fundamentals.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Persistent Storage Fundamentals</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/02-file-system-abstraction.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File System Abstraction</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/03-file-system-api.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File System API</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/04-file-system-layers-and-caching.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File System Layers and Caching</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/05-device-io-mechanisms.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Device I/O Mechanisms</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/06-magnetic-disks-and-scheduling.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Magnetic Disks and Scheduling</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/07-flash-storage-and-ssds.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Flash Storage and SSDs</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/08-file-system-implementation.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File System Implementation</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/09-directory-implementation.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Directory Implementation</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/10-fat-file-system.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">FAT File System</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/11-ffs-inodes-and-locality.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">FFS: Inodes and Locality</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/12-ntfs-extents-and-mft.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">NTFS: Extents and Master File Table</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/13-copy-on-write-file-systems.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Copy-on-Write File Systems</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/14-file-and-directory-access.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File and Directory Access</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/15-file-system-design-comparison.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File System Design Comparison</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/16-storage-and-io-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Storage and I/O Practical</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/17-file-system-layout-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File System Layout Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+      </ul>
+  </li>
+    </ul>
+    </div>
+</nav>
+<div id="quarto-sidebar-glass" class="quarto-sidebar-collapse-item" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item"></div>
+<!-- margin-sidebar -->
+    <div id="quarto-margin-sidebar" class="sidebar margin-sidebar">
+        <nav id="TOC" role="doc-toc" class="toc-active">
+    <h2 id="toc-title">On this page</h2>
+   
+  <ul>
+  <li><a href="#designing-a-shared-object" id="toc-designing-a-shared-object" class="nav-link active" data-scroll-target="#designing-a-shared-object">Designing a Shared Object</a>
+  <ul class="collapse">
+  <li><a href="#interface-and-internal-state" id="toc-interface-and-internal-state" class="nav-link" data-scroll-target="#interface-and-internal-state">Interface and Internal State</a></li>
+  <li><a href="#state-invariants" id="toc-state-invariants" class="nav-link" data-scroll-target="#state-invariants">State Invariants</a></li>
+  <li><a href="#adding-a-lock" id="toc-adding-a-lock" class="nav-link" data-scroll-target="#adding-a-lock">Adding a Lock</a></li>
+  </ul></li>
+  <li><a href="#designing-condition-variables" id="toc-designing-condition-variables" class="nav-link" data-scroll-target="#designing-condition-variables">Designing Condition Variables</a>
+  <ul class="collapse">
+  <li><a href="#identifying-waiting-conditions" id="toc-identifying-waiting-conditions" class="nav-link" data-scroll-target="#identifying-waiting-conditions">Identifying Waiting Conditions</a></li>
+  <li><a href="#one-vs.-multiple-condition-variables" id="toc-one-vs.-multiple-condition-variables" class="nav-link" data-scroll-target="#one-vs.-multiple-condition-variables">One vs.&nbsp;Multiple Condition Variables</a></li>
+  <li><a href="#waiting-with-predicates" id="toc-waiting-with-predicates" class="nav-link" data-scroll-target="#waiting-with-predicates">Waiting with Predicates</a></li>
+  <li><a href="#choosing-signal-or-broadcast" id="toc-choosing-signal-or-broadcast" class="nav-link" data-scroll-target="#choosing-signal-or-broadcast">Choosing Signal or Broadcast</a></li>
+  </ul></li>
+  <li><a href="#six-implementation-best-practices" id="toc-six-implementation-best-practices" class="nav-link" data-scroll-target="#six-implementation-best-practices">Six Implementation Best Practices</a>
+  <ul class="collapse">
+  <li><a href="#the-six-rules" id="toc-the-six-rules" class="nav-link" data-scroll-target="#the-six-rules">The Six Rules</a></li>
+  <li><a href="#applying-the-rules-in-c" id="toc-applying-the-rules-in-c" class="nav-link" data-scroll-target="#applying-the-rules-in-c">Applying the Rules in C</a></li>
+  </ul></li>
+  <li><a href="#common-synchronization-pitfalls" id="toc-common-synchronization-pitfalls" class="nav-link" data-scroll-target="#common-synchronization-pitfalls">Common Synchronization Pitfalls</a>
+  <ul class="collapse">
+  <li><a href="#double-checked-locking" id="toc-double-checked-locking" class="nav-link" data-scroll-target="#double-checked-locking">Double-Checked Locking</a></li>
+  <li><a href="#synchronized-blocks-inside-methods" id="toc-synchronized-blocks-inside-methods" class="nav-link" data-scroll-target="#synchronized-blocks-inside-methods">Synchronized Blocks Inside Methods</a></li>
+  <li><a href="#separating-threads-and-shared-objects" id="toc-separating-threads-and-shared-objects" class="nav-link" data-scroll-target="#separating-threads-and-shared-objects">Separating Threads and Shared Objects</a></li>
+  </ul></li>
+  </ul>
+</nav>
+    </div>
+<!-- main -->
+<main class="content" id="quarto-document-content">
+
+<header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item">Operating Systems</li><li class="breadcrumb-item"><a href="../../../pensum/Operating Systems/07-synchronization/01-synchronization-challenges.html">Synchronization</a></li><li class="breadcrumb-item"><a href="../../../pensum/Operating Systems/07-synchronization/05-designing-shared-objects.html">Designing and Implementing Shared Objects</a></li></ol></nav>
+<div class="quarto-title">
+<h1 class="title">Designing and Implementing Shared Objects</h1>
+</div>
+
+
+
+<div class="quarto-title-meta">
+
+    
+  
+    
+  </div>
+  
+
+
+</header>
+
+
+<section id="designing-a-shared-object" class="level2 semantic-numbered">
+<h2 class="semantic-numbered anchored" data-anchor-id="designing-a-shared-object">Designing a Shared Object</h2>
+<p>I <code>02-shared-objects</code> samlet vi shared state og synchronization variables i ett objekt.</p>
+<ol type="1">
+<li><p>Deretter lærte vi å bruke <code>locks</code> for å beskytte dataene.</p></li>
+<li><p>Deretter lærte vi å bruke <code>condition variables</code> når en thread må vente på en endring.</p></li>
+</ol>
+<hr>
+<p>Nå skal vi sette disse delene sammen til <code>et shared object</code> som er enkelt å bruke og kontrollere.</p>
+<blockquote class="blockquote">
+<p>Målet er at <strong>flere threads</strong> skal kunne kalle objektets <code>funksjoner</code> (uten selv å vite hvordan synchronization håndteres internt.)</p>
+</blockquote>
+<p>For å få til det må vi først bestemme:</p>
+<ul>
+<li>hvilke data objektet eier (<code>attributes</code>)</li>
+<li>hvilke operasjoner det tilbyr (<code>methods</code>)</li>
+<li>hvilke regler som alltid skal gjelde for dataene. (<code>logic</code>)</li>
+</ul>
+<hr>
+<section id="interface-and-internal-state" class="level3">
+<h3 class="anchored" data-anchor-id="interface-and-internal-state">Interface and Internal State</h3>
+<p>Når vi designer et shared object, starter vi med de samme spørsmålene som for et vanlig objekt:</p>
+<ol type="1">
+<li><strong>Interface:</strong> Hvilke funksjoner skal andre deler av programmet kunne kalle?</li>
+<li><strong>Internal state:</strong> Hvilke variabler må objektet lagre for å utføre funksjonene?</li>
+<li><strong>Invariants:</strong> Hvilke regler må alltid gjelde for at dataene skal være konsistente?</li>
+<li><strong>Methods:</strong> Hvordan skal funksjonene lese og oppdatere denne state?</li>
+</ol>
+<p>Tenk på en <strong>bounded queue</strong> som flere producers og consumers deler. Interfacet kan tilby <code>insert(item)</code> og <code>remove()</code>. Objektet lagrer et array og tellerne <code>front</code> og <code>nextEmpty</code>, men threads skal ikke endre disse tellerne direkte. De bruker funksjonene, som tar ansvar for å holde køen konsistent.</p>
+<pre class="text"><code>Producer ───────┐
+                ▼
+        ┌───────────────────┐
+        │   Shared Queue    │
+        │                   │
+        │ insert() remove() │  &lt;- Public interface
+        │                   │
+        │ items[], counters │  &lt;- Internal state
+        │ mutex, conditions │  &lt;- Synchronization
+        └───────────────────┘
+                ▲
+Consumer ───────┘</code></pre>
+<p>I C kan vi samle state og synchronization variables i en <code>struct</code>, og la tilhørende funksjoner ta inn en <code>pointer til struct-objektet</code>. Det gir oss samme organisering, selv om C ikke har innebygde <code>public</code> og <code>private</code>-metoder.</p>
+</section>
+<section id="state-invariants" class="level3">
+<h3 class="anchored" data-anchor-id="state-invariants">State Invariants</h3>
+<div class="semantic-definition callout callout-style-default callout-note callout-titled" title="Definisjon">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">Note</span>Definisjon
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p><code>Invariant</code> — En regel som må være <code>sann</code> hver gang objektets state er i en <code>konsistent tilstand</code>, for eksempel når en public method starter eller er ferdig med en beskyttet oppdatering. Altså betingelser som fører struct fra én gyldig tilstand til en annen gyldig tilstand</p>
+</div>
+</div>
+<p>For en bounded queue med kapasitet <code>MAX</code> gjelder:</p>
+<pre class="text"><code>front &lt;= nextEmpty
+0 &lt;= nextEmpty - front &lt;= MAX</code></pre>
+<p>Differansen <code>nextEmpty - front</code> viser antall items i køen. En thread kan måtte oppdatere både arrayen og en teller for å sette inn et item. <strong>Så lenge den holder locken</strong>, får ingen andre threads som følger samme locking-regel se køen midt i denne oppdateringen.</p>
+<p>Når funksjonen frigjør locken, må begge invariantene gjelde igjen. Da kan neste thread som får locken, starte med en konsistent queue. Slik kan vi kontrollere én funksjon om gangen i stedet for alle mulige thread interleavings.</p>
+</section>
+<section id="adding-a-lock" class="level3">
+<h3 class="anchored" data-anchor-id="adding-a-lock">Adding a Lock</h3>
+<p>Vi starter med <code>én lock per shared object</code>. Alle funksjoner som bruker objektets shared state, tar denne locken før de leser eller skriver og frigjør den når de er ferdige.</p>
+<pre class="text"><code>public_method(queue)
+    acquire(queue.lock)
+        Check invariant
+        Read / update shared state
+        Restore invariant
+    release(queue.lock)</code></pre>
+<p>Dette gjør det lett å se hvilken lock som beskytter hvilke variabler. Hvis en public method kaller en privat hjelpefunksjon mens den holder locken, trenger ikke hjelpefunksjonen å ta den samme locken på nytt. På en vanlig ikke-rekursiv mutex kan det føre til <strong>self-deadlock</strong>.</p>
+<p>Det kan være fristende å låse bare enkelte linjer for å spare tid. Men da blir det vanskeligere å vite om alle tilganger til shared state er beskyttet. Vi begynner derfor med en enkel, konsekvent struktur og vurderer optimalisering først hvis det faktisk er behov for det.</p>
+<hr>
+</section>
+</section>
+<section id="designing-condition-variables" class="level2 semantic-numbered">
+<h2 class="semantic-numbered anchored" data-anchor-id="designing-condition-variables">Designing Condition Variables</h2>
+<p>En <code>lock beskytter state</code>, men en thread kan også komme til en situasjon der den <code>ikke kan fullføre operasjonen ennå</code>.</p>
+<p>For eksempel kan <code>remove()</code> ikke fjerne et item fra en tom queue. Da må vi bestemme hva threaden skal vente på, og hvordan andre threads kan varsle den når situasjonen endrer seg.</p>
+<section id="identifying-waiting-conditions" class="level3">
+<h3 class="anchored" data-anchor-id="identifying-waiting-conditions">Identifying Waiting Conditions</h3>
+<p>Se på hver public method og spør: <code>Når kan denne funksjonen måtte vente før den kan fortsette?</code> Svaret avgjør hvilke condition variables vi trenger.</p>
+<p>For en blocking bounded queue har vi to forskjellige ventebetingelser:</p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th>Method</th>
+<th>Når må threaden vente?</th>
+<th>Hva må endres?</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>insert()</code></td>
+<td>Queue is full</td>
+<td>En consumer må fjerne et item</td>
+</tr>
+<tr class="even">
+<td><code>remove()</code></td>
+<td>Queue is empty</td>
+<td>En producer må sette inn et item</td>
+</tr>
+</tbody>
+</table>
+<p>Det er <strong>shared state</strong> som bestemmer om en thread kan fortsette. En condition variable brukes bare til å vente og få beskjed om at state <em>kan</em> ha endret seg.</p>
+</section>
+<section id="one-vs.-multiple-condition-variables" class="level3">
+<h3 class="anchored" data-anchor-id="one-vs.-multiple-condition-variables">One vs.&nbsp;Multiple Condition Variables</h3>
+<p>Vi kan lage <strong>én condition variable per ventebetingelse</strong>. Da får vi i dette eksempelet <code>itemAdded</code> for consumers som venter på items, og <code>itemRemoved</code> for producers som venter på ledig plass.</p>
+<pre class="text"><code>         Blocking Bounded Queue
+                   │
+          ┌────────┴────────┐
+          ▼                 ▼
+      itemAdded         itemRemoved
+    (queue empty)       (queue full)
+          ▲                 ▲
+     Consumers           Producers</code></pre>
+<p>Når en producer legger inn et item, kan den kalle <code>signal(itemAdded)</code>. Når en consumer fjerner et item, kan den kalle <code>signal(itemRemoved)</code>. Da vekker vi threads som venter på <strong>den konkrete endringen</strong> som nettopp skjedde.</p>
+<p>Vi kunne også brukt én felles condition variable, for eksempel <code>somethingChanged</code>. Da venter både producers og consumers på samme CV, men <strong>av forskjellige grunner</strong>. Hvis vi bare kaller <code>signal()</code>, kan vi vekke en thread som fortsatt ikke kan gjøre noe, mens en annen thread som kunne fortsatt, forblir blokkert. Derfor passer <code>broadcast()</code> bedre når én CV brukes til flere forskjellige ventebetingelser.</p>
+<p>Valget handler altså ikke om at flere CV-er alltid er riktigere. Flere CV-er kan gjøre varslingen mer presis, mens én felles CV kan gjøre designet enklere. Vi må bare velge en signaling-strategi som passer.</p>
+</section>
+<section id="waiting-with-predicates" class="level3">
+<h3 class="anchored" data-anchor-id="waiting-with-predicates">Waiting with Predicates</h3>
+<p><code>Predicate</code> — En test av shared state som avgjør om en thread må vente, for eksempel <code>queue_is_empty(q)</code> eller <code>queue_is_full(q)</code>.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="sourceCode c code-with-copy"><code class="sourceCode c"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a>pthread_mutex_lock<span class="op">(&amp;</span>q<span class="op">-&gt;</span>lock<span class="op">);</span></span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a><span class="cf">while</span> <span class="op">(</span>queue_is_empty<span class="op">(</span>q<span class="op">))</span> <span class="op">{</span></span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a>    pthread_cond_wait<span class="op">(&amp;</span>q<span class="op">-&gt;</span>itemAdded<span class="op">,</span> <span class="op">&amp;</span>q<span class="op">-&gt;</span>lock<span class="op">);</span></span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a><span class="co">// Queue is not empty, and this thread holds the lock.</span></span>
+<span id="cb5-8"><a href="#cb5-8" aria-hidden="true" tabindex="-1"></a><span class="co">// Remove an item and restore the queue invariant.</span></span>
+<span id="cb5-9"><a href="#cb5-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-10"><a href="#cb5-10" aria-hidden="true" tabindex="-1"></a>pthread_mutex_unlock<span class="op">(&amp;</span>q<span class="op">-&gt;</span>lock<span class="op">);</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Her undersøker threaden køen mens den holder mutexen. Hvis køen er tom, <strong>frigjør <code>pthread_cond_wait()</code> mutexen atomisk og blokkerer threaden</strong>. Når <code>wait()</code> returnerer, har samme thread fått mutexen tilbake og sjekker betingelsen på nytt.</p>
+<p>Vi bruker <code>while</code> fordi et signal ikke garanterer at køen fortsatt inneholder et item. En annen consumer kan ha rukket å fjerne det, eller threaden kan ha våknet uten signal (<em>spurious wakeup</em>). Når <code>while</code>-loopen avsluttes, vet vi at betingelsen er riktig <strong>mens vi holder mutexen</strong>.</p>
+</section>
+<section id="choosing-signal-or-broadcast" class="level3">
+<h3 class="anchored" data-anchor-id="choosing-signal-or-broadcast">Choosing Signal or Broadcast</h3>
+<p>Når vi skriver en funksjon som endrer shared state, spør vi: <strong>Kan denne endringen gjøre at en ventende thread nå kan fortsette?</strong> Hvis svaret er ja, varsler vi etter oppdateringen.</p>
+<ul>
+<li><strong><code>signal()</code></strong> passer når høyst én ventende thread kan fortsette, og det spiller ingen rolle hvilken av threadene på denne CV-en som vekkes.</li>
+<li><strong><code>broadcast()</code></strong> passer når flere ventende threads kan fortsette, eller når de venter på forskjellige betingelser og må få sjekke selv hvem som kan gå videre.</li>
+</ul>
+<p><code>broadcast()</code> er også korrekt når én thread ville vært nok, så lenge ventingen er skrevet med <code>while</code> og riktig lock. Ulempen er at flere threads kan våkne, konkurrere om mutexen og oppdage at de må vente igjen. Vi velger derfor <code>signal()</code> når vi vet at det er tilstrekkelig.</p>
+<hr>
+</section>
+</section>
+<section id="six-implementation-best-practices" class="level2 semantic-numbered">
+<h2 class="semantic-numbered anchored" data-anchor-id="six-implementation-best-practices">Six Implementation Best Practices</h2>
+<p>En fast struktur gjør synchronization-kode lettere å lese og mindre sårbar for feil. Vi slipper å gjette hvor en lock holdes, eller hva som skjer når en thread våkner fra <code>wait()</code>.</p>
+<section id="the-six-rules" class="level3">
+<h3 class="anchored" data-anchor-id="the-six-rules">The Six Rules</h3>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Regel</th>
+<th>Hva vi gjør, og hvorfor</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><strong>1. Consistent Structure</strong></td>
+<td>Bruk samme synchronization-mønster i hele objektet, slik at alle metoder er lette å kontrollere.</td>
+</tr>
+<tr class="even">
+<td><strong>2. Use Locks and Condition Variables</strong></td>
+<td>Bruk disse som standard når shared state skal beskyttes og threads må vente på endringer.</td>
+</tr>
+<tr class="odd">
+<td><strong>3. Acquire at Start, Release at End</strong></td>
+<td>Ta locken ved starten av en metode som bruker shared state, og frigjør den før metoden returnerer. Ikke la en annen thread frigjøre locken for deg.</td>
+</tr>
+<tr class="even">
+<td><strong>4. Hold the Lock When Using Condition Variables</strong></td>
+<td>Undersøk og oppdater shared state under samme lock; bruk også <code>wait()</code>, <code>signal()</code> og <code>broadcast()</code> mens denne locken holdes i dette designmønsteret.</td>
+</tr>
+<tr class="odd">
+<td><strong>5. Always Wait in a <code>while</code> Loop</strong></td>
+<td>Sjekk betingelsen på nytt når <code>wait()</code> returnerer. Et signal betyr ikke nødvendigvis at threaden kan fortsette.</td>
+</tr>
+<tr class="even">
+<td><strong>6. Do Not Use <code>sleep()</code> for Synchronization</strong></td>
+<td>Ikke vent på en annen thread ved å sove og sjekke igjen. Bruk en condition variable når du venter på endringer i shared state.</td>
+</tr>
+</tbody>
+</table>
+<p>Regel 3 er en <strong>designregel for oversiktlig kode</strong>. Hvis vi oppdager at bare et lite stykke midt i en lang funksjon trenger en lock, kan det være bedre å flytte den delen til en egen funksjon. Da blir det tydelig hvor den beskyttede operasjonen begynner og slutter.</p>
+<p>Regel 6 betyr ikke at <code>sleep()</code> aldri kan brukes. Den kan fortsatt være nyttig når vi faktisk vil vente en bestemt tid, for eksempel før en timeout. Den skal bare ikke brukes som erstatning for synchronization mellom threads.</p>
+</section>
+<section id="applying-the-rules-in-c" class="level3">
+<h3 class="anchored" data-anchor-id="applying-the-rules-in-c">Applying the Rules in C</h3>
+<p>Her er et lite shared object som fungerer som en <strong>gate</strong>. Flere worker-threads kan vente til en annen thread åpner gaten. Dette viser hvordan vi bruker én mutex, én condition variable og <code>broadcast()</code> sammen.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb6"><pre class="sourceCode c code-with-copy"><code class="sourceCode c"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;pthread.h&gt;</span></span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a><span class="kw">typedef</span> <span class="kw">struct</span> <span class="op">{</span></span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a>    pthread_mutex_t lock<span class="op">;</span></span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>    pthread_cond_t opened<span class="op">;</span></span>
+<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> isOpen<span class="op">;</span></span>
+<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a><span class="op">}</span> Gate<span class="op">;</span></span>
+<span id="cb6-8"><a href="#cb6-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb6-9"><a href="#cb6-9" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> gate_init<span class="op">(</span>Gate <span class="op">*</span>g<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb6-10"><a href="#cb6-10" aria-hidden="true" tabindex="-1"></a>    pthread_mutex_init<span class="op">(&amp;</span>g<span class="op">-&gt;</span>lock<span class="op">,</span> NULL<span class="op">);</span></span>
+<span id="cb6-11"><a href="#cb6-11" aria-hidden="true" tabindex="-1"></a>    pthread_cond_init<span class="op">(&amp;</span>g<span class="op">-&gt;</span>opened<span class="op">,</span> NULL<span class="op">);</span></span>
+<span id="cb6-12"><a href="#cb6-12" aria-hidden="true" tabindex="-1"></a>    g<span class="op">-&gt;</span>isOpen <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb6-13"><a href="#cb6-13" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb6-14"><a href="#cb6-14" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb6-15"><a href="#cb6-15" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> gate_wait<span class="op">(</span>Gate <span class="op">*</span>g<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb6-16"><a href="#cb6-16" aria-hidden="true" tabindex="-1"></a>    pthread_mutex_lock<span class="op">(&amp;</span>g<span class="op">-&gt;</span>lock<span class="op">);</span></span>
+<span id="cb6-17"><a href="#cb6-17" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(!</span>g<span class="op">-&gt;</span>isOpen<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb6-18"><a href="#cb6-18" aria-hidden="true" tabindex="-1"></a>        pthread_cond_wait<span class="op">(&amp;</span>g<span class="op">-&gt;</span>opened<span class="op">,</span> <span class="op">&amp;</span>g<span class="op">-&gt;</span>lock<span class="op">);</span></span>
+<span id="cb6-19"><a href="#cb6-19" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb6-20"><a href="#cb6-20" aria-hidden="true" tabindex="-1"></a>    pthread_mutex_unlock<span class="op">(&amp;</span>g<span class="op">-&gt;</span>lock<span class="op">);</span></span>
+<span id="cb6-21"><a href="#cb6-21" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb6-22"><a href="#cb6-22" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb6-23"><a href="#cb6-23" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> gate_open<span class="op">(</span>Gate <span class="op">*</span>g<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb6-24"><a href="#cb6-24" aria-hidden="true" tabindex="-1"></a>    pthread_mutex_lock<span class="op">(&amp;</span>g<span class="op">-&gt;</span>lock<span class="op">);</span></span>
+<span id="cb6-25"><a href="#cb6-25" aria-hidden="true" tabindex="-1"></a>    g<span class="op">-&gt;</span>isOpen <span class="op">=</span> <span class="dv">1</span><span class="op">;</span></span>
+<span id="cb6-26"><a href="#cb6-26" aria-hidden="true" tabindex="-1"></a>    pthread_cond_broadcast<span class="op">(&amp;</span>g<span class="op">-&gt;</span>opened<span class="op">);</span></span>
+<span id="cb6-27"><a href="#cb6-27" aria-hidden="true" tabindex="-1"></a>    pthread_mutex_unlock<span class="op">(&amp;</span>g<span class="op">-&gt;</span>lock<span class="op">);</span></span>
+<span id="cb6-28"><a href="#cb6-28" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Hver worker kan kalle <code>gate_wait()</code>. Så lenge <code>isOpen == 0</code>, frigjør den mutexen og venter. Når en annen thread kaller <code>gate_open()</code>, endrer den først <code>isOpen</code> til <code>1</code> <strong>mens den holder mutexen</strong>, og kaller deretter <code>broadcast()</code> slik at alle ventende workers kan prøve å fortsette.</p>
+<p>En vekket worker må fortsatt få mutexen igjen før <code>pthread_cond_wait()</code> returnerer. Når den sjekker <code>isOpen</code> på nytt, er verdien <code>1</code>, og den kan avslutte <code>gate_wait()</code>. Hvis gaten allerede er åpen når en worker kommer, trenger den ikke vente. Slik fungerer eksempelet uansett rekkefølgen threadene starter i.</p>
+<p>Koden viser synchronization-delen. I et fullstendig program må vi også kontrollere returverdier, sørge for at objektet lever så lenge workers bruker det, og til slutt kalle <code>pthread_cond_destroy()</code> og <code>pthread_mutex_destroy()</code> når ingen lenger bruker gaten.</p>
+<hr>
+</section>
+</section>
+<section id="common-synchronization-pitfalls" class="level2 semantic-numbered">
+<h2 class="semantic-numbered anchored" data-anchor-id="common-synchronization-pitfalls">Common Synchronization Pitfalls</h2>
+<p>Selv om vi bruker locks, kan vi fremdeles lage feil hvis tilgangen til shared state blir spredd utover koden eller vi prøver å hoppe over synchronization for å spare tid.</p>
+<section id="double-checked-locking" class="level3">
+<h3 class="anchored" data-anchor-id="double-checked-locking">Double-Checked Locking</h3>
+<p><code>Double-Checked Locking</code> — Et mønster der en thread sjekker om et delt objekt allerede finnes <strong>før den tar en lock</strong>, og sjekker en gang til etterpå dersom objektet må opprettes.</p>
+<p>Ideen er å unngå lock-overhead når objektet allerede er initialisert. Problemet er at den første sjekken leser en shared pointer uten nødvendig synchronization. I C kan dette gi en <strong>data race</strong>, altså undefined behavior. I tillegg kan instruction reordering gjøre at en pointer blir synlig for andre threads før objektets initialisering er fullført.</p>
+<pre class="text"><code>Thread A                               Thread B
+   │                                      │
+Allocate memory                          │
+Publish pointer ─────────────────────────┤
+   │                                      ├─ Sees pointer != NULL
+Initialize object                        └─ Uses object too early</code></pre>
+<p>Den andre sjekken <em>inne i locken</em> reparerer ikke en ubeskyttet første sjekk. En enklere løsning er å la <strong>all kontroll og initialisering av shared state skje under samme lock</strong>. Da trenger vi ikke gjette hva compiler eller CPU kan ha gjort med rekkefølgen.</p>
+</section>
+<section id="synchronized-blocks-inside-methods" class="level3">
+<h3 class="anchored" data-anchor-id="synchronized-blocks-inside-methods">Synchronized Blocks Inside Methods</h3>
+<p>I Java kan programmereren bruke <code>synchronized</code> på en hel metode eller bare på en blokk midt i metoden. En blokk midt i metoden kan gjøre det vanskelig å se hvilke deler av funksjonen som er beskyttet, og hvilke som bruker shared state uten lock.</p>
+<p>Det samme designproblemet kan oppstå i C hvis vi sprer <code>pthread_mutex_lock()</code> og <code>pthread_mutex_unlock()</code> mellom mange andre operasjoner. Når det er naturlig å beskytte en bestemt operasjon, gjør vi heller den til en <strong>egen funksjon med en tydelig lock-grense</strong>, fremfor å gjemme låsingen midt i en lang funksjon.</p>
+</section>
+<section id="separating-threads-and-shared-objects" class="level3">
+<h3 class="anchored" data-anchor-id="separating-threads-and-shared-objects">Separating Threads and Shared Objects</h3>
+<p>I Java er det mulig å samle både threadens arbeidsløkke og shared state i én klasse. Da blir skillet mellom <strong>threaden som utfører arbeidet</strong> og <strong>objektet som eier dataene</strong> uklart.</p>
+<p>I C kan vi unngå samme problem ved å skille mellom <code>worker()</code>-funksjonene og en <code>struct</code> som inneholder shared state, mutex og condition variables. Worker-threadene får en pointer til objektet og bruker funksjonene det tilbyr. Da er det lettere å se hvem som eier dataene, og hvor synchronization faktisk håndteres.</p>
+<p><strong>Hovedprinsippet er å holde shared state og synchronization samlet bak et tydelig interface.</strong> Når hver public method tar ansvar for sine egne locking-regler og bevarer objektets invariants, blir det mulig å forstå og kontrollere concurrent kode uten å følge alle threads samtidig.</p>
+
+
+</section>
+</section>
+
+</main> <!-- /main -->
+<script>
+// Quarto renders search in the sidebar and breadcrumbs in the page header.
+// Move the existing search control between Quarto's desktop and mobile headers.
+document.addEventListener("DOMContentLoaded", () => {
+  const search = document.getElementById("quarto-search");
+  const desktop = document.querySelector(".quarto-title-breadcrumbs");
+  const mobile = document.querySelector(".quarto-secondary-nav .quarto-page-breadcrumbs");
+  if (!search || !desktop || !mobile) return;
+
+  const desktopQuery = window.matchMedia("(min-width: 992px)");
+  let header;
+  function placeSearch() {
+    header = desktopQuery.matches ? desktop : mobile;
+    header.prepend(search);
+    document.documentElement.classList.add("search-header-ready");
+    positionDialog();
+  }
+  function positionDialog() {
+    if (!header) return;
+    const rect = header.getBoundingClientRect();
+    const root = document.documentElement.style;
+    root.setProperty("--header-search-left", `${rect.left}px`);
+    root.setProperty("--header-search-top", `${Math.max(8, rect.top)}px`);
+    root.setProperty("--header-search-width", `${rect.width}px`);
+  }
+  placeSearch();
+  desktopQuery.addEventListener("change", placeSearch);
+  window.addEventListener("resize", positionDialog);
+  window.addEventListener("scroll", positionDialog, { passive: true });
+  document.addEventListener("keydown", positionDialog, true);
+  search.addEventListener("click", positionDialog, true);
+  new MutationObserver(positionDialog).observe(document.body, { childList: true });
+});
+</script>
+<script>
+// Quarto 1.10 renders collapsible callout headers as non-focusable divs.
+// Keep Bootstrap's native click handling and expanded-state updates.
+document.addEventListener("DOMContentLoaded", () => {
+  const selector = ".semantic-solution .callout-header[data-bs-toggle='collapse']";
+  document.querySelectorAll(selector).forEach(header => {
+    header.tabIndex = 0;
+    header.setAttribute("role", "button");
+    const titleNode = header.querySelector(".callout-title-container")?.cloneNode(true);
+    titleNode?.querySelectorAll(".screen-reader-only").forEach(node => node.remove());
+    const title = titleNode?.textContent.trim();
+    if (title) header.setAttribute("aria-label", title);
+  });
+  document.addEventListener("keydown", event => {
+    if (event.defaultPrevented || event.repeat || !["Enter", " "].includes(event.key)) return;
+    if (!(event.target instanceof Element) || !event.target.matches(selector)) return;
+    event.preventDefault();
+    event.target.click();
+  });
+});
+</script>
+<script>
+(() => {
+   const root = document.querySelector('meta[name="quarto:offset"]')?.content || './';
+   const script = document.createElement('script');
+   script.src = root + 'active-recall/active-recall.js';
+   script.defer = true;
+   document.head.appendChild(script);
+ })();
+</script>
+<script id="quarto-html-after-body" type="application/javascript">
+  window.document.addEventListener("DOMContentLoaded", function (event) {
+    const icon = "";
+    const anchorJS = new window.AnchorJS();
+    anchorJS.options = {
+      placement: 'right',
+      icon: icon
+    };
+    anchorJS.add('.anchored');
+    const isCodeAnnotation = (el) => {
+      for (const clz of el.classList) {
+        if (clz.startsWith('code-annotation-')) {                     
+          return true;
+        }
+      }
+      return false;
+    }
+    const onCopySuccess = function(e) {
+      // button target
+      const button = e.trigger;
+      // don't keep focus
+      button.blur();
+      // flash "checked"
+      button.classList.add('code-copy-button-checked');
+      var currentTitle = button.getAttribute("title");
+      button.setAttribute("title", "Copied!");
+      let tooltip;
+      if (window.bootstrap) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "Copied!");
+        tooltip = new bootstrap.Tooltip(button, 
+          { trigger: "manual", 
+            customClass: "code-copy-button-tooltip",
+            offset: [0, -8]});
+        tooltip.show();    
+      }
+      setTimeout(function() {
+        if (tooltip) {
+          tooltip.hide();
+          button.removeAttribute("data-bs-title");
+          button.removeAttribute("data-bs-toggle");
+          button.removeAttribute("data-bs-placement");
+        }
+        button.setAttribute("title", currentTitle);
+        button.classList.remove('code-copy-button-checked');
+      }, 1000);
+      // clear code selection
+      e.clearSelection();
+    }
+    const getTextToCopy = function(trigger) {
+      const outerScaffold = trigger.parentElement.cloneNode(true);
+      const codeEl = outerScaffold.querySelector('code');
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+    }
+    const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+      text: getTextToCopy
+    });
+    clipboard.on('success', onCopySuccess);
+    if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+      const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+        text: getTextToCopy,
+        container: window.document.getElementById('quarto-embedded-source-code-modal')
+      });
+      clipboardModal.on('success', onCopySuccess);
+    }
+      var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+      var mailtoRegex = new RegExp(/^mailto:/);
+        var filterRegex = new RegExp('/' + window.location.host + '/');
+      var isInternal = (href) => {
+          return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+      }
+      // Inspect non-navigation links and adorn them if external
+     var links = window.document.querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+      for (var i=0; i<links.length; i++) {
+        const link = links[i];
+        if (!isInternal(link.href)) {
+          // undo the damage that might have been done by quarto-nav.js in the case of
+          // links that we want to consider external
+          if (link.dataset.originalHref !== undefined) {
+            link.href = link.dataset.originalHref;
+          }
+        }
+      }
+    function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+      const config = {
+        allowHTML: true,
+        maxWidth: 500,
+        delay: 100,
+        arrow: false,
+        appendTo: function(el) {
+            return el.parentElement;
+        },
+        interactive: true,
+        interactiveBorder: 10,
+        theme: 'quarto',
+        placement: 'bottom-start',
+      };
+      if (contentFn) {
+        config.content = contentFn;
+      }
+      if (onTriggerFn) {
+        config.onTrigger = onTriggerFn;
+      }
+      if (onUntriggerFn) {
+        config.onUntrigger = onUntriggerFn;
+      }
+      window.tippy(el, config); 
+    }
+    const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+    for (var i=0; i<noterefs.length; i++) {
+      const ref = noterefs[i];
+      tippyHover(ref, function() {
+        // use id or data attribute instead here
+        let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+        try { href = new URL(href).hash; } catch {}
+        const id = href.replace(/^#\/?/, "");
+        const note = window.document.getElementById(id);
+        if (note) {
+          return note.innerHTML;
+        } else {
+          return "";
+        }
+      });
+    }
+    const xrefs = window.document.querySelectorAll('a.quarto-xref');
+    const processXRef = (id, note) => {
+      // Strip column container classes
+      const stripColumnClz = (el) => {
+        el.classList.remove("page-full", "page-columns");
+        if (el.children) {
+          for (const child of el.children) {
+            stripColumnClz(child);
+          }
+        }
+      }
+      stripColumnClz(note)
+      if (id === null || id.startsWith('sec-')) {
+        // Special case sections, only their first couple elements
+        const container = document.createElement("div");
+        if (note.children && note.children.length > 2) {
+          container.appendChild(note.children[0].cloneNode(true));
+          for (let i = 1; i < note.children.length; i++) {
+            const child = note.children[i];
+            if (child.tagName === "P" && child.innerText === "") {
+              continue;
+            } else {
+              container.appendChild(child.cloneNode(true));
+              break;
+            }
+          }
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(container);
+          }
+          return container.innerHTML
+        } else {
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(note);
+          }
+          return note.innerHTML;
+        }
+      } else {
+        // Remove any anchor links if they are present
+        const anchorLink = note.querySelector('a.anchorjs-link');
+        if (anchorLink) {
+          anchorLink.remove();
+        }
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(note);
+        }
+        if (note.classList.contains("callout")) {
+          return note.outerHTML;
+        } else {
+          return note.innerHTML;
+        }
+      }
+    }
+    for (var i=0; i<xrefs.length; i++) {
+      const xref = xrefs[i];
+      tippyHover(xref, undefined, function(instance) {
+        instance.disable();
+        let url = xref.getAttribute('href');
+        let hash = undefined; 
+        if (url.startsWith('#')) {
+          hash = url;
+        } else {
+          try { hash = new URL(url).hash; } catch {}
+        }
+        if (hash) {
+          const id = hash.replace(/^#\/?/, "");
+          const note = window.document.getElementById(id);
+          if (note !== null) {
+            try {
+              const html = processXRef(id, note.cloneNode(true));
+              instance.setContent(html);
+            } finally {
+              instance.enable();
+              instance.show();
+            }
+          } else {
+            // See if we can fetch this
+            fetch(url.split('#')[0])
+            .then(res => res.text())
+            .then(html => {
+              const parser = new DOMParser();
+              const htmlDoc = parser.parseFromString(html, "text/html");
+              const note = htmlDoc.getElementById(id);
+              if (note !== null) {
+                const html = processXRef(id, note);
+                instance.setContent(html);
+              } 
+            }).finally(() => {
+              instance.enable();
+              instance.show();
+            });
+          }
+        } else {
+          // See if we can fetch a full url (with no hash to target)
+          // This is a special case and we should probably do some content thinning / targeting
+          fetch(url)
+          .then(res => res.text())
+          .then(html => {
+            const parser = new DOMParser();
+            const htmlDoc = parser.parseFromString(html, "text/html");
+            const note = htmlDoc.querySelector('main.content');
+            if (note !== null) {
+              // This should only happen for chapter cross references
+              // (since there is no id in the URL)
+              // remove the first header
+              if (note.children.length > 0 && note.children[0].tagName === "HEADER") {
+                note.children[0].remove();
+              }
+              const html = processXRef(null, note);
+              instance.setContent(html);
+            } 
+          }).finally(() => {
+            instance.enable();
+            instance.show();
+          });
+        }
+      }, function(instance) {
+      });
+    }
+        let selectedAnnoteEl;
+        const selectorForAnnotation = ( cell, annotation) => {
+          let cellAttr = 'data-code-cell="' + cell + '"';
+          let lineAttr = 'data-code-annotation="' +  annotation + '"';
+          const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+          return selector;
+        }
+        const selectCodeLines = (annoteEl) => {
+          const doc = window.document;
+          const targetCell = annoteEl.getAttribute("data-target-cell");
+          const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+          const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+          const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+          const lineIds = lines.map((line) => {
+            return targetCell + "-" + line;
+          })
+          let top = null;
+          let height = null;
+          let parent = null;
+          if (lineIds.length > 0) {
+              //compute the position of the single el (top and bottom and make a div)
+              const el = window.document.getElementById(lineIds[0]);
+              top = el.offsetTop;
+              height = el.offsetHeight;
+              parent = el.parentElement.parentElement;
+            if (lineIds.length > 1) {
+              const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+              const bottom = lastEl.offsetTop + lastEl.offsetHeight;
+              height = bottom - top;
+            }
+            if (top !== null && height !== null && parent !== null) {
+              // cook up a div (if necessary) and position it 
+              let div = window.document.getElementById("code-annotation-line-highlight");
+              if (div === null) {
+                div = window.document.createElement("div");
+                div.setAttribute("id", "code-annotation-line-highlight");
+                div.style.position = 'absolute';
+                parent.appendChild(div);
+              }
+              div.style.top = top - 2 + "px";
+              div.style.height = height + 4 + "px";
+              div.style.left = 0;
+              let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+              if (gutterDiv === null) {
+                gutterDiv = window.document.createElement("div");
+                gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+                gutterDiv.style.position = 'absolute';
+                const codeCell = window.document.getElementById(targetCell);
+                const gutter = codeCell.querySelector('.code-annotation-gutter');
+                gutter.appendChild(gutterDiv);
+              }
+              gutterDiv.style.top = top - 2 + "px";
+              gutterDiv.style.height = height + 4 + "px";
+            }
+            selectedAnnoteEl = annoteEl;
+          }
+        };
+        const unselectCodeLines = () => {
+          const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+          elementsIds.forEach((elId) => {
+            const div = window.document.getElementById(elId);
+            if (div) {
+              div.remove();
+            }
+          });
+          selectedAnnoteEl = undefined;
+        };
+          // Handle positioning of the toggle
+      window.addEventListener(
+        "resize",
+        throttle(() => {
+          elRect = undefined;
+          if (selectedAnnoteEl) {
+            selectCodeLines(selectedAnnoteEl);
+          }
+        }, 10)
+      );
+      function throttle(fn, ms) {
+      let throttle = false;
+      let timer;
+        return (...args) => {
+          if(!throttle) { // first call gets through
+              fn.apply(this, args);
+              throttle = true;
+          } else { // all the others get throttled
+              if(timer) clearTimeout(timer); // cancel #2
+              timer = setTimeout(() => {
+                fn.apply(this, args);
+                timer = throttle = false;
+              }, ms);
+          }
+        };
+      }
+        // Attach click handler to the DT
+        const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+        for (const annoteDlNode of annoteDls) {
+          annoteDlNode.addEventListener('click', (event) => {
+            const clickedEl = event.target;
+            if (clickedEl !== selectedAnnoteEl) {
+              unselectCodeLines();
+              const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+              if (activeEl) {
+                activeEl.classList.remove('code-annotation-active');
+              }
+              selectCodeLines(clickedEl);
+              clickedEl.classList.add('code-annotation-active');
+            } else {
+              // Unselect the line
+              unselectCodeLines();
+              clickedEl.classList.remove('code-annotation-active');
+            }
+          });
+        }
+    const findCites = (el) => {
+      const parentEl = el.parentElement;
+      if (parentEl) {
+        const cites = parentEl.dataset.cites;
+        if (cites) {
+          return {
+            el,
+            cites: cites.split(' ')
+          };
+        } else {
+          return findCites(el.parentElement)
+        }
+      } else {
+        return undefined;
+      }
+    };
+    var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+    for (var i=0; i<bibliorefs.length; i++) {
+      const ref = bibliorefs[i];
+      const citeInfo = findCites(ref);
+      if (citeInfo) {
+        tippyHover(citeInfo.el, function() {
+          var popup = window.document.createElement('div');
+          citeInfo.cites.forEach(function(cite) {
+            var citeDiv = window.document.createElement('div');
+            citeDiv.classList.add('hanging-indent');
+            citeDiv.classList.add('csl-entry');
+            var biblioDiv = window.document.getElementById('ref-' + cite);
+            if (biblioDiv) {
+              citeDiv.innerHTML = biblioDiv.innerHTML;
+            }
+            popup.appendChild(citeDiv);
+          });
+          return popup.innerHTML;
+        });
+      }
+    }
+  });
+  </script>
+</div> <!-- /content -->
+
+
+
+
+</body></html>

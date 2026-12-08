@@ -1,0 +1,2527 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.10.18">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+
+<title>System Programming - Practical – IDATT2202</title>
+<style>
+/* Default styles provided by pandoc.
+** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+*/
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: 1.5em;}
+div.column{flex: auto;}
+@media screen {
+div.columns{gap: min(4vw, 1.5em);}
+div.column{overflow-x: auto;}
+}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+/* CSS for syntax highlighting */
+html { -webkit-text-size-adjust: 100%; }
+pre > code.sourceCode { white-space: pre; position: relative; }
+pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+pre > code.sourceCode > span:empty { height: 1.2em; }
+.sourceCode { overflow: visible; }
+code.sourceCode > span { color: inherit; text-decoration: inherit; }
+div.sourceCode { margin: 1em 0; }
+pre.sourceCode { margin: 0; }
+@media screen {
+div.sourceCode { overflow: auto; }
+}
+@media print {
+pre > code.sourceCode { white-space: pre-wrap; }
+pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+}
+pre.numberSource code
+  { counter-reset: source-line 0; }
+pre.numberSource code > span
+  { position: relative; left: -4em; counter-increment: source-line; }
+pre.numberSource code > span > a:first-child::before
+  { content: counter(source-line);
+    position: relative; left: -1em; text-align: right; vertical-align: baseline;
+    border: none; display: inline-block;
+    -webkit-touch-callout: none; -webkit-user-select: none;
+    -khtml-user-select: none; -moz-user-select: none;
+    -ms-user-select: none; user-select: none;
+    padding: 0 4px; width: 4em;
+  }
+pre.numberSource { margin-left: 3em;  padding-left: 4px; }
+div.sourceCode
+  {   }
+@media screen {
+pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+}
+</style>
+
+
+<script src="../../../site_libs/quarto-nav/quarto-nav.js"></script>
+<script src="../../../site_libs/quarto-nav/headroom.min.js"></script>
+<script src="../../../site_libs/clipboard/clipboard.min.js"></script>
+<script src="../../../site_libs/quarto-search/autocomplete.umd.js"></script>
+<script src="../../../site_libs/quarto-search/fuse.min.js"></script>
+<script src="../../../site_libs/quarto-search/quarto-search.js"></script>
+<meta name="quarto:offset" content="../../../">
+<script src="../../../site_libs/quarto-html/quarto.js" type="module"></script>
+<script src="../../../site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="../../../site_libs/quarto-html/popper.min.js"></script>
+<script src="../../../site_libs/quarto-html/tippy.umd.min.js"></script>
+<script src="../../../site_libs/quarto-html/anchor.min.js"></script>
+<link href="../../../site_libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="../../../site_libs/quarto-html/quarto-syntax-highlighting-dark-b85bc7c33db8c58e0ec93c3465666fed.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<script src="../../../site_libs/bootstrap/bootstrap.min.js"></script>
+<link href="../../../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="../../../site_libs/bootstrap/bootstrap-70e62c07278502d365a9c96796cc0f84.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="dark">
+<script id="quarto-search-options" type="application/json">{
+  "location": "sidebar",
+  "copy-button": false,
+  "collapse-after": 1,
+  "panel-placement": "start",
+  "type": "overlay",
+  "limit": 15,
+  "keyboard-shortcut": [
+    "/"
+  ],
+  "show-item-context": "tree",
+  "language": {
+    "search-no-results-text": "No results",
+    "search-matching-documents-text": "matching documents",
+    "search-copy-link-title": "Copy link to search",
+    "search-hide-matches-text": "Hide additional matches",
+    "search-more-match-text": "more match in this document",
+    "search-more-matches-text": "more matches in this document",
+    "search-clear-button-title": "Clear",
+    "search-text-placeholder": "Search notes...",
+    "search-detached-cancel-button-title": "Cancel",
+    "search-submit-button-title": "Submit",
+    "search-label": "Search"
+  }
+}</script>
+<script>
+// Restore the local preference before layout; the control joins the existing search bar.
+(() => {
+  const root = document.documentElement;
+  const storageKey = "idatt2202.focus-mode";
+  try {
+    root.classList.toggle("focus-mode", localStorage.getItem(storageKey) === "on");
+  } catch (_) { /* Reading still works when storage is unavailable. */ }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    const desktop = document.querySelector(".quarto-title-breadcrumbs");
+    const mobile = document.querySelector(".quarto-secondary-nav .quarto-page-breadcrumbs");
+    if (!desktop || !mobile || !document.getElementById("quarto-search")) {
+      root.classList.remove("focus-mode");
+      return;
+    }
+
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "focus-mode-toggle";
+    const icon = document.createElement("i");
+    icon.setAttribute("aria-hidden", "true");
+    button.append(icon);
+    const desktopQuery = window.matchMedia("(min-width: 992px)");
+
+    function updateButton() {
+      const active = root.classList.contains("focus-mode");
+      const label = active ? "Exit focus mode" : "Focus mode";
+      button.setAttribute("aria-pressed", String(active));
+      button.setAttribute("aria-label", label);
+      button.title = label;
+      icon.className = active ? "bi bi-fullscreen-exit" : "bi bi-fullscreen";
+    }
+
+    function placeButton() {
+      (desktopQuery.matches ? desktop : mobile).append(button);
+    }
+
+    function setFocus(active) {
+      // Keep the text nearest the upper reading area at the same viewport position.
+      const main = document.querySelector("main.content");
+      const anchor = main && [...main.querySelectorAll("p, li, pre, table, h2, h3, h4")]
+        .find(el => {
+          const rect = el.getBoundingClientRect();
+          return rect.bottom > 120 && rect.top < window.innerHeight && rect.height > 0;
+        });
+      const before = anchor?.getBoundingClientRect().top;
+      root.classList.toggle("focus-mode", active);
+      updateButton();
+      if (anchor && before !== undefined) {
+        window.scrollBy({ top: anchor.getBoundingClientRect().top - before, behavior: "instant" });
+      }
+      try { localStorage.setItem(storageKey, active ? "on" : "off"); } catch (_) {}
+      window.dispatchEvent(new Event("resize"));
+    }
+
+    button.addEventListener("click", () => setFocus(!root.classList.contains("focus-mode")));
+    document.addEventListener("keydown", event => {
+      if (event.key !== "Escape" || event.defaultPrevented || !root.classList.contains("focus-mode")) return;
+      const target = event.target;
+      if (target instanceof Element && target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='dialog'], [role='menu'], [aria-expanded='true']")) return;
+      if (document.querySelector("body.aa-Detached, .modal.show, dialog[open], [role='dialog'][aria-modal='true'], :popover-open")) return;
+      setFocus(false);
+    });
+    placeButton();
+    updateButton();
+    desktopQuery.addEventListener("change", placeButton);
+  });
+})();
+</script>
+
+
+<link rel="stylesheet" href="../../../notebook.css">
+<link rel="stylesheet" href="../../../active-recall/active-recall.css">
+</head>
+
+<body class="nav-sidebar docked quarto-light">
+
+<div id="quarto-search-results"></div>
+  <header id="quarto-header" class="headroom fixed-top">
+  <nav class="quarto-secondary-nav">
+    <div class="container-fluid d-flex">
+      <button type="button" class="quarto-btn-toggle btn" data-bs-toggle="collapse" role="button" data-bs-target=".quarto-sidebar-collapse-item" aria-controls="quarto-sidebar" aria-expanded="false" aria-label="Toggle sidebar navigation" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
+        <i class="bi bi-layout-text-sidebar-reverse"></i>
+      </button>
+        <nav class="quarto-page-breadcrumbs" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item">C Programming</li><li class="breadcrumb-item"><a href="../../../pensum/C/02-system-programming/01-libc-and-system-calls.html">System Programming</a></li><li class="breadcrumb-item"><a href="../../../pensum/C/02-system-programming/08-system-programming-practical.html">System Programming - Practical</a></li></ol></nav>
+        <a class="flex-grow-1" role="navigation" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item" aria-controls="quarto-sidebar" aria-expanded="false" aria-label="Toggle sidebar navigation" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">      
+        </a>
+      <button type="button" class="btn quarto-search-button" aria-label="Search" onclick="window.quartoOpenSearch();">
+        <i class="bi bi-search"></i>
+      </button>
+    </div>
+  </nav>
+</header>
+<!-- content -->
+<div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article">
+<!-- sidebar -->
+  <nav id="quarto-sidebar" class="sidebar collapse collapse-horizontal quarto-sidebar-collapse-item sidebar-navigation docked overflow-auto">
+    <div class="pt-lg-2 mt-2 text-left sidebar-header">
+    <div class="sidebar-title mb-0 py-0">
+      <a href="../../../">IDATT2202</a> 
+    </div>
+      </div>
+        <div class="mt-2 flex-shrink-0 align-items-center">
+        <div class="sidebar-search">
+        <div id="quarto-search" class="" title="Search"></div>
+        </div>
+        </div>
+    <div class="sidebar-menu-container"> 
+    <ul class="list-unstyled mt-1">
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-1" role="navigation" aria-expanded="true">
+ <span class="menu-text">Background</span></a>
+          <a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-1" role="navigation" aria-expanded="true" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-1" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-2" role="navigation" aria-expanded="false">
+ <span class="menu-text">Hardware</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-2" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-2" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/00-computer-basics/00-overview.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Introduksjon</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/00-computer-basics/01-ram.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">RAM</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/00-computer-basics/02-cpu-alu.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">ALU</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/00-computer-basics/03-cpu-cu.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Control Unit</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/00-computer-basics/04-cpu-cache.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Cache</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/00-computer-basics/05-cpu-registers.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Registers</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/00-computer-basics/06-instruction-cycle.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Instruction Cycle</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-3" role="navigation" aria-expanded="false">
+ <span class="menu-text">Linux</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-3" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-3" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/03-linux-unix/00-linux-cli.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Linux CLI</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/03-linux-unix/01-filesystem-cli.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Filesystem CLI</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/03-linux-unix/02-process-tools.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Process Tools</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/03-linux-unix/03-permissions.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Permissions</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/03-linux-unix/04-redirection-pipes.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Redirection and Pipes</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/03-linux-unix/05-compiling-debugging.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Compiling and Debugging</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-4" role="navigation" aria-expanded="true">
+ <span class="menu-text">C Programming</span></a>
+          <a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-4" role="navigation" aria-expanded="true" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-4" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-5" role="navigation" aria-expanded="false">
+ <span class="menu-text">Fundamentals</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-5" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-5" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/01-introduction-to-c.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Introduction to C</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/02-data-types-and-operators.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Data Types and Operators</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/03-control-flow-and-functions.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Control Flow and Functions</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/04-arrays-and-strings.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Arrays and Strings</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/05-pointers.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Pointers</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/06-memory-management.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Memory Management</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/07-structs-and-function-pointers.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Structs and Function Pointers</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/08-standard-io.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Standard I/O</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/09-command-line-arguments.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Command-Line Arguments</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/10-c-fundamentals-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">C Fundamentals - Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-6" role="navigation" aria-expanded="true">
+ <span class="menu-text">System Programming</span></a>
+          <a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-6" role="navigation" aria-expanded="true" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-6" class="collapse list-unstyled sidebar-section depth2 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/01-libc-and-system-calls.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">libc and System Calls</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/02-file-io.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File I/O</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/03-process-management.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Process Management</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/04-pipes-and-redirection.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Pipes and Redirection</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/05-implementing-a-shell.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Implementing a Shell</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/06-signals.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Signals</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/07-memory-mapping.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Memory Mapping</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/08-system-programming-practical.html" class="sidebar-item-text sidebar-link active">
+ <span class="menu-text">System Programming - Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-7" role="navigation" aria-expanded="false">
+ <span class="menu-text">Concurrency &amp; Safety</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-7" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-7" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/03-concurrency-and-memory-safety/01-posix-threads.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">POSIX Threads</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/03-concurrency-and-memory-safety/02-thread-synchronization.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Thread Synchronization</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/03-concurrency-and-memory-safety/03-memory-safety.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Memory Safety</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/03-concurrency-and-memory-safety/04-concurrency-and-safety-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Concurrency and Safety - Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-8" role="navigation" aria-expanded="true">
+ <span class="menu-text">Operating Systems</span></a>
+          <a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-8" role="navigation" aria-expanded="true" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-8" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-9" role="navigation" aria-expanded="false">
+ <span class="menu-text">Introduction</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-9" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-9" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/01-introduction/1.1-what-is-an-operating-system.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">What Is an Operating System?</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/01-introduction/1.2-operating-system-evaluation.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Operating System Evaluation</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/01-introduction/1.3-operating-system-past-present-and-future.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Operating Systems: Past, Present, and Future</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-10" role="navigation" aria-expanded="false">
+ <span class="menu-text">Kernel Abstraction</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-10" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-10" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/01-process-abstraction.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">The Process Abstraction</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/02-process.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Process</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/03-dual-mode-operation.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Dual-Mode Operation</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/04-mode-transfers.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Types of Mode Transfer</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/05-safe-mode-transfer.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Safe Mode Transfer</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/06-secure-system-calls.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Secure System Calls</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/07-starting-a-new-processes.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Starting a New Process</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/08-upcalls.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Upcalls</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/09-booting-the-kernel.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Booting the Kernel</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/10-virtual-machines.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Virtual Machines</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/11-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Kernel Abstraction — Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-11" role="navigation" aria-expanded="false">
+ <span class="menu-text">Programming Interface</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-11" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-11" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/03-programming-interface/00-programming-interface.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">The Programming Interface</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/03-programming-interface/01-process-managment.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Process Management</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/03-programming-interface/02-input-output.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Input / Output</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/03-programming-interface/03-implementing-a-shell.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Implementing a Shell</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/03-programming-interface/04-interprocess-communication.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Interprocess Communication</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/03-programming-interface/05-operating-system-structure.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Operating System Structure</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/03-programming-interface/06-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">The Programming Interface - Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-12" role="navigation" aria-expanded="false">
+ <span class="menu-text">Concurrency &amp; Threads</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-12" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-12" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/00-concurrency-and-threads.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Concurrency and Threads</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/01-thread-use-cases.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Thread Use Cases</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/02-thread-abstraction.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Thread Abstraction</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/03-simple-thread-api.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Simple Thread API</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/04-thread-data-structures.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Thread Data Structures</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/05-thread-life-cycle.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Thread Life Cycle</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/06-implementing-multithreaded-processes.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Implementing Multi-Threaded Processes</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/07-concurrency-and-threads-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Concurrency and Threads — Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-13" role="navigation" aria-expanded="false">
+ <span class="menu-text">Address Translation</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-13" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-13" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/01-address-translation-concept.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Address Translation Concept</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/02-base-and-bounds.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Base and Bounds</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/03-segmentation.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Segmentation</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/04-paging.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Paging</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/05-multi-level-translation.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Multi-Level Translation</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/06-efficient-address-translation.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Efficient Address Translation</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/07-software-protection.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Software Protection</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/08-address-translation-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Address Translation — Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-14" role="navigation" aria-expanded="false">
+ <span class="menu-text">Caching</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-14" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-14" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/01-cache-concept.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Cache Concept</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/02-memory-hierarchy.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Memory Hierarchy</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/03-when-caches-work-and-when-they-dont.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">When Caches Work and When They Do Not</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/04-memory-cache-lookup.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Memory Cache Lookup</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/05-replacement-policies.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Replacement Policies</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/06-memory-mapped-files.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Memory-Mapped Files</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/07-virtual-memory.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Virtual Memory</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/08-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Caching and Virtual Memory — Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-15" role="navigation" aria-expanded="false">
+ <span class="menu-text">Synchronization</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-15" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-15" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/01-synchronization-challenges.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Synchronization Challenges</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/02-shared-objects.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Shared Objects</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/03-locks-mutual-exclusion.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Locks: Mutual Exclusion</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/04-condition-variables.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Condition Variables</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/05-designing-shared-objects.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Designing and Implementing Shared Objects</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/06-synchronization-case-studies.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Synchronization Case Studies</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/07-implementing-synchronization.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Implementing Synchronization</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/08-semaphores.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Semaphores</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/09-synchronization-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Synchronization Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-16" role="navigation" aria-expanded="false">
+ <span class="menu-text">Deadlocks</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-16" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-16" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/01-multiprocessor-lock-performance.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Multiprocessor Lock Performance</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/02-lock-design-patterns.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Lock Design Patterns</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/03-mcs-locks.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">MCS Locks</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/04-read-copy-update.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Read-Copy-Update (RCU)</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/05-deadlock-fundamentals.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Deadlock Fundamentals</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/06-deadlock-prevention.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Deadlock Prevention</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/07-bankers-algorithm.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Deadlock Avoidance and Banker’s Algorithm</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/08-deadlock-detection-and-recovery.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Deadlock Detection and Recovery</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/09-advanced-sync-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Advanced Synchronization Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-17" role="navigation" aria-expanded="false">
+ <span class="menu-text">Scheduling</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-17" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-17" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/01-scheduling-fundamentals.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Scheduling Fundamentals</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/02-fifo-and-sjf.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">FIFO and Shortest Job First</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/03-round-robin.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Round Robin Scheduling</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/04-max-min-fairness.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Max-Min Fairness</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/05-multilevel-feedback-queue.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Multi-Level Feedback Queue</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/06-multiprocessor-affinity-scheduling.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Multiprocessor Affinity Scheduling</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/07-parallel-application-scheduling.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Scheduling Parallel Applications</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/08-scheduling-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Scheduling Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-18" role="navigation" aria-expanded="false">
+ <span class="menu-text">File Systems</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-18" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-18" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/01-persistent-storage-fundamentals.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Persistent Storage Fundamentals</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/02-file-system-abstraction.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File System Abstraction</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/03-file-system-api.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File System API</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/04-file-system-layers-and-caching.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File System Layers and Caching</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/05-device-io-mechanisms.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Device I/O Mechanisms</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/06-magnetic-disks-and-scheduling.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Magnetic Disks and Scheduling</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/07-flash-storage-and-ssds.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Flash Storage and SSDs</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/08-file-system-implementation.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File System Implementation</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/09-directory-implementation.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Directory Implementation</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/10-fat-file-system.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">FAT File System</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/11-ffs-inodes-and-locality.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">FFS: Inodes and Locality</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/12-ntfs-extents-and-mft.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">NTFS: Extents and Master File Table</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/13-copy-on-write-file-systems.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Copy-on-Write File Systems</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/14-file-and-directory-access.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File and Directory Access</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/15-file-system-design-comparison.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File System Design Comparison</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/16-storage-and-io-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Storage and I/O Practical</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/17-file-system-layout-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File System Layout Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+      </ul>
+  </li>
+    </ul>
+    </div>
+</nav>
+<div id="quarto-sidebar-glass" class="quarto-sidebar-collapse-item" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item"></div>
+<!-- margin-sidebar -->
+    <div id="quarto-margin-sidebar" class="sidebar margin-sidebar">
+        <nav id="TOC" role="doc-toc" class="toc-active">
+    <h2 id="toc-title">On this page</h2>
+   
+  <ul>
+  <li><a href="#overview" id="toc-overview" class="nav-link active" data-scroll-target="#overview">Overview</a>
+  <ul class="collapse">
+  <li><a href="#working-environment" id="toc-working-environment" class="nav-link" data-scroll-target="#working-environment">Working Environment</a></li>
+  <li><a href="#general-requirements" id="toc-general-requirements" class="nav-link" data-scroll-target="#general-requirements">General Requirements</a></li>
+  </ul></li>
+  <li><a href="#part-1---library-interface" id="toc-part-1---library-interface" class="nav-link" data-scroll-target="#part-1---library-interface">Part 1 - Library Interface</a>
+  <ul class="collapse">
+  <li><a href="#exercise-01---opening-a-file-and-reporting-errors" id="toc-exercise-01---opening-a-file-and-reporting-errors" class="nav-link" data-scroll-target="#exercise-01---opening-a-file-and-reporting-errors">Exercise 01 - Opening a File and Reporting Errors</a></li>
+  <li><a href="#exercise-02---arithmetic-and-mode-switches" id="toc-exercise-02---arithmetic-and-mode-switches" class="nav-link" data-scroll-target="#exercise-02---arithmetic-and-mode-switches">Exercise 02 - Arithmetic and Mode Switches</a></li>
+  <li><a href="#exercise-03---reading-a-manual-page" id="toc-exercise-03---reading-a-manual-page" class="nav-link" data-scroll-target="#exercise-03---reading-a-manual-page">Exercise 03 - Reading a Manual Page</a></li>
+  <li><a href="#exercise-04---error-handling-review" id="toc-exercise-04---error-handling-review" class="nav-link" data-scroll-target="#exercise-04---error-handling-review">Exercise 04 - Error Handling Review</a></li>
+  </ul></li>
+  <li><a href="#part-2---file-io" id="toc-part-2---file-io" class="nav-link" data-scroll-target="#part-2---file-io">Part 2 - File I/O</a>
+  <ul class="collapse">
+  <li><a href="#exercise-05---writing-numbers-to-a-file" id="toc-exercise-05---writing-numbers-to-a-file" class="nav-link" data-scroll-target="#exercise-05---writing-numbers-to-a-file">Exercise 05 - Writing Numbers to a File</a></li>
+  <li><a href="#exercise-06---create-truncate-and-append" id="toc-exercise-06---create-truncate-and-append" class="nav-link" data-scroll-target="#exercise-06---create-truncate-and-append">Exercise 06 - Create, Truncate and Append</a></li>
+  <li><a href="#exercise-07---byte-counting-and-eof" id="toc-exercise-07---byte-counting-and-eof" class="nav-link" data-scroll-target="#exercise-07---byte-counting-and-eof">Exercise 07 - Byte Counting and EOF</a></li>
+  <li><a href="#exercise-08---binary-file-copy" id="toc-exercise-08---binary-file-copy" class="nav-link" data-scroll-target="#exercise-08---binary-file-copy">Exercise 08 - Binary File Copy</a></li>
+  <li><a href="#exercise-09---random-access-and-shared-offsets" id="toc-exercise-09---random-access-and-shared-offsets" class="nav-link" data-scroll-target="#exercise-09---random-access-and-shared-offsets">Exercise 09 - Random Access and Shared Offsets</a></li>
+  <li><a href="#exercise-10---file-operations-and-timing" id="toc-exercise-10---file-operations-and-timing" class="nav-link" data-scroll-target="#exercise-10---file-operations-and-timing">Exercise 10 - File Operations and Timing</a></li>
+  <li><a href="#exercise-11---unlink-and-open-references" id="toc-exercise-11---unlink-and-open-references" class="nav-link" data-scroll-target="#exercise-11---unlink-and-open-references">Exercise 11 - Unlink and Open References</a></li>
+  </ul></li>
+  <li><a href="#part-3---process-management" id="toc-part-3---process-management" class="nav-link" data-scroll-target="#part-3---process-management">Part 3 - Process Management</a>
+  <ul class="collapse">
+  <li><a href="#exercise-12---parent-and-child-identification" id="toc-exercise-12---parent-and-child-identification" class="nav-link" data-scroll-target="#exercise-12---parent-and-child-identification">Exercise 12 - Parent and Child Identification</a></li>
+  <li><a href="#exercise-13---memory-after-fork" id="toc-exercise-13---memory-after-fork" class="nav-link" data-scroll-target="#exercise-13---memory-after-fork">Exercise 13 - Memory After fork()</a></li>
+  <li><a href="#exercise-14---running-a-program-with-exec" id="toc-exercise-14---running-a-program-with-exec" class="nav-link" data-scroll-target="#exercise-14---running-a-program-with-exec">Exercise 14 - Running a Program with exec</a></li>
+  <li><a href="#exercise-15---exit-status-and-waitpid" id="toc-exercise-15---exit-status-and-waitpid" class="nav-link" data-scroll-target="#exercise-15---exit-status-and-waitpid">Exercise 15 - Exit Status and waitpid()</a></li>
+  <li><a href="#exercise-16---process-abstraction-h2024" id="toc-exercise-16---process-abstraction-h2024" class="nav-link" data-scroll-target="#exercise-16---process-abstraction-h2024">Exercise 16 - Process Abstraction: H2024</a></li>
+  <li><a href="#exercise-17---bounded-process-tree" id="toc-exercise-17---bounded-process-tree" class="nav-link" data-scroll-target="#exercise-17---bounded-process-tree">Exercise 17 - Bounded Process Tree</a></li>
+  <li><a href="#exercise-18---buffered-output-across-fork" id="toc-exercise-18---buffered-output-across-fork" class="nav-link" data-scroll-target="#exercise-18---buffered-output-across-fork">Exercise 18 - Buffered Output Across fork()</a></li>
+  </ul></li>
+  <li><a href="#part-4---pipes-and-redirection" id="toc-part-4---pipes-and-redirection" class="nav-link" data-scroll-target="#part-4---pipes-and-redirection">Part 4 - Pipes and Redirection</a>
+  <ul class="collapse">
+  <li><a href="#exercise-19---a-pipe-between-parent-and-child" id="toc-exercise-19---a-pipe-between-parent-and-child" class="nav-link" data-scroll-target="#exercise-19---a-pipe-between-parent-and-child">Exercise 19 - A Pipe Between Parent and Child</a></li>
+  <li><a href="#exercise-20---missing-eof-code-review" id="toc-exercise-20---missing-eof-code-review" class="nav-link" data-scroll-target="#exercise-20---missing-eof-code-review">Exercise 20 - Missing EOF: Code Review</a></li>
+  <li><a href="#exercise-21---redirecting-child-output" id="toc-exercise-21---redirecting-child-output" class="nav-link" data-scroll-target="#exercise-21---redirecting-child-output">Exercise 21 - Redirecting Child Output</a></li>
+  <li><a href="#exercise-22---saving-and-restoring-stdout" id="toc-exercise-22---saving-and-restoring-stdout" class="nav-link" data-scroll-target="#exercise-22---saving-and-restoring-stdout">Exercise 22 - Saving and Restoring stdout</a></li>
+  <li><a href="#exercise-23---pipeline-between-two-programs" id="toc-exercise-23---pipeline-between-two-programs" class="nav-link" data-scroll-target="#exercise-23---pipeline-between-two-programs">Exercise 23 - Pipeline Between Two Programs</a></li>
+  </ul></li>
+  <li><a href="#part-5---shell-implementation" id="toc-part-5---shell-implementation" class="nav-link" data-scroll-target="#part-5---shell-implementation">Part 5 - Shell Implementation</a>
+  <ul class="collapse">
+  <li><a href="#exercise-24---minimal-shell" id="toc-exercise-24---minimal-shell" class="nav-link" data-scroll-target="#exercise-24---minimal-shell">Exercise 24 - Minimal Shell</a></li>
+  <li><a href="#exercise-25---arguments-and-built-ins" id="toc-exercise-25---arguments-and-built-ins" class="nav-link" data-scroll-target="#exercise-25---arguments-and-built-ins">Exercise 25 - Arguments and Built-ins</a></li>
+  <li><a href="#exercise-26---background-children-and-nonblocking-wait" id="toc-exercise-26---background-children-and-nonblocking-wait" class="nav-link" data-scroll-target="#exercise-26---background-children-and-nonblocking-wait">Exercise 26 - Background Children and Nonblocking Wait</a></li>
+  </ul></li>
+  <li><a href="#part-6---signals" id="toc-part-6---signals" class="nav-link" data-scroll-target="#part-6---signals">Part 6 - Signals</a>
+  <ul class="collapse">
+  <li><a href="#exercise-27---installing-and-raising-a-signal" id="toc-exercise-27---installing-and-raising-a-signal" class="nav-link" data-scroll-target="#exercise-27---installing-and-raising-a-signal">Exercise 27 - Installing and Raising a Signal</a></li>
+  <li><a href="#exercise-28---graceful-termination" id="toc-exercise-28---graceful-termination" class="nav-link" data-scroll-target="#exercise-28---graceful-termination">Exercise 28 - Graceful Termination</a></li>
+  <li><a href="#exercise-29---signal-termination-and-child-status" id="toc-exercise-29---signal-termination-and-child-status" class="nav-link" data-scroll-target="#exercise-29---signal-termination-and-child-status">Exercise 29 - Signal Termination and Child Status</a></li>
+  <li><a href="#exercise-30---interrupting-a-foreground-command" id="toc-exercise-30---interrupting-a-foreground-command" class="nav-link" data-scroll-target="#exercise-30---interrupting-a-foreground-command">Exercise 30 - Interrupting a Foreground Command</a></li>
+  </ul></li>
+  <li><a href="#part-7---memory-mapping" id="toc-part-7---memory-mapping" class="nav-link" data-scroll-target="#part-7---memory-mapping">Part 7 - Memory Mapping</a>
+  <ul class="collapse">
+  <li><a href="#exercise-31---reading-a-mapped-file" id="toc-exercise-31---reading-a-mapped-file" class="nav-link" data-scroll-target="#exercise-31---reading-a-mapped-file">Exercise 31 - Reading a Mapped File</a></li>
+  <li><a href="#exercise-32---map_private-and-map_shared" id="toc-exercise-32---map_private-and-map_shared" class="nav-link" data-scroll-target="#exercise-32---map_private-and-map_shared">Exercise 32 - MAP_PRIVATE and MAP_SHARED</a></li>
+  <li><a href="#exercise-33---creating-a-mapped-file" id="toc-exercise-33---creating-a-mapped-file" class="nav-link" data-scroll-target="#exercise-33---creating-a-mapped-file">Exercise 33 - Creating a Mapped File</a></li>
+  <li><a href="#exercise-34---shared-memory-after-fork" id="toc-exercise-34---shared-memory-after-fork" class="nav-link" data-scroll-target="#exercise-34---shared-memory-after-fork">Exercise 34 - Shared Memory After fork()</a></li>
+  <li><a href="#exercise-35---comparing-read-and-mmap" id="toc-exercise-35---comparing-read-and-mmap" class="nav-link" data-scroll-target="#exercise-35---comparing-read-and-mmap">Exercise 35 - Comparing read() and mmap()</a></li>
+  </ul></li>
+  <li><a href="#part-8---integrated-exam-practice" id="toc-part-8---integrated-exam-practice" class="nav-link" data-scroll-target="#part-8---integrated-exam-practice">Part 8 - Integrated Exam Practice</a>
+  <ul class="collapse">
+  <li><a href="#exercise-36---complete-the-shell-h2025" id="toc-exercise-36---complete-the-shell-h2025" class="nav-link" data-scroll-target="#exercise-36---complete-the-shell-h2025">Exercise 36 - Complete the Shell: H2025</a></li>
+  <li><a href="#exercise-37---command-runner-with-logging" id="toc-exercise-37---command-runner-with-logging" class="nav-link" data-scroll-target="#exercise-37---command-runner-with-logging">Exercise 37 - Command Runner with Logging</a></li>
+  <li><a href="#exercise-38---mini-shell-programming-assignment" id="toc-exercise-38---mini-shell-programming-assignment" class="nav-link" data-scroll-target="#exercise-38---mini-shell-programming-assignment">Exercise 38 - Mini Shell Programming Assignment</a></li>
+  </ul></li>
+  <li><a href="#exam-priorities" id="toc-exam-priorities" class="nav-link" data-scroll-target="#exam-priorities">Exam Priorities</a></li>
+  <li><a href="#sources" id="toc-sources" class="nav-link" data-scroll-target="#sources">Sources</a></li>
+  </ul>
+</nav>
+    </div>
+<!-- main -->
+<main class="content" id="quarto-document-content">
+
+<header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item">C Programming</li><li class="breadcrumb-item"><a href="../../../pensum/C/02-system-programming/01-libc-and-system-calls.html">System Programming</a></li><li class="breadcrumb-item"><a href="../../../pensum/C/02-system-programming/08-system-programming-practical.html">System Programming - Practical</a></li></ol></nav>
+<div class="quarto-title">
+<h1 class="title">System Programming - Practical</h1>
+</div>
+
+
+
+<div class="quarto-title-meta">
+
+    
+  
+    
+  </div>
+  
+
+
+</header>
+
+
+<section id="overview" class="level2">
+<h2 class="anchored" data-anchor-id="overview">Overview</h2>
+<p>Dette heftet samler oppgaver fra de syv kapitlene i System Programming. Du skal kunne lese og forstå ukjent C-kode, bruke relevante POSIX-funksjoner, skrive små programmer selvstendig og forklare hva kernel gjør når programmet kjøres. De siste oppgavene kombinerer flere mechanisms, men krever ikke pthreads eller synchronization.</p>
+<p>Alle besvarelsene skal ligge i <strong>egne <code>.c</code>-filer</strong> i mappen <code>system-programming-exercises/</code>. For kodeanalyse og teori skriver du prediksjon og begrunnelse som C-comments i besvarelsesfilen før du kjører programmet. Hvis en oppgave bare krever en forklaring, kan filen inneholde comments og en tom <code>main()</code>. Du kan gjenbruke egne helper functions fra tidligere oppgaver, men hver besvarelse skal kunne kompileres separat. Ingen ferdige løsninger eller fasit følger med.</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Markering</th>
+<th>Betydning</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Original</td>
+<td>De opprinnelige faglige kravene er beholdt; presentasjon og leveranseformat er tilpasset.</td>
+</tr>
+<tr class="even">
+<td>Modified</td>
+<td>En kildeoppgave eller demonstrasjon er bearbeidet, utvidet eller avgrenset.</td>
+</tr>
+<tr class="odd">
+<td>New</td>
+<td>Egenprodusert oppgave basert på kapitlene og eksamensrelevant kompetanse.</td>
+</tr>
+</tbody>
+</table>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Level</th>
+<th>Betydning</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Basic</td>
+<td>En avgrenset mekanisme som du bør kunne bruke selvstendig.</td>
+</tr>
+<tr class="even">
+<td>Intermediate</td>
+<td>Kombinerer mekanismer eller krever analyse og feilhåndtering.</td>
+</tr>
+<tr class="odd">
+<td>Challenge</td>
+<td>Mer omfattende anvendelse eller supplerende POSIX-kunnskap; ikke et dokumentert krav om å kunne hele løsningen uten hjelp.</td>
+</tr>
+</tbody>
+</table>
+<section id="working-environment" class="level3">
+<h3 class="anchored" data-anchor-id="working-environment">Working Environment</h3>
+<p>Bruk Linux og GCC. Opprett arbeidsmappen ved siden av notatene. Kompiler for eksempel slik:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="fu">mkdir</span> <span class="at">-p</span> system-programming-exercises</span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="bu">cd</span> system-programming-exercises</span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="fu">gcc</span> <span class="at">-std</span><span class="op">=</span>c11 <span class="at">-D_POSIX_C_SOURCE</span><span class="op">=</span>200809L <span class="at">-Wall</span> <span class="at">-Wextra</span> <span class="at">-pedantic</span> 01-open-check.c <span class="at">-o</span> 01-open-check</span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a><span class="ex">./01-open-check</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Bruk <code>-D_DEFAULT_SOURCE</code> i tillegg for oppgaver som trenger Linux/glibc-utvidelsen <code>MAP_ANONYMOUS</code>. Hvis en feature test macro allerede er definert før header files i kildekoden, trenger du ikke definere den på kommandolinjen. Bruk <code>-g -O0</code> ved debugging. <code>strace</code> er et Linux-verktøy; observasjonsdelene kan utelates dersom du ikke har tilgang til det. Les for eksempel <code>man 2 open</code>, <code>man 2 read</code>, <code>man 2 waitpid</code>, <code>man 2 mmap</code>, <code>man 2 sigaction</code> og <code>man 3 exec</code> ved behov.</p>
+</section>
+<section id="general-requirements" class="level3">
+<h3 class="anchored" data-anchor-id="general-requirements">General Requirements</h3>
+<ul>
+<li>Bruk testfiler i en egen arbeidsmappe. Ikke kjør programmene med root-privileges. Ingen oppgave krever endring av systemfiler eller globale kernel-innstillinger.</li>
+<li>Kontroller returverdier fra relevante library functions og system calls. Feilmeldinger går til <code>stderr</code>. Et mislykket selvstendig program avsluttes med non-zero status. En interaktiv shell skal normalt fortsette etter en ugyldig kommando.</li>
+<li>Lukk åpne descriptors, streams og mappings. Reap egne children. Bruk <code>ssize_t</code> for returverdier fra <code>read()</code> og <code>write()</code>, <code>pid_t</code> for PID og <code>size_t</code> for bufferstørrelser.</li>
+<li>Anta at de tre standard descriptors er åpne ved programstart, at testfilene er vanlige filer i arbeidsmappen, og at tekstinput ikke inneholder innebygde nullbytes. Ikke anta at et buffer med bytes fra <code>read()</code> automatisk er en C-string.</li>
+<li>Kjør ikke kode markert som feilaktig før du har rettet den. Oppgaver om farlig eller ubegrenset ressursbruk skal analyseres på papir eller i comments, eller gjennom den eksplisitt avgrensede demonstrasjonen.</li>
+<li>Eksakte outputkrav gjelder bare der de er oppgitt. PID-er, timing, adresseverdier og rekkefølgen mellom uavhengige processes kan variere. Testene under er representative, ikke en uttømmende fasit.</li>
+</ul>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 30%">
+<col style="width: 40%">
+<col style="width: 30%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Part</th>
+<th style="text-align: right;">Exercises</th>
+<th>Main focus</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>1 – Library interface</td>
+<td style="text-align: right;">01–04</td>
+<td>Errors, man pages, mode switches</td>
+</tr>
+<tr class="even">
+<td>2 – File I/O</td>
+<td style="text-align: right;">05–11</td>
+<td>Streams, descriptors, offsets, durability</td>
+</tr>
+<tr class="odd">
+<td>3 – Process management</td>
+<td style="text-align: right;">12–18</td>
+<td>fork, exec, wait, process analysis</td>
+</tr>
+<tr class="even">
+<td>4 – Pipes and redirection</td>
+<td style="text-align: right;">19–23</td>
+<td>IPC, descriptor duplication, pipelines</td>
+</tr>
+<tr class="odd">
+<td>5 – Shell implementation</td>
+<td style="text-align: right;">24–26</td>
+<td>Command parsing, built-ins, background jobs</td>
+</tr>
+<tr class="even">
+<td>6 – Signals</td>
+<td style="text-align: right;">27–30</td>
+<td>Handlers, signal delivery, child termination</td>
+</tr>
+<tr class="odd">
+<td>7 – Memory mapping</td>
+<td style="text-align: right;">31–35</td>
+<td>mmap, shared/private memory, comparison</td>
+</tr>
+<tr class="even">
+<td>8 – Integrated exam practice</td>
+<td style="text-align: right;">36–38</td>
+<td>Exam-style analysis and integration</td>
+</tr>
+</tbody>
+</table>
+</section>
+</section>
+<section id="part-1---library-interface" class="level2">
+<h2 class="anchored" data-anchor-id="part-1---library-interface">Part 1 - Library Interface</h2>
+<section id="exercise-01---opening-a-file-and-reporting-errors" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-01---opening-a-file-and-reporting-errors">Exercise 01 - Opening a File and Reporting Errors</h3>
+<p><em>Modified · Kernel exercises, part 2, §§1.1–1.5 (<code>kernel-exercises-2-1.pdf</code>) · Basic · File: <code>01-open-check.c</code></em></p>
+<p>Write a C program that takes one pathname as a command-line argument. Open the file using standard C library I/O, close it again, and exit successfully if both operations succeed. The program must not print anything on success. On failure, print an error message that identifies the failed operation.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="bu">printf</span> <span class="st">'hello\n'</span> <span class="op">&gt;</span> input.txt</span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="ex">./01-open-check</span> input.txt</span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="ex">./01-open-check</span> absent.txt</span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a><span class="ex">./01-open-check</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Kontroller exit status med <code>echo $?</code> etter hver kjøring. Bruk <code>strace -e trace=openat,close,read,write ./01-open-check input.txt</code> hvis verktøyet er tilgjengelig. Finn operasjonen som gjelder <code>input.txt</code>, og forklar hvorfor <code>fopen()</code> er en library function selv om du ser en kernel-operasjon i trace-output. Sammenlign med den mislykkede kjøringen.</p>
+</section>
+<section id="exercise-02---arithmetic-and-mode-switches" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-02---arithmetic-and-mode-switches">Exercise 02 - Arithmetic and Mode Switches</h3>
+<p><em>Modified · Kernel exercises, part 2, §2; eksamen 2023, oppgave 8 · Basic · File: <code>02-mode-switches.c</code></em></p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode c code-with-copy"><code class="sourceCode c"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;stdio.h&gt;</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">(</span><span class="dt">void</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> a <span class="op">=</span> <span class="dv">4</span><span class="op">;</span></span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> b <span class="op">=</span> <span class="dv">7</span><span class="op">;</span></span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> sum <span class="op">=</span> a <span class="op">+</span> b<span class="op">;</span></span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>    sum<span class="op">++;</span></span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a>    printf<span class="op">(</span><span class="st">"</span><span class="sc">%d</span><span class="st">"</span><span class="op">,</span> sum<span class="op">);</span></span>
+<span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb3-10"><a href="#cb3-10" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Marker i en comment hvilke operasjoner som kan utføres direkte i user mode, og hvilke som kan kreve hjelp fra kernel. Anta vanlig buffered stdout. Undersøk med <code>strace -e trace=write ./02-mode-switches</code> og sammenlign med en variant som fjerner <code>printf()</code> og bruker <code>return sum == 12 ? 0 : 1;</code>. Hvorfor kan output fra trace inneholde aktivitet som ikke kommer direkte fra <code>main()</code>? Skill mellom mode switch og context switch i forklaringen. Du trenger ikke å analysere hver library initialization-operasjon.</p>
+</section>
+<section id="exercise-03---reading-a-manual-page" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-03---reading-a-manual-page">Exercise 03 - Reading a Manual Page</h3>
+<p><em>New · System Programming 01 · Basic · File: <code>03-manual-interface.c</code></em></p>
+<p>Read the manual pages for <code>open()</code>, <code>read()</code>, <code>fopen()</code>, <code>mmap()</code> and <code>waitpid()</code>. For each function, write in a comment: the required header, relevant parameter types, return value on success, return value on failure, and whether it is a standard C library function or a POSIX interface. For <code>waitpid()</code> also describe the meaning of return value 0 when <code>WNOHANG</code> is used. Do not assume that all failures are represented by the same value.</p>
+<p>Implement a minimal demonstration with <code>open()</code> that opens <code>input.txt</code> and correctly reports a failure. You do not need to call every function in the table. Check that the program does not read <code>errno</code> as evidence of failure after a successful call.</p>
+</section>
+<section id="exercise-04---error-handling-review" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-04---error-handling-review">Exercise 04 - Error Handling Review</h3>
+<p><em>Modified · Kernel exercises, part 1, §2 (<code>kernel-exercises-3.pdf</code>) · Intermediate · File: <code>04-read-review.c</code></em></p>
+<p>The following fragment is deliberately incomplete and unsafe. Identify the problems, then write a corrected standalone program that reads up to 63 bytes from the file specified in <code>argv[1]</code>, terminates the resulting text safely, prints it to standard output without adding a newline, and closes the file.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode c code-with-copy"><code class="sourceCode c"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="co">/* Broken fragment — do not execute. */</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="dt">char</span> buf<span class="op">[</span><span class="dv">64</span><span class="op">];</span></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> fd <span class="op">=</span> open<span class="op">(</span>argv<span class="op">[</span><span class="dv">1</span><span class="op">],</span> O_RDONLY<span class="op">);</span></span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> n <span class="op">=</span> read<span class="op">(</span>fd<span class="op">,</span> buf<span class="op">,</span> <span class="kw">sizeof</span><span class="op">(</span>buf<span class="op">));</span></span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>buf<span class="op">[</span>n<span class="op">]</span> <span class="op">=</span> <span class="ch">'</span><span class="sc">\0</span><span class="ch">'</span><span class="op">;</span></span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>printf<span class="op">(</span>buf<span class="op">);</span></span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>close<span class="op">(</span>fd<span class="op">);</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Anta en vanlig tekstfil uten nullbytes. Test en tom fil, en manglende fil, en fil som inneholder <code>%s</code> som vanlig tekst og en fil som inneholder minst 64 bytes. Forklar hva som er galt med å bruke returverdien fra <code>read()</code> som indeks uten først å kontrollere den. Skriv også hvilke feil compiler warnings kan og ikke kan finne.</p>
+</section>
+</section>
+<section id="part-2---file-io" class="level2">
+<h2 class="anchored" data-anchor-id="part-2---file-io">Part 2 - File I/O</h2>
+<section id="exercise-05---writing-numbers-to-a-file" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-05---writing-numbers-to-a-file">Exercise 05 - Writing Numbers to a File</h3>
+<p><em>Original · Eksamen 2024, oppgave 22 (10 poeng) · Basic · File: <code>05-numbers.c</code></em></p>
+<p>Write a C program that creates a new file called <code>numbers.txt</code> and writes the numbers 1 through 30, each on its own line, into the file. Consult the manual pages for the necessary libc functions for help with syntax.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="ex">./05-numbers</span></span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a><span class="fu">wc</span> <span class="at">-l</span> numbers.txt</span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a><span class="fu">head</span> <span class="at">-n</span> 3 numbers.txt</span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a><span class="fu">tail</span> <span class="at">-n</span> 3 numbers.txt</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Dette er den opprinnelige programmeringsoppgaven, med egne testkommandoer lagt til. I denne treningsversjonen bruker du standard C stream I/O. Som frivillig utvidelse kan du kontrollere alle operasjonene for feil. Utvidelsen er ikke en ekstra del av den originale eksamensoppgaven.</p>
+</section>
+<section id="exercise-06---create-truncate-and-append" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-06---create-truncate-and-append">Exercise 06 - Create, Truncate and Append</h3>
+<p><em>New · System Programming 02 · Basic · File: <code>06-file-modes.c</code></em></p>
+<p>Programmet tar <code>mode</code>, <code>path</code> og <code>text</code> som argumenter. <code>mode</code> er enten <code>truncate</code> eller <code>append</code>. Bruk POSIX file I/O til å opprette filen hvis den ikke finnes. Skriv <code>text</code> etterfulgt av én newline. Ved truncate skal tidligere innhold erstattes; ved append skal det beholdes. Nye filer skal opprettes med ønsket mode <code>0644</code> før <code>umask</code> anvendes. Begrens hvert tekstargument til 1024 bytes.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb6"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="ex">./06-file-modes</span> truncate modes.txt first</span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a><span class="ex">./06-file-modes</span> append modes.txt second</span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a><span class="fu">cat</span> modes.txt</span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a><span class="ex">./06-file-modes</span> truncate modes.txt third</span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a><span class="fu">cat</span> modes.txt</span>
+<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a><span class="fu">stat</span> <span class="at">-c</span> <span class="st">'%a'</span> modes.txt</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Kontroller innhold og permissions. Test også ugyldig mode og manglende argumenter. Forklar hvorfor mode-argumentet til <code>open()</code> ikke er det samme som access flags, og hvorfor <code>umask</code> kan endre resultatet.</p>
+</section>
+<section id="exercise-07---byte-counting-and-eof" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-07---byte-counting-and-eof">Exercise 07 - Byte Counting and EOF</h3>
+<p><em>New · System Programming 02 · Basic · File: <code>07-byte-count.c</code></em></p>
+<p>Write a program that reads a file using <code>read()</code> with a 128-byte buffer and prints the total number of bytes and the number of successful non-empty read operations. Use the actual returned byte count for every iteration. Stop at EOF; handle interrupted and failed reads appropriately. Output format:</p>
+<pre class="text"><code>bytes: 0
+reads: 0</code></pre>
+<p>Tallene over gjelder en tom fil. Test også 127, 128, 129 og 1000 bytes, laget med <code>head -c N /dev/zero &gt; count.bin</code> (bytt ut N). Byte count skal være eksakt; antall reads kan variere. Forklar hvorfor programmet ikke skal bruke <code>strlen()</code> til å telle bytes i et binært buffer.</p>
+</section>
+<section id="exercise-08---binary-file-copy" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-08---binary-file-copy">Exercise 08 - Binary File Copy</h3>
+<p><em>New · System Programming 02 · Intermediate · File: <code>08-copy.c</code></em></p>
+<p>Implement <code>./08-copy SOURCE DESTINATION</code>. Copy the complete contents of SOURCE into a newly created DESTINATION using POSIX I/O and a 4096-byte buffer. Refuse to overwrite an existing destination, including a hard link or a symlink. Do not use shell commands, <code>system()</code> or a high-level copy function in the C program.</p>
+<p>Kopier også filer med nullbytes. Sørg for at partial reads og partial writes håndteres, og at descriptors lukkes på relevante failure paths. Ved feil etter opprettelse av destination kan du enten fjerne den ufullstendige filen i denne private arbeidsmappen eller beholde den med en tydelig feilmelding; dokumenter valget.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="fu">head</span> <span class="at">-c</span> 10003 /dev/urandom <span class="op">&gt;</span> source.bin</span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a><span class="ex">./08-copy</span> source.bin copied.bin</span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a><span class="fu">cmp</span> source.bin copied.bin</span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a><span class="ex">./08-copy</span> source.bin copied.bin</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Test tom kildefil, ikke-eksisterende kildefil og eksisterende destination. Sammenlign bytes med <code>cmp</code>, ikke bare filstørrelser. Bruk nye destination-navn for vellykkede tester.</p>
+</section>
+<section id="exercise-09---random-access-and-shared-offsets" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-09---random-access-and-shared-offsets">Exercise 09 - Random Access and Shared Offsets</h3>
+<p><em>New · System Programming 02 og 04 · Intermediate · File: <code>09-offsets.c</code></em></p>
+<p>Opprett en testfil som inneholder nøyaktig de seks bytes <code>ABCDEF</code>. Åpne filen for lesing og les to bytes. Lag en ny descriptor ved å duplisere den første. Les to bytes gjennom den nye descriptoren, deretter to bytes gjennom den opprinnelige. Søk til offset 1 via den dupliserte descriptoren, og les én byte via originalen. Åpne så samme fil separat og les én byte fra den nye åpningen.</p>
+<p>Skriv ut de leste bytes med labels <code>first</code>, <code>duplicate</code>, <code>original</code>, <code>after seek</code> og <code>separate open</code>. Prediker verdiene i en comment før kjøring. Forklar hvilke descriptors som refererer til samme open file description, og hvilke som har uavhengig current file offset. Kontroller også alle returverdier fra <code>lseek()</code> og <code>read()</code>.</p>
+</section>
+<section id="exercise-10---file-operations-and-timing" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-10---file-operations-and-timing">Exercise 10 - File Operations and Timing</h3>
+<p><em>Modified · Storage systems exercises, §§2.1–2.3 · Intermediate · File: <code>10-fops.c</code></em></p>
+<p>Canvas-filen <code>fops.c</code> er ikke tilgjengelig som separat kildekode i prosjektet. Her rekonstruerer du oppgaven fra den vedlagte PDF-en. Write a C program that takes a filename, creates a new file, writes 100 KB of data, flushes the data to storage, and removes the file. Measure the time taken by each of these four operations.</p>
+<p>For denne versjonen definerer vi 100 KB som 100 000 bytes. Alloker et buffer med dette antallet bytes, initialiser det og frigjør det etter bruk. Bruk et nytt testfilnavn, og avvis eksisterende filer. Mål elapsed time med <code>CLOCK_MONOTONIC</code>, og rapporter fire linjer med labels <code>create</code>, <code>write</code>, <code>sync</code>, <code>remove</code>, etterfulgt av varighet i milliseconds. Lukk descriptoren og kontroller feil; du kan måle <code>close()</code> separat hvis du ønsker det.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="ex">./10-fops</span> timing-a.bin</span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a><span class="fu">ls</span> timing-a.bin</span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a><span class="ex">./10-fops</span> timing-b.bin</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Kjør flere ganger og forklar variasjon. Hva kan <code>fsync()</code> bekrefte om den åpne filen som <code>close()</code> ikke garanterer? Hvorfor er målingen av <code>unlink()</code> ikke en garanti for at directory-endringen er persistent etter strømbrudd? Du trenger ikke å implementere directory syncing.</p>
+</section>
+<section id="exercise-11---unlink-and-open-references" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-11---unlink-and-open-references">Exercise 11 - Unlink and Open References</h3>
+<p><em>Modified · Storage systems exercises, §2.3; System Programming 02 · Intermediate · File: <code>11-unlink-open.c</code></em></p>
+<p>I en privat testmappe, opprett en ny fil med et unikt navn og skriv <code>hello</code> uten newline. Behold descriptoren åpen. Fjern filnavnet med POSIX API, og forsøk deretter å åpne samme pathname på nytt uten create-flagg. Søk tilbake til starten med den første descriptoren og les innholdet. Lukk alle descriptors.</p>
+<p>Skriv resultatet fra den nye åpningen og dataene lest gjennom den eksisterende descriptoren. Prediker begge utfall i comments før kjøring. Forklar forskjellen mellom et directory entry, en open file description og selve filinnholdet. Anta at ingen andre prosesser oppretter filen på nytt, og at du ikke har laget andre hard links.</p>
+</section>
+</section>
+<section id="part-3---process-management" class="level2">
+<h2 class="anchored" data-anchor-id="part-3---process-management">Part 3 - Process Management</h2>
+<section id="exercise-12---parent-and-child-identification" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-12---parent-and-child-identification">Exercise 12 - Parent and Child Identification</h3>
+<p><em>Modified · Programming API exercises, §1; Quiz 03, spørsmål 6 · Basic · File: <code>12-process-ids.c</code></em></p>
+<p>Write a program that creates exactly one child. Both processes shall print their own PID and their parent PID. Parent shall also print the PID returned by <code>fork()</code>, while child shall print its own return value from <code>fork()</code>. Parent must wait for its child and then print <code>done</code>.</p>
+<p>Kjør tre ganger. Skriv i comments hva som er garantert om antall processes, forholdet mellom PID-ene og rekkefølgen på utskriftene. Ikke anta at et bestemt PID-tall eller en bestemt rekkefølge på parent/child-utskriftene alltid gjentas. Parent skal ikke avsluttes før child.</p>
+</section>
+<section id="exercise-13---memory-after-fork" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-13---memory-after-fork">Exercise 13 - Memory After fork()</h3>
+<p><em>New · System Programming 03 · Basic · File: <code>13-fork-memory.c</code></em></p>
+<p>Predict the output before running the program. Explain how the two processes can access the same virtual address while holding different values.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10"><pre class="sourceCode c code-with-copy"><code class="sourceCode c"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;stdio.h&gt;</span></span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;stdlib.h&gt;</span></span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;unistd.h&gt;</span></span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;sys/wait.h&gt;</span></span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">(</span><span class="dt">void</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> value <span class="op">=</span> <span class="dv">10</span><span class="op">;</span></span>
+<span id="cb10-8"><a href="#cb10-8" aria-hidden="true" tabindex="-1"></a>    pid_t pid <span class="op">=</span> fork<span class="op">();</span></span>
+<span id="cb10-9"><a href="#cb10-9" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>pid <span class="op">==</span> <span class="op">-</span><span class="dv">1</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-10"><a href="#cb10-10" aria-hidden="true" tabindex="-1"></a>        perror<span class="op">(</span><span class="st">"fork"</span><span class="op">);</span></span>
+<span id="cb10-11"><a href="#cb10-11" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> EXIT_FAILURE<span class="op">;</span></span>
+<span id="cb10-12"><a href="#cb10-12" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb10-13"><a href="#cb10-13" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>pid <span class="op">==</span> <span class="dv">0</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-14"><a href="#cb10-14" aria-hidden="true" tabindex="-1"></a>        value <span class="op">+=</span> <span class="dv">5</span><span class="op">;</span></span>
+<span id="cb10-15"><a href="#cb10-15" aria-hidden="true" tabindex="-1"></a>        printf<span class="op">(</span><span class="st">"child: </span><span class="sc">%d\n</span><span class="st">"</span><span class="op">,</span> value<span class="op">);</span></span>
+<span id="cb10-16"><a href="#cb10-16" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> EXIT_SUCCESS<span class="op">;</span></span>
+<span id="cb10-17"><a href="#cb10-17" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb10-18"><a href="#cb10-18" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>waitpid<span class="op">(</span>pid<span class="op">,</span> NULL<span class="op">,</span> <span class="dv">0</span><span class="op">)</span> <span class="op">==</span> <span class="op">-</span><span class="dv">1</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-19"><a href="#cb10-19" aria-hidden="true" tabindex="-1"></a>        perror<span class="op">(</span><span class="st">"waitpid"</span><span class="op">);</span></span>
+<span id="cb10-20"><a href="#cb10-20" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> EXIT_FAILURE<span class="op">;</span></span>
+<span id="cb10-21"><a href="#cb10-21" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb10-22"><a href="#cb10-22" aria-hidden="true" tabindex="-1"></a>    printf<span class="op">(</span><span class="st">"parent: </span><span class="sc">%d\n</span><span class="st">"</span><span class="op">,</span> value<span class="op">);</span></span>
+<span id="cb10-23"><a href="#cb10-23" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> EXIT_SUCCESS<span class="op">;</span></span>
+<span id="cb10-24"><a href="#cb10-24" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Endre deretter programmet slik at begge prosesser skriver adressen til <code>value</code> med <code>%p</code>. Forklar forskjellen mellom virtual og physical memory og hvilken rolle copy-on-write kan spille. Du trenger ikke å inspisere page tables eller måle physical memory.</p>
+</section>
+<section id="exercise-14---running-a-program-with-exec" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-14---running-a-program-with-exec">Exercise 14 - Running a Program with exec</h3>
+<p><em>Modified · Programming API exercises, §§1.1–1.4 · Basic · File: <code>14-run-command.c</code></em></p>
+<p>Implement <code>./14-run-command COMMAND [ARG ...]</code>. Start the specified program in a child process using an <code>exec</code> variant that searches PATH. Pass the original arguments in the correct order, without including the wrapper’s own name in the child’s argument list. The parent shall wait for the child and print a completion message to <code>stderr</code>.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb11"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="ex">./14-run-command</span> echo hello world</span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a><span class="ex">./14-run-command</span> /bin/echo absolute</span>
+<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a><span class="ex">./14-run-command</span> command_that_does_not_exist_idatt2202</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Ved mislykket exec skal child avslutte med non-zero status og ikke fortsette i parent-koden. Parent skal reap child og returnere failure hvis child mislyktes. Forklar hva som skjer med PID og program image ved et vellykket exec-kall. Skriv hvorfor shell-en ikke bør erstatte sitt eget program image for hver vanlig command.</p>
+</section>
+<section id="exercise-15---exit-status-and-waitpid" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-15---exit-status-and-waitpid">Exercise 15 - Exit Status and waitpid()</h3>
+<p><em>Modified · Eksamen 2025, oppgave 20; Quiz 03, spørsmål 8; System Programming 03 · Intermediate · File: <code>15-status.c</code></em></p>
+<p>Opprett nøyaktig to children, den ene avslutter med status 7 og den andre med status 42. Parent skal vente på dem ved hjelp av <code>waitpid()</code> med positiv PID, i en selvvalgt fast rekkefølge. Bruk status macros til å rapportere normal exit status, eller signal number ved signal termination. Rapportformat ved normal avslutning: <code>child 1: exit N</code> og <code>child 2: exit N</code>, med riktig child-nummer og verdi.</p>
+<p>Skriv en comment om forskjellen mellom det <code>waitpid()</code> returnerer og verdien som skrives til status-argumentet. Sammenlign med <code>wait(NULL)</code> og forklar om denne kan velge en bestemt child. Det er ingen krav om at én child skal kjøre før den andre; test normal termination. Signal termination testes i del 6.</p>
+</section>
+<section id="exercise-16---process-abstraction-h2024" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-16---process-abstraction-h2024">Exercise 16 - Process Abstraction: H2024</h3>
+<p><em>Original · Eksamen 2024, oppgave 21 (10 poeng) · Intermediate · File: <code>16-process-abstraction.c</code></em></p>
+<p>Consider the following C source code. Describe what the output will be. Will the output always be the same? If yes, state why. If not, state why not.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb12"><pre class="sourceCode c code-with-copy"><code class="sourceCode c"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;stdio.h&gt;</span></span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;stdlib.h&gt;</span></span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;unistd.h&gt;</span></span>
+<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;sys/wait.h&gt;</span></span>
+<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb12-7"><a href="#cb12-7" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> <span class="dv">5</span><span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb12-8"><a href="#cb12-8" aria-hidden="true" tabindex="-1"></a>        <span class="dt">int</span> f <span class="op">=</span> fork<span class="op">();</span></span>
+<span id="cb12-9"><a href="#cb12-9" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>f <span class="op">&gt;</span> <span class="dv">0</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb12-10"><a href="#cb12-10" aria-hidden="true" tabindex="-1"></a>            printf<span class="op">(</span><span class="st">"Process </span><span class="sc">%d</span><span class="st"> checking in</span><span class="sc">\n</span><span class="st">"</span><span class="op">,</span> i<span class="op">);</span></span>
+<span id="cb12-11"><a href="#cb12-11" aria-hidden="true" tabindex="-1"></a>            exit<span class="op">(</span>i<span class="op">);</span></span>
+<span id="cb12-12"><a href="#cb12-12" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb12-13"><a href="#cb12-13" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb12-14"><a href="#cb12-14" aria-hidden="true" tabindex="-1"></a>    wait<span class="op">(</span>NULL<span class="op">);</span></span>
+<span id="cb12-15"><a href="#cb12-15" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Oppgaven og koden er beholdt fra eksamen, med reformatering. Anta at alle <code>fork()</code>-kall lykkes. <strong>Svar først uten å kjøre koden.</strong> Lag et process tree, identifiser hvilken process som fortsetter løkken i hvert steg, og oppgi antall fork-kall og utskrifter. Forklar hva som er bestemt av control flow, og hva scheduling kan påvirke. Kjør eventuelt én gang i en vanlig øvings-VM etter analysen; programmet er avgrenset, men mangler reaping i flere processes. Fordi enkelte etterkommere kan skrive etter at den opprinnelige prosessen er ferdig, må du samle hele outputen før du sammenligner. Vurder ut fra den faktiske koden: løsningsforslaget inneholder en unøyaktighet i beskrivelsen av process control flow.</p>
+</section>
+<section id="exercise-17---bounded-process-tree" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-17---bounded-process-tree">Exercise 17 - Bounded Process Tree</h3>
+<p><em>Modified · Eksamen 2023, oppgave 9 (<code>syscalls.forkbomb</code>) · Intermediate · File: <code>17-bounded-processes.c</code></em></p>
+<p>Den originale eksamensoppgaven handler om konsekvensene av gjentatt process creation og hvordan operativsystemet kan begrense ressursbruk. I denne øvingen skal du <strong>ikke</strong> skrive eller kjøre et ubegrenset fork-program.</p>
+<p>Skriv en avgrenset demonstrasjon der én parent starter nøyaktig to children. Hver child skriver sin PID og avslutter umiddelbart; bare den opprinnelige parenten oppretter children. Parent reap-er begge, også ved feil under opprettelsen av child nummer to. Forklar i comments hvorfor ukontrollert gjentatt prosessoppretting kan uttømme systemressurser, hva per-user process limits kan beskytte mot og hvorfor kernel må håndheve slike grenser. Dette er en modifisert oppgave, ikke den opprinnelige 10-poengsoppgaven i sin helhet.</p>
+</section>
+<section id="exercise-18---buffered-output-across-fork" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-18---buffered-output-across-fork">Exercise 18 - Buffered Output Across fork()</h3>
+<p><em>New · System Programming 03 · Intermediate · File: <code>18-fork-buffer.c</code></em></p>
+<p>Write a program that prints the text <code>before</code> without a newline, then creates one child. Both processes terminate normally using <code>return</code> from <code>main()</code>. Parent waits for child before terminating. Set stdout to full buffering before the first output using a valid <code>setvbuf()</code> call. Do not print other text. Check fork/wait errors.</p>
+<p>Prediker innholdet i <code>buffered.txt</code> når du kjører <code>./18-fork-buffer &gt; buffered.txt</code>. Undersøk deretter en variant som flushes før <code>fork()</code>, og en variant hvor child bruker <code>_exit()</code> i stedet for normal termination (uten flush før fork). For hver variant: forklar hvordan kopierte libc-buffers, flushing og parentens venting påvirker output. Kontroller filene med <code>od -An -tc</code>. Avgrens prediksjonen til vanlig Linux/glibc-adferd. POSIX stiller krav til koordinering av aktive stream handles etter <code>fork()</code>; varianten hvor begge flusher en allerede uflushet stream er en observasjon av den konkrete implementeringen, ikke portabel programmeringspraksis.</p>
+</section>
+</section>
+<section id="part-4---pipes-and-redirection" class="level2">
+<h2 class="anchored" data-anchor-id="part-4---pipes-and-redirection">Part 4 - Pipes and Redirection</h2>
+<section id="exercise-19---a-pipe-between-parent-and-child" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-19---a-pipe-between-parent-and-child">Exercise 19 - A Pipe Between Parent and Child</h3>
+<p><em>New · System Programming 04 · Basic · File: <code>19-pipe-message.c</code></em></p>
+<p>Parent creates an unnamed pipe and one child. Child sends the bytes of <code>Hello from child\n</code> through the pipe, then closes its write end and terminates. Parent reads until EOF and writes all received bytes to stdout, then waits for child. Close unnecessary pipe descriptors in both processes.</p>
+<p>Test at programmet avsluttes uten å henge. Bruk for eksempel <code>timeout 5s ./19-pipe-message</code> ved testing. Skriv i en comment hvilken prosess som eier hver pipe end etter <code>fork()</code>, når EOF kan observeres, og hvorfor parent ikke skal vente på child før den leser en potensielt stor melding.</p>
+</section>
+<section id="exercise-20---missing-eof-code-review" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-20---missing-eof-code-review">Exercise 20 - Missing EOF: Code Review</h3>
+<p><em>New · System Programming 04 · Intermediate · File: <code>20-pipe-eof.c</code></em></p>
+<p>Følgende utdrag viser et program som kan blocke. Anta at <code>pipe()</code> og <code>fork()</code> lykkes og at feilen ikke skyldes andre åpne descriptors. Analyser koden før du kjører noe. Skriv deretter en komplett, korrigert versjon med feilhåndtering.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb13"><pre class="sourceCode c code-with-copy"><code class="sourceCode c"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="co">/* Broken fragment — analyze before running. */</span></span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> p<span class="op">[</span><span class="dv">2</span><span class="op">];</span></span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a>pipe<span class="op">(</span>p<span class="op">);</span></span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a>pid_t pid <span class="op">=</span> fork<span class="op">();</span></span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> <span class="op">(</span>pid <span class="op">==</span> <span class="dv">0</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a>    close<span class="op">(</span>p<span class="op">[</span><span class="dv">0</span><span class="op">]);</span></span>
+<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a>    write<span class="op">(</span>p<span class="op">[</span><span class="dv">1</span><span class="op">],</span> <span class="st">"X"</span><span class="op">,</span> <span class="dv">1</span><span class="op">);</span></span>
+<span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a>    close<span class="op">(</span>p<span class="op">[</span><span class="dv">1</span><span class="op">]);</span></span>
+<span id="cb13-9"><a href="#cb13-9" aria-hidden="true" tabindex="-1"></a>    _exit<span class="op">(</span><span class="dv">0</span><span class="op">);</span></span>
+<span id="cb13-10"><a href="#cb13-10" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb13-11"><a href="#cb13-11" aria-hidden="true" tabindex="-1"></a><span class="dt">char</span> c<span class="op">;</span></span>
+<span id="cb13-12"><a href="#cb13-12" aria-hidden="true" tabindex="-1"></a><span class="cf">while</span> <span class="op">(</span>read<span class="op">(</span>p<span class="op">[</span><span class="dv">0</span><span class="op">],</span> <span class="op">&amp;</span>c<span class="op">,</span> <span class="dv">1</span><span class="op">)</span> <span class="op">&gt;</span> <span class="dv">0</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb13-13"><a href="#cb13-13" aria-hidden="true" tabindex="-1"></a>    write<span class="op">(</span>STDOUT_FILENO<span class="op">,</span> <span class="op">&amp;</span>c<span class="op">,</span> <span class="dv">1</span><span class="op">);</span></span>
+<span id="cb13-14"><a href="#cb13-14" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb13-15"><a href="#cb13-15" aria-hidden="true" tabindex="-1"></a>waitpid<span class="op">(</span>pid<span class="op">,</span> NULL<span class="op">,</span> <span class="dv">0</span><span class="op">);</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Forklar hvilke write references som fremdeles finnes når child er terminert. Lever en versjon som skriver nøyaktig én byte, <code>X</code>, til stdout og avslutter. Kontroller at <code>timeout 5s ./20-pipe-eof</code> ikke får timeout. Forklar også hvordan feil fra <code>read()</code> skal skilles fra EOF.</p>
+</section>
+<section id="exercise-21---redirecting-child-output" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-21---redirecting-child-output">Exercise 21 - Redirecting Child Output</h3>
+<p><em>Modified · Programming API exercises, §2.5; Quiz 03, spørsmål 9 · Intermediate · File: <code>21-redirect.c</code></em></p>
+<p>Implement <code>./21-redirect OUTPUT COMMAND [ARG ...]</code>. Parent starts a child that redirects its stdout to OUTPUT and runs COMMAND with the provided arguments. Use descriptor I/O for redirection. If OUTPUT already exists, truncate it. Parent must keep its own stdout unchanged, wait for child, and then write <code>finished</code> followed by newline to its stdout. Propagate failure via exit status.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb14"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="ex">./21-redirect</span> redirect.txt echo hello</span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a><span class="fu">cat</span> redirect.txt</span>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a><span class="ex">./21-redirect</span> redirect.txt echo second</span>
+<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a><span class="fu">cat</span> redirect.txt</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Bruk bare filer i arbeidsmappen. Forklar hvilke descriptors som skal lukkes i child etter redirection, og hvorfor <code>execvp()</code> ikke automatisk oppretter et nytt stdout. Som frivillig utvidelse: implementer input redirection fra en testfil.</p>
+</section>
+<section id="exercise-22---saving-and-restoring-stdout" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-22---saving-and-restoring-stdout">Exercise 22 - Saving and Restoring stdout</h3>
+<p><em>New · System Programming 04 · Intermediate · File: <code>22-restore-stdout.c</code></em></p>
+<p>Uten <code>fork()</code>, skriv <code>terminal before\n</code> til stdout, redirect stdout midlertidig til en fil som heter <code>redirected.txt</code>, skriv <code>file only\n</code> dit, og gjenopprett den opprinnelige stdout slik at <code>terminal after\n</code> går til samme sted som den første linjen. Bruk <code>printf()</code> og descriptor duplication, og håndter library buffering eksplisitt.</p>
+<p>Test både interaktiv kjøring og <code>./22-restore-stdout &gt; captured.txt</code>. Oppgi i comments nøyaktig hvilke linjer du forventer i de to filene ved sistnevnte kjøring. Sørg for å lukke den lagrede descriptoren og den opprinnelige descriptoren for redirection-filen. Forklar hvorfor du ikke bare kan lagre heltallet 1 og senere bruke det for å gjenopprette den gamle tilkoblingen.</p>
+</section>
+<section id="exercise-23---pipeline-between-two-programs" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-23---pipeline-between-two-programs">Exercise 23 - Pipeline Between Two Programs</h3>
+<p><em>Modified · Programming API exercises, §2.5; Quiz 03, spørsmål 10 · Intermediate · File: <code>23-pipeline.c</code></em></p>
+<p>Implement the equivalent of the following shell command using <code>pipe()</code>, <code>fork()</code>, descriptor duplication, <code>execvp()</code> and waiting for both children. Do not call <code>system()</code> or run a shell to execute the whole pipeline.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb15"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="fu">seq</span> 1 100000 <span class="kw">|</span> <span class="fu">wc</span> <span class="at">-l</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Programmet skal produsere tallet 100000 på stdout (whitespace fra <code>wc</code> godtas). Ingen ekstra diagnostic output på stdout. Bruk <code>timeout 5s ./23-pipeline</code> for å oppdage et program som henger. Sørg for at parent håndterer feil under opprettelse av child nummer to uten å bli stående fast med åpne pipe ends. Kontroller begge exit statuses. Lag en skisse i comments over descriptors i parent og de to children før exec. Forklar hvorfor det er nødvendig å starte begge før parent venter i denne oppgaven.</p>
+</section>
+</section>
+<section id="part-5---shell-implementation" class="level2">
+<h2 class="anchored" data-anchor-id="part-5---shell-implementation">Part 5 - Shell Implementation</h2>
+<section id="exercise-24---minimal-shell" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-24---minimal-shell">Exercise 24 - Minimal Shell</h3>
+<p><em>Modified · Laboppgave 2, “Write a simple shell in C”; Programming API exercises, §§2.1–2.4 · Basic · File: <code>24-minimal-shell.c</code></em></p>
+<p>Write a simple shell in C that repeatedly prints a prompt, reads a pathname from standard input, creates a child, runs the requested executable with <code>execve()</code>, waits for the child and displays a new prompt. The shell shall accept an absolute executable pathname without arguments. An empty input line shall be ignored. The command <code>exit</code> and EOF shall terminate the shell normally.</p>
+<p>Use a fixed line capacity of 256 bytes including the null terminator. For this task you may assume at most 254 input bytes before newline. Do not pass the newline as part of the executable pathname. Child errors must not start a second copy of the shell loop. The shell must remain available after an invalid pathname.</p>
+<p>Test <code>/bin/echo</code>, <code>/bin/pwd</code>, <code>/does-not-exist-idatt2202</code>, an empty line, and <code>exit</code>. Forklar hvorfor <code>execve()</code> ikke søker PATH, og om et relativt pathname også kan brukes dersom det faktisk peker på en executable. Den originale laboppgaven er utvidet med eksplisitt EOF og failure handling.</p>
+</section>
+<section id="exercise-25---arguments-and-built-ins" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-25---arguments-and-built-ins">Exercise 25 - Arguments and Built-ins</h3>
+<p><em>Modified · Programming API exercises, §2.5; System Programming 05 · Intermediate · File: <code>25-argument-shell.c</code></em></p>
+<p>Utvid idéen fra exercise 24 til å støtte programnavn og argumenter separert med spaces og tabs, med PATH lookup. Implementer built-ins <code>cd PATH</code> og <code>exit</code>. Bruk en maksimal line capacity på 256 bytes inkludert terminator, og maksimalt 16 argumenter per command inkludert programnavnet, men ekskludert avsluttende NULL. Avvis for lange linjer og argumentlister uten å kjøre delvise commands. Bare <code>cd</code> med nøyaktig ett argument og <code>exit</code> uten argumenter er gyldige built-ins.</p>
+<p>Test interaktivt i en egen mappe:</p>
+<pre class="text"><code>pwd
+cd /tmp
+pwd
+cd /does-not-exist-idatt2202
+printf abc
+exit</code></pre>
+<p>Forklar hvorfor <code>cd</code> må påvirke parent shell. Quoting, escaping, globbing og variable expansion er ikke del av oppgaven. Kommandoen <code>printf abc</code> bruker et eksternt program i denne shell-en, ikke <code>printf()</code> direkte fra C.</p>
+</section>
+<section id="exercise-26---background-children-and-nonblocking-wait" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-26---background-children-and-nonblocking-wait">Exercise 26 - Background Children and Nonblocking Wait</h3>
+<p><em>Modified · Laboppgave 2, optional background jobs; Programming API exercises, §2.5 · Challenge · File: <code>26-background-shell.c</code></em></p>
+<p>Lag en enkel shell med samme argumentbegrensninger som exercise 25, men uten krav om <code>cd</code>. En frittstående <code>&amp;</code> som siste token skal starte en ekstern command uten å vente før neste prompt. Foreground commands skal behandles som før. Avvis <code>&amp;</code> andre steder og en tom command før <code>&amp;</code>. Ikke støtt redirection eller pipelines ennå.</p>
+<p>Hold rede på maksimalt åtte aktive background children. Reap ferdige background children ved hver iterasjon uten å blocke foreground shell, og skriv en kort melding om deres exit status til <code>stderr</code>. Før <code>exit</code> eller EOF avslutter shell-en, vent på gjenværende background children. Bruk bare korte, ikke-interaktive background commands ved testing; background children skal ha stdin koblet til <code>/dev/null</code> slik at de ikke leser shell-input. Du trenger ikke å implementere full job control eller umiddelbar reaping mens shell-en venter på input.</p>
+<p>Test <code>sleep 1 &amp;</code>, <code>echo foreground</code>, <code>sleep 2</code> og <code>exit</code>. Test også at en ferdig background child ikke hindrer korrekt venting på en bestemt foreground child. Forklar hvorfor en background child fortsatt må reapes. Noter at reaping ved neste prompt kan etterlate en midlertidig zombie mens shell venter på input.</p>
+</section>
+</section>
+<section id="part-6---signals" class="level2">
+<h2 class="anchored" data-anchor-id="part-6---signals">Part 6 - Signals</h2>
+<section id="exercise-27---installing-and-raising-a-signal" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-27---installing-and-raising-a-signal">Exercise 27 - Installing and Raising a Signal</h3>
+<p><em>Modified · Kernel Abstraction, <code>11-practical.qmd</code>, signal demonstration; System Programming 06 · Basic · File: <code>27-raise.c</code></em></p>
+<p>Write a C program that installs a handler for <code>SIGUSR1</code> using <code>signal()</code>. The handler shall set a flag of type <code>volatile sig_atomic_t</code>. Trigger the signal in the same process with <code>raise()</code>, then inspect the flag in normal program flow and print <code>received SIGUSR1</code> followed by newline exactly once. Do not perform formatted I/O inside the handler.</p>
+<p>Kontroller relevante returverdier. Forklar forskjellen mellom å installere en handler og å sende et signal. Forklar også hvorfor en handler ikke bør gjøre vanlig <code>printf()</code>-arbeid. Bruk <code>sigaction()</code> i en alternativ versjon hvis du ønsker å sammenligne API-ene.</p>
+</section>
+<section id="exercise-28---graceful-termination" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-28---graceful-termination">Exercise 28 - Graceful Termination</h3>
+<p><em>New · System Programming 06 · Intermediate · File: <code>28-graceful-stop.c</code></em></p>
+<p>Implement a program that installs a <code>SIGTERM</code> handler with <code>sigaction()</code>. After installation, print <code>ready</code> and flush stdout. Keep running until <code>SIGTERM</code> is received, then leave the handler, perform normal cleanup, print <code>stopped</code> and exit successfully. Use a flag and a waiting strategy that cannot lose the notification between checking the flag and waiting. <code>sigprocmask()</code> and <code>sigsuspend()</code> are available from the signals chapter; alternatively use a short periodic wait that rechecks the flag.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb17"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a><span class="ex">./28-graceful-stop</span> <span class="op">&gt;</span> signal.log <span class="kw">&amp;</span></span>
+<span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a><span class="va">pid</span><span class="op">=</span><span class="va">$!</span></span>
+<span id="cb17-3"><a href="#cb17-3" aria-hidden="true" tabindex="-1"></a><span class="co"># Wait until signal.log contains the ready line before sending the signal.</span></span>
+<span id="cb17-4"><a href="#cb17-4" aria-hidden="true" tabindex="-1"></a><span class="bu">kill</span> <span class="at">-TERM</span> <span class="st">"</span><span class="va">$pid</span><span class="st">"</span></span>
+<span id="cb17-5"><a href="#cb17-5" aria-hidden="true" tabindex="-1"></a><span class="bu">wait</span> <span class="st">"</span><span class="va">$pid</span><span class="st">"</span></span>
+<span id="cb17-6"><a href="#cb17-6" aria-hidden="true" tabindex="-1"></a><span class="fu">cat</span> signal.log</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Send kun signal til PID-en til ditt eget øvingsprogram. Forvent to linjer, <code>ready</code> og <code>stopped</code>. Forklar forskjellen mellom vanlig termination og en custom handler som lar programmet rydde opp selv. Ikke bruk en busy loop som bruker en hel CPU-core mens programmet venter.</p>
+</section>
+<section id="exercise-29---signal-termination-and-child-status" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-29---signal-termination-and-child-status">Exercise 29 - Signal Termination and Child Status</h3>
+<p><em>New · System Programming 03 og 06 · Intermediate · File: <code>29-child-signal.c</code></em></p>
+<p>Create one child that stays alive waiting for a signal. Ensure its disposition for <code>SIGTERM</code> is the default and the signal is unblocked. Parent sends <code>SIGTERM</code> to that specific child, then uses <code>waitpid()</code> to report whether the child exited normally or was terminated by a signal. Coordinate startup so parent sends the signal only when child is ready (for example via a one-byte readiness message over a pipe). Do not rely on a fixed <code>sleep()</code> as evidence that setup is finished.</p>
+<p>Print <code>terminated by signal N</code> on expected termination, where N is the received signal number. Do not hardcode the numeric value. Compare with exercise 15: explain why a signal-terminated child does not have a normal exit status available through <code>WEXITSTATUS()</code>. Test only the child you created. Use a bounded test timeout if necessary.</p>
+</section>
+<section id="exercise-30---interrupting-a-foreground-command" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-30---interrupting-a-foreground-command">Exercise 30 - Interrupting a Foreground Command</h3>
+<p><em>Modified · Programming API exercises, §2.5; <code>03-programming-interface/06-practical.qmd</code>, §2.8 · Intermediate · File: <code>30-interrupt-shell.c</code></em></p>
+<p>Utvid en enkel foreground shell som i exercise 25 slik at <code>SIGINT</code> håndteres i parent med <code>sigaction()</code>, mens child har default disposition før exec. Bruk <code>SA_RESTART</code> og korrekt håndtering av eventuelle interrupted calls. Shell-en og foreground child kan tilhøre samme foreground process group; full job control er ikke nødvendig. Handleren skal ikke bruke <code>printf()</code>.</p>
+<p>Test i en vanlig interaktiv terminal med <code>sleep 10</code>. Trykk Ctrl+C etter at kommandoen er startet. Shell-en skal fortsatt kunne kjøre <code>echo alive</code> og <code>exit</code>. Test også Ctrl+C ved prompten, og dokumenter hvordan programmet oppfører seg; det er tilstrekkelig at shell-en overlever og kan ta imot neste kommando. Forklar hva terminalen gjør med foreground process group, og hvorfor childens signal behavior må være forskjellig fra parentens. Ikke bruk <code>kill</code> mot andre programmer for denne testen.</p>
+</section>
+</section>
+<section id="part-7---memory-mapping" class="level2">
+<h2 class="anchored" data-anchor-id="part-7---memory-mapping">Part 7 - Memory Mapping</h2>
+<section id="exercise-31---reading-a-mapped-file" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-31---reading-a-mapped-file">Exercise 31 - Reading a Mapped File</h3>
+<p><em>Modified · <code>06-caching/06-memory-mapped-files.qmd</code>; C Programming Exam Study Guide · Basic · File: <code>31-mapped-read.c</code></em></p>
+<p>Write a program that takes a regular file as a command-line argument. Determine its length using <code>fstat()</code>, map it read-only and send exactly its bytes to standard output using an appropriate byte-oriented output function. Do not use <code>read()</code> to read the file contents. Handle empty files without creating a zero-length mapping. Check the mapping result, clean up resources and report failures.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb18"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a><span class="bu">printf</span> <span class="st">'hello\n'</span> <span class="op">&gt;</span> mapped.txt</span>
+<span id="cb18-2"><a href="#cb18-2" aria-hidden="true" tabindex="-1"></a><span class="ex">./31-mapped-read</span> mapped.txt</span>
+<span id="cb18-3"><a href="#cb18-3" aria-hidden="true" tabindex="-1"></a><span class="fu">head</span> <span class="at">-c</span> 4097 /dev/urandom <span class="op">&gt;</span> mapped.bin</span>
+<span id="cb18-4"><a href="#cb18-4" aria-hidden="true" tabindex="-1"></a><span class="ex">./31-mapped-read</span> mapped.bin <span class="op">&gt;</span> mapped-copy.bin</span>
+<span id="cb18-5"><a href="#cb18-5" aria-hidden="true" tabindex="-1"></a><span class="fu">cmp</span> mapped.bin mapped-copy.bin</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Test en tom fil og en manglende fil. Anta at filstørrelsen kan representeres som <code>size_t</code> og at filen ikke endres av andre processes under kjøring. Forklar hvorfor <code>mapped[length]</code> ikke er en lovlig byte i filens logiske område, og hvorfor filens bytes ikke nødvendigvis utgjør en null-terminated string.</p>
+</section>
+<section id="exercise-32---map_private-and-map_shared" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-32---map_private-and-map_shared">Exercise 32 - MAP_PRIVATE and MAP_SHARED</h3>
+<p><em>New · System Programming 07 · Intermediate · File: <code>32-mapping-modes.c</code></em></p>
+<p>Programmet tar <code>private</code> eller <code>shared</code> samt et filnavn. Filen skal være en eksisterende, ikke-tom testfil. Opprett en skrivbar mapping av filen i den valgte modusen, skriv <code>X</code> til første byte og vis første byte i mappingen. Ved shared mapping skal endringen synkroniseres med <code>msync()</code> før unmapping. Lukk filen. Bruk en ny kopi av originaldata for hver modus.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb19"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb19-1"><a href="#cb19-1" aria-hidden="true" tabindex="-1"></a><span class="bu">printf</span> <span class="st">'Hello'</span> <span class="op">&gt;</span> private.txt</span>
+<span id="cb19-2"><a href="#cb19-2" aria-hidden="true" tabindex="-1"></a><span class="bu">printf</span> <span class="st">'Hello'</span> <span class="op">&gt;</span> shared.txt</span>
+<span id="cb19-3"><a href="#cb19-3" aria-hidden="true" tabindex="-1"></a><span class="ex">./32-mapping-modes</span> private private.txt</span>
+<span id="cb19-4"><a href="#cb19-4" aria-hidden="true" tabindex="-1"></a><span class="ex">./32-mapping-modes</span> shared shared.txt</span>
+<span id="cb19-5"><a href="#cb19-5" aria-hidden="true" tabindex="-1"></a><span class="fu">cat</span> private.txt<span class="kw">;</span> <span class="bu">echo</span></span>
+<span id="cb19-6"><a href="#cb19-6" aria-hidden="true" tabindex="-1"></a><span class="fu">cat</span> shared.txt<span class="kw">;</span> <span class="bu">echo</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Prediker verdien i begge mappings og innholdet i begge filer før kjøring. Forklar hvilke permissions som kreves på file descriptor og mapping i den valgte implementeringen, og hva som skiller private endringer fra shared endringer. Diskuter hva <code>msync(MS_SYNC)</code> gjør i denne oppgaven uten å anta at <code>munmap()</code> alene garanterer durability.</p>
+</section>
+<section id="exercise-33---creating-a-mapped-file" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-33---creating-a-mapped-file">Exercise 33 - Creating a Mapped File</h3>
+<p><em>New · System Programming 07 · Intermediate · File: <code>33-mapped-create.c</code></em></p>
+<p>Implement <code>./33-mapped-create PATH TEXT</code>. Create a new regular file (refuse existing paths) with exactly the length of TEXT, and fill it with the bytes of TEXT through a writable shared mapping. Do not write the data with <code>write()</code> or <code>fprintf()</code>. Limit TEXT to 4096 bytes; allow an empty string. After updating a non-empty mapping, synchronize it, unmap it and close the descriptor. Do not append a newline or a null terminator to the file.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb20"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb20-1"><a href="#cb20-1" aria-hidden="true" tabindex="-1"></a><span class="ex">./33-mapped-create</span> new.txt hello</span>
+<span id="cb20-2"><a href="#cb20-2" aria-hidden="true" tabindex="-1"></a><span class="fu">wc</span> <span class="at">-c</span> new.txt</span>
+<span id="cb20-3"><a href="#cb20-3" aria-hidden="true" tabindex="-1"></a><span class="fu">cat</span> new.txt<span class="kw">;</span> <span class="bu">echo</span></span>
+<span id="cb20-4"><a href="#cb20-4" aria-hidden="true" tabindex="-1"></a><span class="ex">./33-mapped-create</span> empty.txt <span class="st">""</span></span>
+<span id="cb20-5"><a href="#cb20-5" aria-hidden="true" tabindex="-1"></a><span class="fu">wc</span> <span class="at">-c</span> empty.txt</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Forklar hvorfor en ny tom fil må få riktig lengde før du skriver data gjennom en mapping, og hvorfor tomt input må behandles separat. Test også en eksisterende pathname og ugyldig argumentantall. Bruk bare nye testfiler i arbeidsmappen.</p>
+</section>
+<section id="exercise-34---shared-memory-after-fork" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-34---shared-memory-after-fork">Exercise 34 - Shared Memory After fork()</h3>
+<p><em>New · System Programming 07 · Intermediate · File: <code>34-shared-memory.c</code></em></p>
+<p>Bruk en anonymous mapping stor nok til ett <code>int</code>-objekt. Initialiser verdien til 10. Opprett én child som øker verdien med 5 og avslutter. Parent skal vente på child før den leser verdien og skriver den til stdout. Lag begge variants i samme program ved å velge <code>shared</code> eller <code>private</code> som argument; bruk Linux/glibc feature test macros ved behov.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb21"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb21-1"><a href="#cb21-1" aria-hidden="true" tabindex="-1"></a><span class="ex">./34-shared-memory</span> shared</span>
+<span id="cb21-2"><a href="#cb21-2" aria-hidden="true" tabindex="-1"></a><span class="ex">./34-shared-memory</span> private</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Prediker resultatet i de to kjøringene. Forklar hvorfor dette ikke krever concurrent access til verdien, og hvorfor <code>MAP_SHARED</code> alene ikke ville gjort en senere concurrent increment-operasjon sikker. Avslutt med å fjerne mappingen. Du trenger ikke pthreads eller locks for denne oppgaven.</p>
+</section>
+<section id="exercise-35---comparing-read-and-mmap" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-35---comparing-read-and-mmap">Exercise 35 - Comparing read() and mmap()</h3>
+<p><em>Modified · Caching and virtual memory exercises, §§2.1–2.4; <code>06-caching/08-practical.qmd</code>, Exercise 2 · Challenge · File: <code>35-compare-access.c</code></em></p>
+<p>Canvas-filen <code>fileread_multi.c</code> er ikke vedlagt. Denne oppgaven bruker derfor et eget, sammenlignbart eksperiment i stedet for å gjenskape ukjent kildekode. Implementer et program som tar <code>read</code> eller <code>mmap</code> samt en fil. Begge variantene skal beregne summen av alle bytes tolket som unsigned bytes og skrive summen som et heltall. Bruk en <code>uint64_t</code>-sum og begrens testfilene til maksimalt 64 MiB. Ikke skriv hele filinnholdet til terminalen. I read-varianten bruker du et fast 4096-byte buffer; i mmap-varianten traverserer du den mappede regionen sekvensielt. Håndter tomme filer.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb22"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb22-1"><a href="#cb22-1" aria-hidden="true" tabindex="-1"></a><span class="fu">head</span> <span class="at">-c</span> 1048576 /dev/urandom <span class="op">&gt;</span> comparison.bin</span>
+<span id="cb22-2"><a href="#cb22-2" aria-hidden="true" tabindex="-1"></a><span class="ex">./35-compare-access</span> read comparison.bin</span>
+<span id="cb22-3"><a href="#cb22-3" aria-hidden="true" tabindex="-1"></a><span class="ex">./35-compare-access</span> mmap comparison.bin</span>
+<span id="cb22-4"><a href="#cb22-4" aria-hidden="true" tabindex="-1"></a><span class="bu">time</span> ./35-compare-access read comparison.bin</span>
+<span id="cb22-5"><a href="#cb22-5" aria-hidden="true" tabindex="-1"></a><span class="bu">time</span> ./35-compare-access mmap comparison.bin</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Verifiser identiske summer før du vurderer performance. Kjør minst tre ganger per modus i vekslende rekkefølge. Bruk eventuelt <code>strace -c</code> til å sammenligne antall system calls. Diskuter page cache, kopiering til user buffer, page faults og forskjellen mellom user time og sys time. Ikke forvent at én metode alltid vinner. Ikke tøm systemets page cache med privileged commands. Det opprinnelige random access-eksperimentet er ikke obligatorisk i denne tilpassede oppgaven.</p>
+</section>
+</section>
+<section id="part-8---integrated-exam-practice" class="level2">
+<h2 class="anchored" data-anchor-id="part-8---integrated-exam-practice">Part 8 - Integrated Exam Practice</h2>
+<section id="exercise-36---complete-the-shell-h2025" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-36---complete-the-shell-h2025">Exercise 36 - Complete the Shell: H2025</h3>
+<p><em>Modified · Eksamen 2025, oppgave 22 (<code>process.shell</code>, originalt 10 poeng) · Intermediate · File: <code>36-exam-shell.c</code></em></p>
+<p>Fill the blanks with the appropriate keywords so that the shell compiles and executes commands correctly. The structure is adapted from the original drag-and-drop exam task. Use the following word bank; <code>wait</code> is a distractor. Each required keyword is used once, except <code>args</code> which is used twice. The word bank is adapted to match the blanks. The underscores are placeholders, not valid C. Replace them before compiling.</p>
+<pre class="text"><code>char   execvp   return   args   0   wait   while
+printf   fork   waitpid   args</code></pre>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb24"><pre class="sourceCode c code-with-copy"><code class="sourceCode c"><span id="cb24-1"><a href="#cb24-1" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;stdio.h&gt;</span></span>
+<span id="cb24-2"><a href="#cb24-2" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;stdlib.h&gt;</span></span>
+<span id="cb24-3"><a href="#cb24-3" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;string.h&gt;</span></span>
+<span id="cb24-4"><a href="#cb24-4" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;unistd.h&gt;</span></span>
+<span id="cb24-5"><a href="#cb24-5" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;sys/wait.h&gt;</span></span>
+<span id="cb24-6"><a href="#cb24-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb24-7"><a href="#cb24-7" aria-hidden="true" tabindex="-1"></a><span class="pp">#define MAX_LINE </span><span class="dv">80</span></span>
+<span id="cb24-8"><a href="#cb24-8" aria-hidden="true" tabindex="-1"></a><span class="pp">#define TOKEN_DELIM </span><span class="st">" </span><span class="sc">\t\r\n\a</span><span class="st">"</span></span>
+<span id="cb24-9"><a href="#cb24-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb24-10"><a href="#cb24-10" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> parse_command<span class="op">(</span><span class="dt">char</span> <span class="op">*</span>line<span class="op">,</span> <span class="dt">char</span> <span class="op">**</span>args<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb24-11"><a href="#cb24-11" aria-hidden="true" tabindex="-1"></a>    <span class="dt">char</span> <span class="op">*</span>token<span class="op">;</span></span>
+<span id="cb24-12"><a href="#cb24-12" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb24-13"><a href="#cb24-13" aria-hidden="true" tabindex="-1"></a>    token <span class="op">=</span> strtok<span class="op">(</span>line<span class="op">,</span> TOKEN_DELIM<span class="op">);</span></span>
+<span id="cb24-14"><a href="#cb24-14" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(</span>token <span class="op">!=</span> NULL<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb24-15"><a href="#cb24-15" aria-hidden="true" tabindex="-1"></a>        args<span class="op">[</span>i<span class="op">++]</span> <span class="op">=</span> token<span class="op">;</span></span>
+<span id="cb24-16"><a href="#cb24-16" aria-hidden="true" tabindex="-1"></a>        token <span class="op">=</span> strtok<span class="op">(</span>NULL<span class="op">,</span> TOKEN_DELIM<span class="op">);</span></span>
+<span id="cb24-17"><a href="#cb24-17" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb24-18"><a href="#cb24-18" aria-hidden="true" tabindex="-1"></a>    args<span class="op">[</span>i<span class="op">]</span> <span class="op">=</span> NULL<span class="op">;</span></span>
+<span id="cb24-19"><a href="#cb24-19" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb24-20"><a href="#cb24-20" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb24-21"><a href="#cb24-21" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">(</span><span class="dt">void</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb24-22"><a href="#cb24-22" aria-hidden="true" tabindex="-1"></a>    _____ line<span class="op">[</span>MAX_LINE<span class="op">];</span></span>
+<span id="cb24-23"><a href="#cb24-23" aria-hidden="true" tabindex="-1"></a>    <span class="dt">char</span> <span class="op">*</span>args<span class="op">[</span>MAX_LINE <span class="op">/</span> <span class="dv">2</span> <span class="op">+</span> <span class="dv">1</span><span class="op">];</span></span>
+<span id="cb24-24"><a href="#cb24-24" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> status<span class="op">;</span></span>
+<span id="cb24-25"><a href="#cb24-25" aria-hidden="true" tabindex="-1"></a>    pid_t pid<span class="op">;</span></span>
+<span id="cb24-26"><a href="#cb24-26" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb24-27"><a href="#cb24-27" aria-hidden="true" tabindex="-1"></a>    _____ <span class="op">(</span><span class="dv">1</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb24-28"><a href="#cb24-28" aria-hidden="true" tabindex="-1"></a>        _____<span class="op">(</span><span class="st">"simple_shell&gt; "</span><span class="op">);</span></span>
+<span id="cb24-29"><a href="#cb24-29" aria-hidden="true" tabindex="-1"></a>        fflush<span class="op">(</span>stdout<span class="op">);</span></span>
+<span id="cb24-30"><a href="#cb24-30" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(!</span>fgets<span class="op">(</span>line<span class="op">,</span> MAX_LINE<span class="op">,</span> stdin<span class="op">))</span></span>
+<span id="cb24-31"><a href="#cb24-31" aria-hidden="true" tabindex="-1"></a>            <span class="cf">break</span><span class="op">;</span></span>
+<span id="cb24-32"><a href="#cb24-32" aria-hidden="true" tabindex="-1"></a>        parse_command<span class="op">(</span>line<span class="op">,</span> _____<span class="op">);</span></span>
+<span id="cb24-33"><a href="#cb24-33" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>_____<span class="op">[</span><span class="dv">0</span><span class="op">]</span> <span class="op">==</span> NULL<span class="op">)</span></span>
+<span id="cb24-34"><a href="#cb24-34" aria-hidden="true" tabindex="-1"></a>            <span class="cf">continue</span><span class="op">;</span></span>
+<span id="cb24-35"><a href="#cb24-35" aria-hidden="true" tabindex="-1"></a>        pid <span class="op">=</span> _____<span class="op">();</span></span>
+<span id="cb24-36"><a href="#cb24-36" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>pid <span class="op">&lt;</span> <span class="dv">0</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb24-37"><a href="#cb24-37" aria-hidden="true" tabindex="-1"></a>            perror<span class="op">(</span><span class="st">"Error"</span><span class="op">);</span></span>
+<span id="cb24-38"><a href="#cb24-38" aria-hidden="true" tabindex="-1"></a>            exit<span class="op">(</span>EXIT_FAILURE<span class="op">);</span></span>
+<span id="cb24-39"><a href="#cb24-39" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span> <span class="cf">else</span> <span class="cf">if</span> <span class="op">(</span>pid <span class="op">==</span> _____<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb24-40"><a href="#cb24-40" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> <span class="op">(</span>_____<span class="op">(</span>args<span class="op">[</span><span class="dv">0</span><span class="op">],</span> args<span class="op">)</span> <span class="op">==</span> <span class="op">-</span><span class="dv">1</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb24-41"><a href="#cb24-41" aria-hidden="true" tabindex="-1"></a>                perror<span class="op">(</span><span class="st">"Error"</span><span class="op">);</span></span>
+<span id="cb24-42"><a href="#cb24-42" aria-hidden="true" tabindex="-1"></a>                _exit<span class="op">(</span>EXIT_FAILURE<span class="op">);</span></span>
+<span id="cb24-43"><a href="#cb24-43" aria-hidden="true" tabindex="-1"></a>            <span class="op">}</span></span>
+<span id="cb24-44"><a href="#cb24-44" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span> <span class="cf">else</span> <span class="op">{</span></span>
+<span id="cb24-45"><a href="#cb24-45" aria-hidden="true" tabindex="-1"></a>            _____<span class="op">(</span>pid<span class="op">,</span> <span class="op">&amp;</span>status<span class="op">,</span> <span class="dv">0</span><span class="op">);</span></span>
+<span id="cb24-46"><a href="#cb24-46" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb24-47"><a href="#cb24-47" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb24-48"><a href="#cb24-48" aria-hidden="true" tabindex="-1"></a>    _____ <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb24-49"><a href="#cb24-49" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Assume complete input lines of at most 78 bytes before newline, standard descriptors open, and that all <code>waitpid()</code> calls succeed. Test <code>echo hello</code>, an invalid command and EOF. Skriv i comments hvilken prosess som kjører hvert system call, og hvorfor programmet kan fortsette etter feil fra exec. Oppgaven er modifisert med flush, <code>_exit()</code> og eksplisitte forutsetninger; 10 poeng viser originaloppgavens vekting, ikke et nytt offisielt vurderingsskjema.</p>
+</section>
+<section id="exercise-37---command-runner-with-logging" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-37---command-runner-with-logging">Exercise 37 - Command Runner with Logging</h3>
+<p><em>New · System Programming 01–04 · Intermediate · File: <code>37-command-log.c</code></em></p>
+<p>Write <code>./37-command-log LOG COMMAND [ARG ...]</code>. It runs COMMAND in a child and appends the command’s stdout to LOG using descriptor redirection. The child inherits stderr unchanged. Once child terminates, parent prints one of the following messages to its own stdout:</p>
+<pre class="text"><code>exit N
+signal N</code></pre>
+<p>Choose a return convention: return 0 when the child exits successfully, and non-zero otherwise. Validate that there are enough arguments. On failure to open LOG, the child must not execute COMMAND. Parent shall still reap it and report the termination status. Assume no other process writes to LOG during a test.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb26"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb26-1"><a href="#cb26-1" aria-hidden="true" tabindex="-1"></a><span class="ex">./37-command-log</span> job.log echo first</span>
+<span id="cb26-2"><a href="#cb26-2" aria-hidden="true" tabindex="-1"></a><span class="ex">./37-command-log</span> job.log echo second</span>
+<span id="cb26-3"><a href="#cb26-3" aria-hidden="true" tabindex="-1"></a><span class="ex">./37-command-log</span> job.log false</span>
+<span id="cb26-4"><a href="#cb26-4" aria-hidden="true" tabindex="-1"></a><span class="ex">./37-command-log</span> job.log invalid-command-idatt2202</span>
+<span id="cb26-5"><a href="#cb26-5" aria-hidden="true" tabindex="-1"></a><span class="fu">cat</span> job.log</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Test også en ikke-skrivbar destination, for eksempel et directory path. Kontroller at normal output i loggen beholdes etter en mislykket command. Forklar hvilke operations som skjer før og etter <code>fork()</code> og hvordan parent får termination-informationen. Ikke bruk shell interpolation eller <code>system()</code>.</p>
+</section>
+<section id="exercise-38---mini-shell-programming-assignment" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-38---mini-shell-programming-assignment">Exercise 38 - Mini Shell Programming Assignment</h3>
+<p><em>New · System Programming 01–06; inspired by Programming API exercises §2.5, laboppgave 2 and H2025 oppgave 22 · Challenge · File: <code>38-mini-shell.c</code></em></p>
+<p>Implement a small interactive shell from scratch. It must accept external commands, arguments, built-ins, file redirection, one pipeline and basic foreground signal handling. Dette er en større øvingsoppgave som kombinerer pensum; den er mer omfattende enn den originale 10-poengs shell-oppgaven fra H2025. Bruk gjerne egne funksjoner og structs fra tidligere besvarelser.</p>
+<section id="functional-requirements" class="level4">
+<h4 class="anchored" data-anchor-id="functional-requirements">Functional Requirements</h4>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Feature</th>
+<th>Requirement</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Prompt</td>
+<td>Print <code>mini&gt;</code> and flush when stdin is a terminal. For redirected stdin, omit the prompt.</td>
+</tr>
+<tr class="even">
+<td>Input</td>
+<td>Read lines, ignore whitespace-only lines and terminate normally on EOF.</td>
+</tr>
+<tr class="odd">
+<td>Arguments</td>
+<td>Split on spaces and tabs, with a terminating NULL in each argument list.</td>
+</tr>
+<tr class="even">
+<td>External commands</td>
+<td>Run commands using PATH lookup and wait for completion.</td>
+</tr>
+<tr class="odd">
+<td>Built-ins</td>
+<td><code>cd PATH</code> changes the shell’s working directory; <code>exit</code> with no arguments terminates the shell.</td>
+</tr>
+<tr class="even">
+<td>Output redirection</td>
+<td>Support <code>&gt;</code> (truncate/create) and <code>&gt;&gt;</code> (append/create).</td>
+</tr>
+<tr class="odd">
+<td>Input redirection</td>
+<td>Support <code>&lt;</code> from an existing file.</td>
+</tr>
+<tr class="even">
+<td>Pipeline</td>
+<td>Support one <code>\|</code> between two external commands, starting both children before waiting.</td>
+</tr>
+<tr class="odd">
+<td>Signals</td>
+<td>Shell survives SIGINT; foreground children use the default SIGINT disposition before exec.</td>
+</tr>
+<tr class="even">
+<td>Errors</td>
+<td>Reject invalid syntax before executing anything; report failed operations to stderr and continue where possible.</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="grammar-and-limits" class="level4">
+<h4 class="anchored" data-anchor-id="grammar-and-limits">Grammar and Limits</h4>
+<p>Keep the parser deliberately small. Operators must be separate whitespace-delimited tokens. A command consists of a program name and zero or more arguments, followed by optional redirection pairs (in either order). For a pipeline, allow input redirection only on the left command and output redirection only on the right command. For a single external command, both input and output redirection may be present. Disallow duplicate input or output redirections, missing filenames, empty commands and operators as filenames. Do not allow built-ins within a pipeline or with redirection. <code>cd</code> takes exactly one argument and <code>exit</code> takes none.</p>
+<p>Use a maximum of 255 bytes of input before newline and a maximum of 16 argument tokens per external command, including the program name but excluding its terminating NULL. You may choose a larger buffer so a complete 255-byte line plus newline and null terminator fits. Reject longer lines as a whole and resume at the next line. A final line without newline is valid if within the limit. Limit all parser storage and keep it valid until both children have been created. Quotes, escaping, globbing, expansions, background jobs and more than one pipe are outside the required grammar. You may reject these explicitly; document how unsupported input is treated.</p>
+</section>
+<section id="resource-management" class="level4">
+<h4 class="anchored" data-anchor-id="resource-management">Resource Management</h4>
+<p>All unnecessary descriptors must be closed in both parent and children. Parent shall reap every successfully created child, even when creating the second child of a pipeline fails. On failed exec or child I/O setup, terminate that child rather than continuing into the shell loop. Check failure returns from library calls and system calls, and handle interrupted waits. Do not use <code>system()</code>, <code>popen()</code> or a subprocess shell as a shortcut for parsing and execution. You may assume that standard descriptors are open on startup, that no external program deliberately attacks the shell, and that test input and files follow the documented limits. Full job control, process groups per job and race-free asynchronous job management are outside this assignment; test Ctrl+C only after a foreground command has started in an ordinary terminal.</p>
+</section>
+<section id="functional-test-plan" class="level4">
+<h4 class="anchored" data-anchor-id="functional-test-plan">Functional Test Plan</h4>
+<p>Run the following in a fresh test directory. In the table, each line is input to your mini shell, not a literal Bash script to execute outside it. <code>data.txt</code>, <code>matches.txt</code> and <code>absent-file</code> must not exist initially.</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Input</th>
+<th>Acceptance condition</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>echo hello</code></td>
+<td>Prints <code>hello</code> followed by newline.</td>
+</tr>
+<tr class="even">
+<td><code>echo first &gt; data.txt</code></td>
+<td>Creates <code>data.txt</code> with one line.</td>
+</tr>
+<tr class="odd">
+<td><code>echo second &gt;&gt; data.txt</code></td>
+<td>Appends second line.</td>
+</tr>
+<tr class="even">
+<td><code>cat &lt; data.txt</code></td>
+<td>Displays both lines in order.</td>
+</tr>
+<tr class="odd">
+<td><code>cat data.txt \| grep second</code></td>
+<td>Displays only the second line.</td>
+</tr>
+<tr class="even">
+<td><code>cat &lt; data.txt \| grep first &gt; matches.txt</code></td>
+<td><code>matches.txt</code> contains <code>first</code> and newline.</td>
+</tr>
+<tr class="odd">
+<td><code>seq 1 100000 \| wc -l</code></td>
+<td>Displays 100000, ignoring surrounding whitespace.</td>
+</tr>
+<tr class="even">
+<td><code>cat &lt; absent-file</code></td>
+<td>Reports failure; accepts another command.</td>
+</tr>
+<tr class="odd">
+<td><code>echo bad &gt;</code></td>
+<td>Reports syntax error without executing command.</td>
+</tr>
+<tr class="even">
+<td><code>\| wc -l</code></td>
+<td>Reports syntax error.</td>
+</tr>
+<tr class="odd">
+<td><code>echo a \| wc -l \| cat</code></td>
+<td>Reports unsupported pipeline.</td>
+</tr>
+<tr class="even">
+<td><code>cd /tmp</code> then <code>pwd</code></td>
+<td>Displays the changed working directory.</td>
+</tr>
+<tr class="odd">
+<td><code>cd /does-not-exist-idatt2202</code></td>
+<td>Reports failure; keeps previous directory.</td>
+</tr>
+<tr class="even">
+<td><code>command_that_does_not_exist_idatt2202</code></td>
+<td>Reports exec failure; returns to shell.</td>
+</tr>
+<tr class="odd">
+<td><code>exit</code></td>
+<td>Shell terminates.</td>
+</tr>
+</tbody>
+</table>
+<p>Also test a line of exactly 255 bytes, one of 256 bytes and a valid command after the oversized line; a command at and above the argument limit; blank lines; EOF without newline; and Ctrl+C during <code>sleep 10</code>. Ensure the final valid command is not swallowed by the previous invalid line. Use <code>timeout</code> when feeding scripted commands to detect hangs. If using a script, remember that terminal SIGINT behavior must be checked separately.</p>
+</section>
+<section id="submission-and-assessment" class="level4">
+<h4 class="anchored" data-anchor-id="submission-and-assessment">Submission and Assessment</h4>
+<p>Deliver one self-contained <code>38-mini-shell.c</code>. At the top of the file, add a short comment describing your parser’s grammar, error behavior and any limitations. You may use helper functions for tokenization, parsing, command execution, descriptor setup and waiting. Add comments where ownership of descriptors or process control flow would otherwise be difficult to follow.</p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th>Assessment criterion</th>
+<th style="text-align: right;">Suggested points</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Input handling and bounded parsing</td>
+<td style="text-align: right;">5</td>
+</tr>
+<tr class="even">
+<td>Correct argument lists, external commands and waiting</td>
+<td style="text-align: right;">5</td>
+</tr>
+<tr class="odd">
+<td>Built-in commands</td>
+<td style="text-align: right;">3</td>
+</tr>
+<tr class="even">
+<td>Input, truncate and append redirection</td>
+<td style="text-align: right;">5</td>
+</tr>
+<tr class="odd">
+<td>Two-command pipeline and descriptor cleanup</td>
+<td style="text-align: right;">5</td>
+</tr>
+<tr class="even">
+<td>Foreground SIGINT handling</td>
+<td style="text-align: right;">3</td>
+</tr>
+<tr class="odd">
+<td>Error handling, resource cleanup and readable code</td>
+<td style="text-align: right;">4</td>
+</tr>
+<tr class="even">
+<td><strong>Total</strong></td>
+<td style="text-align: right;"><strong>30</strong></td>
+</tr>
+</tbody>
+</table>
+<p>Dette er et egenprodusert vurderingsskjema, ikke en offisiell eksamensfasit. Funksjonaliteten kan testes del for del. Hvis du ikke får alle features til å fungere, lever en avgrenset, fungerende løsning og dokumenter hva som mangler.</p>
+</section>
+</section>
+</section>
+<section id="exam-priorities" class="level2">
+<h2 class="anchored" data-anchor-id="exam-priorities">Exam Priorities</h2>
+<p>Prioriter oppgavene med <code>Original</code> og <code>Modified</code> fra eksamener og classroom exercises. For selvstendig eksamenstrening er særlig 05, 12–16, 19, 21, 23–25, 27, 31–32 og 36 relevante; de større kombinasjonsoppgavene er ment for anvendelse og øving, ikke som et anslag på hvor mye kode en enkelt eksamensoppgave krever. Bruk originaloppgavenes poeng der det er angitt, og vurder egne programmer ut fra oppgitte funksjonskrav. Oppgaver om robustness, timing, signal masking og full mini shell er supplerende trening der omfanget går utover de eksplisitte kravene i studieguiden.</p>
+</section>
+<section id="sources" class="level2">
+<h2 class="anchored" data-anchor-id="sources">Sources</h2>
+<ul>
+<li><code>C Programming Exam Study Guide.rtf</code> — forventet kompetanse i C og relevante API-er.</li>
+<li><code>pensum-idatt2202-clean.txt</code>: Kernel Abstraction, <code>08-upcalls.qmd</code> og <code>11-practical.qmd</code>; Programming Interface, <code>01-process-managment.qmd</code>, <code>02-input-output.qmd</code>, <code>03-implementing-a-shell.qmd</code> og <code>06-practical.qmd</code>; Caching, <code>06-memory-mapped-files.qmd</code> og <code>08-practical.qmd</code>; File Systems, <code>03-file-system-api.qmd</code>.</li>
+<li><code>kernel-exercises-2-1.pdf</code> (part 2, §§1–2), <code>kernel-exercises-3.pdf</code> (part 1, §2).</li>
+<li><code>programming-api-exercises-2.pdf</code>, §§1–2.</li>
+<li><code>storage-systems-exercises-1 (1).pdf</code>, §2.</li>
+<li><code>caching-and-virtual-memory-exercises-2 (1).pdf</code>, §2.</li>
+<li><code>lab-øvinger-idatt2202.pdf</code>, laboppgave 2 — Write a simple shell in C.</li>
+<li><code>Operativsystemer_alle_quizer_oppdatert.pdf</code>, Quiz 03, spørsmål 6 og 8–10.</li>
+<li><code>exam-h2023-solutions.pdf.pdf</code>, oppgave 8–9; <code>idatt2202-exam-h2024-solutions.pdf.pdf</code>, oppgave 21–22; <code>idatt2202-exam-h2025-suggested-solution.pdf</code>, oppgave 20 og 22.</li>
+</ul>
+<p>De syv foregående kapitlene i denne C-guiden gir de nødvendige C- og POSIX-forkunnskapene. Nye oppgaver og utvidede testkrav er pedagogiske tillegg. Separate Canvas-filer er ikke tilgjengelige, og er derfor ikke fremstilt som inspisert originalkode.</p>
+
+
+</section>
+
+</main> <!-- /main -->
+<script>
+// Quarto renders search in the sidebar and breadcrumbs in the page header.
+// Move the existing search control between Quarto's desktop and mobile headers.
+document.addEventListener("DOMContentLoaded", () => {
+  const search = document.getElementById("quarto-search");
+  const desktop = document.querySelector(".quarto-title-breadcrumbs");
+  const mobile = document.querySelector(".quarto-secondary-nav .quarto-page-breadcrumbs");
+  if (!search || !desktop || !mobile) return;
+
+  const desktopQuery = window.matchMedia("(min-width: 992px)");
+  let header;
+  function placeSearch() {
+    header = desktopQuery.matches ? desktop : mobile;
+    header.prepend(search);
+    document.documentElement.classList.add("search-header-ready");
+    positionDialog();
+  }
+  function positionDialog() {
+    if (!header) return;
+    const rect = header.getBoundingClientRect();
+    const root = document.documentElement.style;
+    root.setProperty("--header-search-left", `${rect.left}px`);
+    root.setProperty("--header-search-top", `${Math.max(8, rect.top)}px`);
+    root.setProperty("--header-search-width", `${rect.width}px`);
+  }
+  placeSearch();
+  desktopQuery.addEventListener("change", placeSearch);
+  window.addEventListener("resize", positionDialog);
+  window.addEventListener("scroll", positionDialog, { passive: true });
+  document.addEventListener("keydown", positionDialog, true);
+  search.addEventListener("click", positionDialog, true);
+  new MutationObserver(positionDialog).observe(document.body, { childList: true });
+});
+</script>
+<script>
+// Quarto 1.10 renders collapsible callout headers as non-focusable divs.
+// Keep Bootstrap's native click handling and expanded-state updates.
+document.addEventListener("DOMContentLoaded", () => {
+  const selector = ".semantic-solution .callout-header[data-bs-toggle='collapse']";
+  document.querySelectorAll(selector).forEach(header => {
+    header.tabIndex = 0;
+    header.setAttribute("role", "button");
+    const titleNode = header.querySelector(".callout-title-container")?.cloneNode(true);
+    titleNode?.querySelectorAll(".screen-reader-only").forEach(node => node.remove());
+    const title = titleNode?.textContent.trim();
+    if (title) header.setAttribute("aria-label", title);
+  });
+  document.addEventListener("keydown", event => {
+    if (event.defaultPrevented || event.repeat || !["Enter", " "].includes(event.key)) return;
+    if (!(event.target instanceof Element) || !event.target.matches(selector)) return;
+    event.preventDefault();
+    event.target.click();
+  });
+});
+</script>
+<script>
+(() => {
+   const root = document.querySelector('meta[name="quarto:offset"]')?.content || './';
+   const script = document.createElement('script');
+   script.src = root + 'active-recall/active-recall.js';
+   script.defer = true;
+   document.head.appendChild(script);
+ })();
+</script>
+<script id="quarto-html-after-body" type="application/javascript">
+  window.document.addEventListener("DOMContentLoaded", function (event) {
+    const icon = "";
+    const anchorJS = new window.AnchorJS();
+    anchorJS.options = {
+      placement: 'right',
+      icon: icon
+    };
+    anchorJS.add('.anchored');
+    const isCodeAnnotation = (el) => {
+      for (const clz of el.classList) {
+        if (clz.startsWith('code-annotation-')) {                     
+          return true;
+        }
+      }
+      return false;
+    }
+    const onCopySuccess = function(e) {
+      // button target
+      const button = e.trigger;
+      // don't keep focus
+      button.blur();
+      // flash "checked"
+      button.classList.add('code-copy-button-checked');
+      var currentTitle = button.getAttribute("title");
+      button.setAttribute("title", "Copied!");
+      let tooltip;
+      if (window.bootstrap) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "Copied!");
+        tooltip = new bootstrap.Tooltip(button, 
+          { trigger: "manual", 
+            customClass: "code-copy-button-tooltip",
+            offset: [0, -8]});
+        tooltip.show();    
+      }
+      setTimeout(function() {
+        if (tooltip) {
+          tooltip.hide();
+          button.removeAttribute("data-bs-title");
+          button.removeAttribute("data-bs-toggle");
+          button.removeAttribute("data-bs-placement");
+        }
+        button.setAttribute("title", currentTitle);
+        button.classList.remove('code-copy-button-checked');
+      }, 1000);
+      // clear code selection
+      e.clearSelection();
+    }
+    const getTextToCopy = function(trigger) {
+      const outerScaffold = trigger.parentElement.cloneNode(true);
+      const codeEl = outerScaffold.querySelector('code');
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+    }
+    const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+      text: getTextToCopy
+    });
+    clipboard.on('success', onCopySuccess);
+    if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+      const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+        text: getTextToCopy,
+        container: window.document.getElementById('quarto-embedded-source-code-modal')
+      });
+      clipboardModal.on('success', onCopySuccess);
+    }
+      var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+      var mailtoRegex = new RegExp(/^mailto:/);
+        var filterRegex = new RegExp('/' + window.location.host + '/');
+      var isInternal = (href) => {
+          return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+      }
+      // Inspect non-navigation links and adorn them if external
+     var links = window.document.querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+      for (var i=0; i<links.length; i++) {
+        const link = links[i];
+        if (!isInternal(link.href)) {
+          // undo the damage that might have been done by quarto-nav.js in the case of
+          // links that we want to consider external
+          if (link.dataset.originalHref !== undefined) {
+            link.href = link.dataset.originalHref;
+          }
+        }
+      }
+    function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+      const config = {
+        allowHTML: true,
+        maxWidth: 500,
+        delay: 100,
+        arrow: false,
+        appendTo: function(el) {
+            return el.parentElement;
+        },
+        interactive: true,
+        interactiveBorder: 10,
+        theme: 'quarto',
+        placement: 'bottom-start',
+      };
+      if (contentFn) {
+        config.content = contentFn;
+      }
+      if (onTriggerFn) {
+        config.onTrigger = onTriggerFn;
+      }
+      if (onUntriggerFn) {
+        config.onUntrigger = onUntriggerFn;
+      }
+      window.tippy(el, config); 
+    }
+    const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+    for (var i=0; i<noterefs.length; i++) {
+      const ref = noterefs[i];
+      tippyHover(ref, function() {
+        // use id or data attribute instead here
+        let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+        try { href = new URL(href).hash; } catch {}
+        const id = href.replace(/^#\/?/, "");
+        const note = window.document.getElementById(id);
+        if (note) {
+          return note.innerHTML;
+        } else {
+          return "";
+        }
+      });
+    }
+    const xrefs = window.document.querySelectorAll('a.quarto-xref');
+    const processXRef = (id, note) => {
+      // Strip column container classes
+      const stripColumnClz = (el) => {
+        el.classList.remove("page-full", "page-columns");
+        if (el.children) {
+          for (const child of el.children) {
+            stripColumnClz(child);
+          }
+        }
+      }
+      stripColumnClz(note)
+      if (id === null || id.startsWith('sec-')) {
+        // Special case sections, only their first couple elements
+        const container = document.createElement("div");
+        if (note.children && note.children.length > 2) {
+          container.appendChild(note.children[0].cloneNode(true));
+          for (let i = 1; i < note.children.length; i++) {
+            const child = note.children[i];
+            if (child.tagName === "P" && child.innerText === "") {
+              continue;
+            } else {
+              container.appendChild(child.cloneNode(true));
+              break;
+            }
+          }
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(container);
+          }
+          return container.innerHTML
+        } else {
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(note);
+          }
+          return note.innerHTML;
+        }
+      } else {
+        // Remove any anchor links if they are present
+        const anchorLink = note.querySelector('a.anchorjs-link');
+        if (anchorLink) {
+          anchorLink.remove();
+        }
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(note);
+        }
+        if (note.classList.contains("callout")) {
+          return note.outerHTML;
+        } else {
+          return note.innerHTML;
+        }
+      }
+    }
+    for (var i=0; i<xrefs.length; i++) {
+      const xref = xrefs[i];
+      tippyHover(xref, undefined, function(instance) {
+        instance.disable();
+        let url = xref.getAttribute('href');
+        let hash = undefined; 
+        if (url.startsWith('#')) {
+          hash = url;
+        } else {
+          try { hash = new URL(url).hash; } catch {}
+        }
+        if (hash) {
+          const id = hash.replace(/^#\/?/, "");
+          const note = window.document.getElementById(id);
+          if (note !== null) {
+            try {
+              const html = processXRef(id, note.cloneNode(true));
+              instance.setContent(html);
+            } finally {
+              instance.enable();
+              instance.show();
+            }
+          } else {
+            // See if we can fetch this
+            fetch(url.split('#')[0])
+            .then(res => res.text())
+            .then(html => {
+              const parser = new DOMParser();
+              const htmlDoc = parser.parseFromString(html, "text/html");
+              const note = htmlDoc.getElementById(id);
+              if (note !== null) {
+                const html = processXRef(id, note);
+                instance.setContent(html);
+              } 
+            }).finally(() => {
+              instance.enable();
+              instance.show();
+            });
+          }
+        } else {
+          // See if we can fetch a full url (with no hash to target)
+          // This is a special case and we should probably do some content thinning / targeting
+          fetch(url)
+          .then(res => res.text())
+          .then(html => {
+            const parser = new DOMParser();
+            const htmlDoc = parser.parseFromString(html, "text/html");
+            const note = htmlDoc.querySelector('main.content');
+            if (note !== null) {
+              // This should only happen for chapter cross references
+              // (since there is no id in the URL)
+              // remove the first header
+              if (note.children.length > 0 && note.children[0].tagName === "HEADER") {
+                note.children[0].remove();
+              }
+              const html = processXRef(null, note);
+              instance.setContent(html);
+            } 
+          }).finally(() => {
+            instance.enable();
+            instance.show();
+          });
+        }
+      }, function(instance) {
+      });
+    }
+        let selectedAnnoteEl;
+        const selectorForAnnotation = ( cell, annotation) => {
+          let cellAttr = 'data-code-cell="' + cell + '"';
+          let lineAttr = 'data-code-annotation="' +  annotation + '"';
+          const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+          return selector;
+        }
+        const selectCodeLines = (annoteEl) => {
+          const doc = window.document;
+          const targetCell = annoteEl.getAttribute("data-target-cell");
+          const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+          const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+          const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+          const lineIds = lines.map((line) => {
+            return targetCell + "-" + line;
+          })
+          let top = null;
+          let height = null;
+          let parent = null;
+          if (lineIds.length > 0) {
+              //compute the position of the single el (top and bottom and make a div)
+              const el = window.document.getElementById(lineIds[0]);
+              top = el.offsetTop;
+              height = el.offsetHeight;
+              parent = el.parentElement.parentElement;
+            if (lineIds.length > 1) {
+              const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+              const bottom = lastEl.offsetTop + lastEl.offsetHeight;
+              height = bottom - top;
+            }
+            if (top !== null && height !== null && parent !== null) {
+              // cook up a div (if necessary) and position it 
+              let div = window.document.getElementById("code-annotation-line-highlight");
+              if (div === null) {
+                div = window.document.createElement("div");
+                div.setAttribute("id", "code-annotation-line-highlight");
+                div.style.position = 'absolute';
+                parent.appendChild(div);
+              }
+              div.style.top = top - 2 + "px";
+              div.style.height = height + 4 + "px";
+              div.style.left = 0;
+              let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+              if (gutterDiv === null) {
+                gutterDiv = window.document.createElement("div");
+                gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+                gutterDiv.style.position = 'absolute';
+                const codeCell = window.document.getElementById(targetCell);
+                const gutter = codeCell.querySelector('.code-annotation-gutter');
+                gutter.appendChild(gutterDiv);
+              }
+              gutterDiv.style.top = top - 2 + "px";
+              gutterDiv.style.height = height + 4 + "px";
+            }
+            selectedAnnoteEl = annoteEl;
+          }
+        };
+        const unselectCodeLines = () => {
+          const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+          elementsIds.forEach((elId) => {
+            const div = window.document.getElementById(elId);
+            if (div) {
+              div.remove();
+            }
+          });
+          selectedAnnoteEl = undefined;
+        };
+          // Handle positioning of the toggle
+      window.addEventListener(
+        "resize",
+        throttle(() => {
+          elRect = undefined;
+          if (selectedAnnoteEl) {
+            selectCodeLines(selectedAnnoteEl);
+          }
+        }, 10)
+      );
+      function throttle(fn, ms) {
+      let throttle = false;
+      let timer;
+        return (...args) => {
+          if(!throttle) { // first call gets through
+              fn.apply(this, args);
+              throttle = true;
+          } else { // all the others get throttled
+              if(timer) clearTimeout(timer); // cancel #2
+              timer = setTimeout(() => {
+                fn.apply(this, args);
+                timer = throttle = false;
+              }, ms);
+          }
+        };
+      }
+        // Attach click handler to the DT
+        const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+        for (const annoteDlNode of annoteDls) {
+          annoteDlNode.addEventListener('click', (event) => {
+            const clickedEl = event.target;
+            if (clickedEl !== selectedAnnoteEl) {
+              unselectCodeLines();
+              const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+              if (activeEl) {
+                activeEl.classList.remove('code-annotation-active');
+              }
+              selectCodeLines(clickedEl);
+              clickedEl.classList.add('code-annotation-active');
+            } else {
+              // Unselect the line
+              unselectCodeLines();
+              clickedEl.classList.remove('code-annotation-active');
+            }
+          });
+        }
+    const findCites = (el) => {
+      const parentEl = el.parentElement;
+      if (parentEl) {
+        const cites = parentEl.dataset.cites;
+        if (cites) {
+          return {
+            el,
+            cites: cites.split(' ')
+          };
+        } else {
+          return findCites(el.parentElement)
+        }
+      } else {
+        return undefined;
+      }
+    };
+    var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+    for (var i=0; i<bibliorefs.length; i++) {
+      const ref = bibliorefs[i];
+      const citeInfo = findCites(ref);
+      if (citeInfo) {
+        tippyHover(citeInfo.el, function() {
+          var popup = window.document.createElement('div');
+          citeInfo.cites.forEach(function(cite) {
+            var citeDiv = window.document.createElement('div');
+            citeDiv.classList.add('hanging-indent');
+            citeDiv.classList.add('csl-entry');
+            var biblioDiv = window.document.getElementById('ref-' + cite);
+            if (biblioDiv) {
+              citeDiv.innerHTML = biblioDiv.innerHTML;
+            }
+            popup.appendChild(citeDiv);
+          });
+          return popup.innerHTML;
+        });
+      }
+    }
+  });
+  </script>
+</div> <!-- /content -->
+
+
+
+
+</body></html>

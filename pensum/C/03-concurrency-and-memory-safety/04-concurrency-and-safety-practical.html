@@ -1,0 +1,2555 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.10.18">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+
+<title>Concurrency and Safety - Practical – IDATT2202</title>
+<style>
+/* Default styles provided by pandoc.
+** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+*/
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: 1.5em;}
+div.column{flex: auto;}
+@media screen {
+div.columns{gap: min(4vw, 1.5em);}
+div.column{overflow-x: auto;}
+}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+/* CSS for syntax highlighting */
+html { -webkit-text-size-adjust: 100%; }
+pre > code.sourceCode { white-space: pre; position: relative; }
+pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+pre > code.sourceCode > span:empty { height: 1.2em; }
+.sourceCode { overflow: visible; }
+code.sourceCode > span { color: inherit; text-decoration: inherit; }
+div.sourceCode { margin: 1em 0; }
+pre.sourceCode { margin: 0; }
+@media screen {
+div.sourceCode { overflow: auto; }
+}
+@media print {
+pre > code.sourceCode { white-space: pre-wrap; }
+pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+}
+pre.numberSource code
+  { counter-reset: source-line 0; }
+pre.numberSource code > span
+  { position: relative; left: -4em; counter-increment: source-line; }
+pre.numberSource code > span > a:first-child::before
+  { content: counter(source-line);
+    position: relative; left: -1em; text-align: right; vertical-align: baseline;
+    border: none; display: inline-block;
+    -webkit-touch-callout: none; -webkit-user-select: none;
+    -khtml-user-select: none; -moz-user-select: none;
+    -ms-user-select: none; user-select: none;
+    padding: 0 4px; width: 4em;
+  }
+pre.numberSource { margin-left: 3em;  padding-left: 4px; }
+div.sourceCode
+  {   }
+@media screen {
+pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+}
+</style>
+
+
+<script src="../../../site_libs/quarto-nav/quarto-nav.js"></script>
+<script src="../../../site_libs/quarto-nav/headroom.min.js"></script>
+<script src="../../../site_libs/clipboard/clipboard.min.js"></script>
+<script src="../../../site_libs/quarto-search/autocomplete.umd.js"></script>
+<script src="../../../site_libs/quarto-search/fuse.min.js"></script>
+<script src="../../../site_libs/quarto-search/quarto-search.js"></script>
+<meta name="quarto:offset" content="../../../">
+<script src="../../../site_libs/quarto-html/quarto.js" type="module"></script>
+<script src="../../../site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="../../../site_libs/quarto-html/popper.min.js"></script>
+<script src="../../../site_libs/quarto-html/tippy.umd.min.js"></script>
+<script src="../../../site_libs/quarto-html/anchor.min.js"></script>
+<link href="../../../site_libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="../../../site_libs/quarto-html/quarto-syntax-highlighting-dark-b85bc7c33db8c58e0ec93c3465666fed.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<script src="../../../site_libs/bootstrap/bootstrap.min.js"></script>
+<link href="../../../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="../../../site_libs/bootstrap/bootstrap-70e62c07278502d365a9c96796cc0f84.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="dark">
+<script id="quarto-search-options" type="application/json">{
+  "location": "sidebar",
+  "copy-button": false,
+  "collapse-after": 1,
+  "panel-placement": "start",
+  "type": "overlay",
+  "limit": 15,
+  "keyboard-shortcut": [
+    "/"
+  ],
+  "show-item-context": "tree",
+  "language": {
+    "search-no-results-text": "No results",
+    "search-matching-documents-text": "matching documents",
+    "search-copy-link-title": "Copy link to search",
+    "search-hide-matches-text": "Hide additional matches",
+    "search-more-match-text": "more match in this document",
+    "search-more-matches-text": "more matches in this document",
+    "search-clear-button-title": "Clear",
+    "search-text-placeholder": "Search notes...",
+    "search-detached-cancel-button-title": "Cancel",
+    "search-submit-button-title": "Submit",
+    "search-label": "Search"
+  }
+}</script>
+<script>
+// Restore the local preference before layout; the control joins the existing search bar.
+(() => {
+  const root = document.documentElement;
+  const storageKey = "idatt2202.focus-mode";
+  try {
+    root.classList.toggle("focus-mode", localStorage.getItem(storageKey) === "on");
+  } catch (_) { /* Reading still works when storage is unavailable. */ }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    const desktop = document.querySelector(".quarto-title-breadcrumbs");
+    const mobile = document.querySelector(".quarto-secondary-nav .quarto-page-breadcrumbs");
+    if (!desktop || !mobile || !document.getElementById("quarto-search")) {
+      root.classList.remove("focus-mode");
+      return;
+    }
+
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "focus-mode-toggle";
+    const icon = document.createElement("i");
+    icon.setAttribute("aria-hidden", "true");
+    button.append(icon);
+    const desktopQuery = window.matchMedia("(min-width: 992px)");
+
+    function updateButton() {
+      const active = root.classList.contains("focus-mode");
+      const label = active ? "Exit focus mode" : "Focus mode";
+      button.setAttribute("aria-pressed", String(active));
+      button.setAttribute("aria-label", label);
+      button.title = label;
+      icon.className = active ? "bi bi-fullscreen-exit" : "bi bi-fullscreen";
+    }
+
+    function placeButton() {
+      (desktopQuery.matches ? desktop : mobile).append(button);
+    }
+
+    function setFocus(active) {
+      // Keep the text nearest the upper reading area at the same viewport position.
+      const main = document.querySelector("main.content");
+      const anchor = main && [...main.querySelectorAll("p, li, pre, table, h2, h3, h4")]
+        .find(el => {
+          const rect = el.getBoundingClientRect();
+          return rect.bottom > 120 && rect.top < window.innerHeight && rect.height > 0;
+        });
+      const before = anchor?.getBoundingClientRect().top;
+      root.classList.toggle("focus-mode", active);
+      updateButton();
+      if (anchor && before !== undefined) {
+        window.scrollBy({ top: anchor.getBoundingClientRect().top - before, behavior: "instant" });
+      }
+      try { localStorage.setItem(storageKey, active ? "on" : "off"); } catch (_) {}
+      window.dispatchEvent(new Event("resize"));
+    }
+
+    button.addEventListener("click", () => setFocus(!root.classList.contains("focus-mode")));
+    document.addEventListener("keydown", event => {
+      if (event.key !== "Escape" || event.defaultPrevented || !root.classList.contains("focus-mode")) return;
+      const target = event.target;
+      if (target instanceof Element && target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='dialog'], [role='menu'], [aria-expanded='true']")) return;
+      if (document.querySelector("body.aa-Detached, .modal.show, dialog[open], [role='dialog'][aria-modal='true'], :popover-open")) return;
+      setFocus(false);
+    });
+    placeButton();
+    updateButton();
+    desktopQuery.addEventListener("change", placeButton);
+  });
+})();
+</script>
+
+
+<link rel="stylesheet" href="../../../notebook.css">
+<link rel="stylesheet" href="../../../active-recall/active-recall.css">
+</head>
+
+<body class="nav-sidebar docked quarto-light">
+
+<div id="quarto-search-results"></div>
+  <header id="quarto-header" class="headroom fixed-top">
+  <nav class="quarto-secondary-nav">
+    <div class="container-fluid d-flex">
+      <button type="button" class="quarto-btn-toggle btn" data-bs-toggle="collapse" role="button" data-bs-target=".quarto-sidebar-collapse-item" aria-controls="quarto-sidebar" aria-expanded="false" aria-label="Toggle sidebar navigation" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
+        <i class="bi bi-layout-text-sidebar-reverse"></i>
+      </button>
+        <nav class="quarto-page-breadcrumbs" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item">C Programming</li><li class="breadcrumb-item"><a href="../../../pensum/C/03-concurrency-and-memory-safety/01-posix-threads.html">Concurrency &amp; Safety</a></li><li class="breadcrumb-item"><a href="../../../pensum/C/03-concurrency-and-memory-safety/04-concurrency-and-safety-practical.html">Concurrency and Safety - Practical</a></li></ol></nav>
+        <a class="flex-grow-1" role="navigation" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item" aria-controls="quarto-sidebar" aria-expanded="false" aria-label="Toggle sidebar navigation" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">      
+        </a>
+      <button type="button" class="btn quarto-search-button" aria-label="Search" onclick="window.quartoOpenSearch();">
+        <i class="bi bi-search"></i>
+      </button>
+    </div>
+  </nav>
+</header>
+<!-- content -->
+<div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article">
+<!-- sidebar -->
+  <nav id="quarto-sidebar" class="sidebar collapse collapse-horizontal quarto-sidebar-collapse-item sidebar-navigation docked overflow-auto">
+    <div class="pt-lg-2 mt-2 text-left sidebar-header">
+    <div class="sidebar-title mb-0 py-0">
+      <a href="../../../">IDATT2202</a> 
+    </div>
+      </div>
+        <div class="mt-2 flex-shrink-0 align-items-center">
+        <div class="sidebar-search">
+        <div id="quarto-search" class="" title="Search"></div>
+        </div>
+        </div>
+    <div class="sidebar-menu-container"> 
+    <ul class="list-unstyled mt-1">
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-1" role="navigation" aria-expanded="true">
+ <span class="menu-text">Background</span></a>
+          <a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-1" role="navigation" aria-expanded="true" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-1" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-2" role="navigation" aria-expanded="false">
+ <span class="menu-text">Hardware</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-2" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-2" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/00-computer-basics/00-overview.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Introduksjon</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/00-computer-basics/01-ram.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">RAM</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/00-computer-basics/02-cpu-alu.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">ALU</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/00-computer-basics/03-cpu-cu.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Control Unit</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/00-computer-basics/04-cpu-cache.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Cache</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/00-computer-basics/05-cpu-registers.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Registers</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/00-computer-basics/06-instruction-cycle.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Instruction Cycle</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-3" role="navigation" aria-expanded="false">
+ <span class="menu-text">Linux</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-3" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-3" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/03-linux-unix/00-linux-cli.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Linux CLI</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/03-linux-unix/01-filesystem-cli.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Filesystem CLI</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/03-linux-unix/02-process-tools.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Process Tools</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/03-linux-unix/03-permissions.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Permissions</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/03-linux-unix/04-redirection-pipes.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Redirection and Pipes</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/03-linux-unix/05-compiling-debugging.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Compiling and Debugging</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-4" role="navigation" aria-expanded="true">
+ <span class="menu-text">C Programming</span></a>
+          <a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-4" role="navigation" aria-expanded="true" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-4" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-5" role="navigation" aria-expanded="false">
+ <span class="menu-text">Fundamentals</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-5" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-5" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/01-introduction-to-c.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Introduction to C</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/02-data-types-and-operators.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Data Types and Operators</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/03-control-flow-and-functions.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Control Flow and Functions</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/04-arrays-and-strings.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Arrays and Strings</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/05-pointers.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Pointers</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/06-memory-management.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Memory Management</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/07-structs-and-function-pointers.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Structs and Function Pointers</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/08-standard-io.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Standard I/O</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/09-command-line-arguments.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Command-Line Arguments</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/10-c-fundamentals-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">C Fundamentals - Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-6" role="navigation" aria-expanded="false">
+ <span class="menu-text">System Programming</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-6" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-6" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/01-libc-and-system-calls.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">libc and System Calls</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/02-file-io.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File I/O</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/03-process-management.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Process Management</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/04-pipes-and-redirection.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Pipes and Redirection</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/05-implementing-a-shell.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Implementing a Shell</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/06-signals.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Signals</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/07-memory-mapping.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Memory Mapping</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/08-system-programming-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">System Programming - Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-7" role="navigation" aria-expanded="true">
+ <span class="menu-text">Concurrency &amp; Safety</span></a>
+          <a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-7" role="navigation" aria-expanded="true" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-7" class="collapse list-unstyled sidebar-section depth2 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/03-concurrency-and-memory-safety/01-posix-threads.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">POSIX Threads</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/03-concurrency-and-memory-safety/02-thread-synchronization.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Thread Synchronization</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/03-concurrency-and-memory-safety/03-memory-safety.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Memory Safety</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/03-concurrency-and-memory-safety/04-concurrency-and-safety-practical.html" class="sidebar-item-text sidebar-link active">
+ <span class="menu-text">Concurrency and Safety - Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-8" role="navigation" aria-expanded="true">
+ <span class="menu-text">Operating Systems</span></a>
+          <a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-8" role="navigation" aria-expanded="true" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-8" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-9" role="navigation" aria-expanded="false">
+ <span class="menu-text">Introduction</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-9" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-9" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/01-introduction/1.1-what-is-an-operating-system.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">What Is an Operating System?</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/01-introduction/1.2-operating-system-evaluation.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Operating System Evaluation</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/01-introduction/1.3-operating-system-past-present-and-future.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Operating Systems: Past, Present, and Future</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-10" role="navigation" aria-expanded="false">
+ <span class="menu-text">Kernel Abstraction</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-10" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-10" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/01-process-abstraction.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">The Process Abstraction</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/02-process.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Process</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/03-dual-mode-operation.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Dual-Mode Operation</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/04-mode-transfers.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Types of Mode Transfer</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/05-safe-mode-transfer.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Safe Mode Transfer</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/06-secure-system-calls.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Secure System Calls</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/07-starting-a-new-processes.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Starting a New Process</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/08-upcalls.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Upcalls</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/09-booting-the-kernel.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Booting the Kernel</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/10-virtual-machines.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Virtual Machines</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/11-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Kernel Abstraction — Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-11" role="navigation" aria-expanded="false">
+ <span class="menu-text">Programming Interface</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-11" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-11" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/03-programming-interface/00-programming-interface.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">The Programming Interface</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/03-programming-interface/01-process-managment.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Process Management</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/03-programming-interface/02-input-output.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Input / Output</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/03-programming-interface/03-implementing-a-shell.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Implementing a Shell</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/03-programming-interface/04-interprocess-communication.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Interprocess Communication</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/03-programming-interface/05-operating-system-structure.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Operating System Structure</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/03-programming-interface/06-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">The Programming Interface - Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-12" role="navigation" aria-expanded="false">
+ <span class="menu-text">Concurrency &amp; Threads</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-12" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-12" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/00-concurrency-and-threads.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Concurrency and Threads</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/01-thread-use-cases.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Thread Use Cases</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/02-thread-abstraction.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Thread Abstraction</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/03-simple-thread-api.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Simple Thread API</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/04-thread-data-structures.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Thread Data Structures</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/05-thread-life-cycle.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Thread Life Cycle</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/06-implementing-multithreaded-processes.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Implementing Multi-Threaded Processes</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/07-concurrency-and-threads-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Concurrency and Threads — Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-13" role="navigation" aria-expanded="false">
+ <span class="menu-text">Address Translation</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-13" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-13" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/01-address-translation-concept.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Address Translation Concept</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/02-base-and-bounds.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Base and Bounds</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/03-segmentation.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Segmentation</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/04-paging.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Paging</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/05-multi-level-translation.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Multi-Level Translation</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/06-efficient-address-translation.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Efficient Address Translation</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/07-software-protection.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Software Protection</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/08-address-translation-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Address Translation — Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-14" role="navigation" aria-expanded="false">
+ <span class="menu-text">Caching</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-14" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-14" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/01-cache-concept.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Cache Concept</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/02-memory-hierarchy.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Memory Hierarchy</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/03-when-caches-work-and-when-they-dont.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">When Caches Work and When They Do Not</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/04-memory-cache-lookup.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Memory Cache Lookup</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/05-replacement-policies.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Replacement Policies</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/06-memory-mapped-files.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Memory-Mapped Files</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/07-virtual-memory.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Virtual Memory</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/08-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Caching and Virtual Memory — Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-15" role="navigation" aria-expanded="false">
+ <span class="menu-text">Synchronization</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-15" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-15" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/01-synchronization-challenges.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Synchronization Challenges</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/02-shared-objects.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Shared Objects</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/03-locks-mutual-exclusion.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Locks: Mutual Exclusion</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/04-condition-variables.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Condition Variables</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/05-designing-shared-objects.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Designing and Implementing Shared Objects</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/06-synchronization-case-studies.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Synchronization Case Studies</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/07-implementing-synchronization.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Implementing Synchronization</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/08-semaphores.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Semaphores</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/09-synchronization-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Synchronization Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-16" role="navigation" aria-expanded="false">
+ <span class="menu-text">Deadlocks</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-16" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-16" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/01-multiprocessor-lock-performance.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Multiprocessor Lock Performance</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/02-lock-design-patterns.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Lock Design Patterns</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/03-mcs-locks.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">MCS Locks</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/04-read-copy-update.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Read-Copy-Update (RCU)</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/05-deadlock-fundamentals.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Deadlock Fundamentals</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/06-deadlock-prevention.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Deadlock Prevention</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/07-bankers-algorithm.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Deadlock Avoidance and Banker’s Algorithm</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/08-deadlock-detection-and-recovery.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Deadlock Detection and Recovery</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/09-advanced-sync-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Advanced Synchronization Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-17" role="navigation" aria-expanded="false">
+ <span class="menu-text">Scheduling</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-17" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-17" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/01-scheduling-fundamentals.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Scheduling Fundamentals</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/02-fifo-and-sjf.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">FIFO and Shortest Job First</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/03-round-robin.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Round Robin Scheduling</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/04-max-min-fairness.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Max-Min Fairness</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/05-multilevel-feedback-queue.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Multi-Level Feedback Queue</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/06-multiprocessor-affinity-scheduling.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Multiprocessor Affinity Scheduling</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/07-parallel-application-scheduling.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Scheduling Parallel Applications</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/08-scheduling-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Scheduling Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-18" role="navigation" aria-expanded="false">
+ <span class="menu-text">File Systems</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-18" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-18" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/01-persistent-storage-fundamentals.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Persistent Storage Fundamentals</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/02-file-system-abstraction.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File System Abstraction</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/03-file-system-api.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File System API</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/04-file-system-layers-and-caching.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File System Layers and Caching</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/05-device-io-mechanisms.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Device I/O Mechanisms</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/06-magnetic-disks-and-scheduling.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Magnetic Disks and Scheduling</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/07-flash-storage-and-ssds.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Flash Storage and SSDs</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/08-file-system-implementation.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File System Implementation</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/09-directory-implementation.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Directory Implementation</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/10-fat-file-system.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">FAT File System</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/11-ffs-inodes-and-locality.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">FFS: Inodes and Locality</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/12-ntfs-extents-and-mft.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">NTFS: Extents and Master File Table</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/13-copy-on-write-file-systems.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Copy-on-Write File Systems</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/14-file-and-directory-access.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File and Directory Access</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/15-file-system-design-comparison.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File System Design Comparison</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/16-storage-and-io-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Storage and I/O Practical</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/17-file-system-layout-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File System Layout Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+      </ul>
+  </li>
+    </ul>
+    </div>
+</nav>
+<div id="quarto-sidebar-glass" class="quarto-sidebar-collapse-item" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item"></div>
+<!-- margin-sidebar -->
+    <div id="quarto-margin-sidebar" class="sidebar margin-sidebar">
+        <nav id="TOC" role="doc-toc" class="toc-active">
+    <h2 id="toc-title">On this page</h2>
+   
+  <ul>
+  <li><a href="#overview" id="toc-overview" class="nav-link active" data-scroll-target="#overview">Overview</a>
+  <ul class="collapse">
+  <li><a href="#working-environment" id="toc-working-environment" class="nav-link" data-scroll-target="#working-environment">Working Environment</a></li>
+  <li><a href="#general-requirements" id="toc-general-requirements" class="nav-link" data-scroll-target="#general-requirements">General Requirements</a></li>
+  </ul></li>
+  <li><a href="#part-1---posix-threads" id="toc-part-1---posix-threads" class="nav-link" data-scroll-target="#part-1---posix-threads">Part 1 - POSIX Threads</a>
+  <ul class="collapse">
+  <li><a href="#exercise-01---your-first-thread" id="toc-exercise-01---your-first-thread" class="nav-link" data-scroll-target="#exercise-01---your-first-thread">Exercise 01 - Your First Thread</a></li>
+  <li><a href="#exercise-02---creation-order-and-join-order" id="toc-exercise-02---creation-order-and-join-order" class="nav-link" data-scroll-target="#exercise-02---creation-order-and-join-order">Exercise 02 - Creation Order and Join Order</a></li>
+  <li><a href="#exercise-03---passing-a-loop-variable" id="toc-exercise-03---passing-a-loop-variable" class="nav-link" data-scroll-target="#exercise-03---passing-a-loop-variable">Exercise 03 - Passing a Loop Variable</a></li>
+  <li><a href="#exercise-04---structs-as-thread-arguments" id="toc-exercise-04---structs-as-thread-arguments" class="nav-link" data-scroll-target="#exercise-04---structs-as-thread-arguments">Exercise 04 - Structs as Thread Arguments</a></li>
+  <li><a href="#exercise-05---returning-heap-allocated-results" id="toc-exercise-05---returning-heap-allocated-results" class="nav-link" data-scroll-target="#exercise-05---returning-heap-allocated-results">Exercise 05 - Returning Heap-Allocated Results</a></li>
+  <li><a href="#exercise-06---process-memory-vs-thread-memory" id="toc-exercise-06---process-memory-vs-thread-memory" class="nav-link" data-scroll-target="#exercise-06---process-memory-vs-thread-memory">Exercise 06 - Process Memory vs Thread Memory</a></li>
+  <li><a href="#exercise-07---parallel-reduction" id="toc-exercise-07---parallel-reduction" class="nav-link" data-scroll-target="#exercise-07---parallel-reduction">Exercise 07 - Parallel Reduction</a></li>
+  </ul></li>
+  <li><a href="#part-2---mutexes-and-critical-sections" id="toc-part-2---mutexes-and-critical-sections" class="nav-link" data-scroll-target="#part-2---mutexes-and-critical-sections">Part 2 - Mutexes and Critical Sections</a>
+  <ul class="collapse">
+  <li><a href="#exercise-08---identifying-a-critical-section" id="toc-exercise-08---identifying-a-critical-section" class="nav-link" data-scroll-target="#exercise-08---identifying-a-critical-section">Exercise 08 - Identifying a Critical Section</a></li>
+  <li><a href="#exercise-09---mutex-lifecycle" id="toc-exercise-09---mutex-lifecycle" class="nav-link" data-scroll-target="#exercise-09---mutex-lifecycle">Exercise 09 - Mutex Lifecycle</a></li>
+  <li><a href="#exercise-10---balance-with-two-workers" id="toc-exercise-10---balance-with-two-workers" class="nav-link" data-scroll-target="#exercise-10---balance-with-two-workers">Exercise 10 - Balance with Two Workers</a></li>
+  <li><a href="#exercise-11---protecting-an-invariant" id="toc-exercise-11---protecting-an-invariant" class="nav-link" data-scroll-target="#exercise-11---protecting-an-invariant">Exercise 11 - Protecting an Invariant</a></li>
+  <li><a href="#exercise-12---lock-scope-and-performance" id="toc-exercise-12---lock-scope-and-performance" class="nav-link" data-scroll-target="#exercise-12---lock-scope-and-performance">Exercise 12 - Lock Scope and Performance</a></li>
+  <li><a href="#exercise-13---reviewing-lock-ownership" id="toc-exercise-13---reviewing-lock-ownership" class="nav-link" data-scroll-target="#exercise-13---reviewing-lock-ownership">Exercise 13 - Reviewing Lock Ownership</a></li>
+  </ul></li>
+  <li><a href="#part-3---condition-variables-and-semaphores" id="toc-part-3---condition-variables-and-semaphores" class="nav-link" data-scroll-target="#part-3---condition-variables-and-semaphores">Part 3 - Condition Variables and Semaphores</a>
+  <ul class="collapse">
+  <li><a href="#exercise-14---wait-for-a-predicate" id="toc-exercise-14---wait-for-a-predicate" class="nav-link" data-scroll-target="#exercise-14---wait-for-a-predicate">Exercise 14 - Wait for a Predicate</a></li>
+  <li><a href="#exercise-15---waiting-with-if-vs-while" id="toc-exercise-15---waiting-with-if-vs-while" class="nav-link" data-scroll-target="#exercise-15---waiting-with-if-vs-while">Exercise 15 - Waiting with if vs while</a></li>
+  <li><a href="#exercise-16---broadcast-to-multiple-waiters" id="toc-exercise-16---broadcast-to-multiple-waiters" class="nav-link" data-scroll-target="#exercise-16---broadcast-to-multiple-waiters">Exercise 16 - Broadcast to Multiple Waiters</a></li>
+  <li><a href="#exercise-17---semaphore-as-a-resource-counter" id="toc-exercise-17---semaphore-as-a-resource-counter" class="nav-link" data-scroll-target="#exercise-17---semaphore-as-a-resource-counter">Exercise 17 - Semaphore as a Resource Counter</a></li>
+  <li><a href="#exercise-18---ordered-events-with-semaphores" id="toc-exercise-18---ordered-events-with-semaphores" class="nav-link" data-scroll-target="#exercise-18---ordered-events-with-semaphores">Exercise 18 - Ordered Events with Semaphores</a></li>
+  <li><a href="#exercise-19---semaphore-vs-condition-variable" id="toc-exercise-19---semaphore-vs-condition-variable" class="nav-link" data-scroll-target="#exercise-19---semaphore-vs-condition-variable">Exercise 19 - Semaphore vs Condition Variable</a></li>
+  <li><a href="#exercise-20---bounded-buffer-with-condition-variables" id="toc-exercise-20---bounded-buffer-with-condition-variables" class="nav-link" data-scroll-target="#exercise-20---bounded-buffer-with-condition-variables">Exercise 20 - Bounded Buffer with Condition Variables</a></li>
+  <li><a href="#exercise-21---bounded-buffer-with-semaphores" id="toc-exercise-21---bounded-buffer-with-semaphores" class="nav-link" data-scroll-target="#exercise-21---bounded-buffer-with-semaphores">Exercise 21 - Bounded Buffer with Semaphores</a></li>
+  </ul></li>
+  <li><a href="#part-4---deadlocks-and-liveness" id="toc-part-4---deadlocks-and-liveness" class="nav-link" data-scroll-target="#part-4---deadlocks-and-liveness">Part 4 - Deadlocks and Liveness</a>
+  <ul class="collapse">
+  <li><a href="#exercise-22---acquiring-the-same-mutex-twice" id="toc-exercise-22---acquiring-the-same-mutex-twice" class="nav-link" data-scroll-target="#exercise-22---acquiring-the-same-mutex-twice">Exercise 22 - Acquiring the Same Mutex Twice</a></li>
+  <li><a href="#exercise-23---circular-wait" id="toc-exercise-23---circular-wait" class="nav-link" data-scroll-target="#exercise-23---circular-wait">Exercise 23 - Circular Wait</a></li>
+  <li><a href="#exercise-24---waiting-while-holding-a-lock" id="toc-exercise-24---waiting-while-holding-a-lock" class="nav-link" data-scroll-target="#exercise-24---waiting-while-holding-a-lock">Exercise 24 - Waiting While Holding a Lock</a></li>
+  <li><a href="#exercise-25---safety-liveness-and-lock-contention" id="toc-exercise-25---safety-liveness-and-lock-contention" class="nav-link" data-scroll-target="#exercise-25---safety-liveness-and-lock-contention">Exercise 25 - Safety, Liveness and Lock Contention</a></li>
+  </ul></li>
+  <li><a href="#part-5---memory-safety" id="toc-part-5---memory-safety" class="nav-link" data-scroll-target="#part-5---memory-safety">Part 5 - Memory Safety</a>
+  <ul class="collapse">
+  <li><a href="#exercise-26---unsafe-input-on-the-stack" id="toc-exercise-26---unsafe-input-on-the-stack" class="nav-link" data-scroll-target="#exercise-26---unsafe-input-on-the-stack">Exercise 26 - Unsafe Input on the Stack</a></li>
+  <li><a href="#exercise-27---string-copy-and-truncation" id="toc-exercise-27---string-copy-and-truncation" class="nav-link" data-scroll-target="#exercise-27---string-copy-and-truncation">Exercise 27 - String Copy and Truncation</a></li>
+  <li><a href="#exercise-28---byte-buffers-are-not-strings" id="toc-exercise-28---byte-buffers-are-not-strings" class="nav-link" data-scroll-target="#exercise-28---byte-buffers-are-not-strings">Exercise 28 - Byte Buffers Are Not Strings</a></li>
+  <li><a href="#exercise-29---untrusted-format-strings" id="toc-exercise-29---untrusted-format-strings" class="nav-link" data-scroll-target="#exercise-29---untrusted-format-strings">Exercise 29 - Untrusted Format Strings</a></li>
+  <li><a href="#exercise-30---checked-dynamic-allocation" id="toc-exercise-30---checked-dynamic-allocation" class="nav-link" data-scroll-target="#exercise-30---checked-dynamic-allocation">Exercise 30 - Checked Dynamic Allocation</a></li>
+  <li><a href="#exercise-31---object-lifetime-and-ownership-review" id="toc-exercise-31---object-lifetime-and-ownership-review" class="nav-link" data-scroll-target="#exercise-31---object-lifetime-and-ownership-review">Exercise 31 - Object Lifetime and Ownership Review</a></li>
+  <li><a href="#exercise-32---memory-protection-and-mitigations" id="toc-exercise-32---memory-protection-and-mitigations" class="nav-link" data-scroll-target="#exercise-32---memory-protection-and-mitigations">Exercise 32 - Memory Protection and Mitigations</a></li>
+  </ul></li>
+  <li><a href="#part-6---integrated-exam-practice" id="toc-part-6---integrated-exam-practice" class="nav-link" data-scroll-target="#part-6---integrated-exam-practice">Part 6 - Integrated Exam Practice</a>
+  <ul class="collapse">
+  <li><a href="#exercise-33---thread-return-value-h2023" id="toc-exercise-33---thread-return-value-h2023" class="nav-link" data-scroll-target="#exercise-33---thread-return-value-h2023">Exercise 33 - Thread Return Value: H2023</a></li>
+  <li><a href="#exercise-34---minimum-critical-section-h2023" id="toc-exercise-34---minimum-critical-section-h2023" class="nav-link" data-scroll-target="#exercise-34---minimum-critical-section-h2023">Exercise 34 - Minimum Critical Section: H2023</a></li>
+  <li><a href="#exercise-35---complete-the-thread-program-h2024" id="toc-exercise-35---complete-the-thread-program-h2024" class="nav-link" data-scroll-target="#exercise-35---complete-the-thread-program-h2024">Exercise 35 - Complete the Thread Program: H2024</a></li>
+  <li><a href="#exercise-36---analyze-synchronized-output-h2025" id="toc-exercise-36---analyze-synchronized-output-h2025" class="nav-link" data-scroll-target="#exercise-36---analyze-synchronized-output-h2025">Exercise 36 - Analyze Synchronized Output: H2025</a></li>
+  <li><a href="#exercise-37---stack-and-heap-buffer-overflow-h2023" id="toc-exercise-37---stack-and-heap-buffer-overflow-h2023" class="nav-link" data-scroll-target="#exercise-37---stack-and-heap-buffer-overflow-h2023">Exercise 37 - Stack and Heap Buffer Overflow: H2023</a></li>
+  <li><a href="#exercise-38---final-programming-assignment-concurrent-file-statistics" id="toc-exercise-38---final-programming-assignment-concurrent-file-statistics" class="nav-link" data-scroll-target="#exercise-38---final-programming-assignment-concurrent-file-statistics">Exercise 38 - Final Programming Assignment: Concurrent File Statistics</a></li>
+  </ul></li>
+  <li><a href="#sources-and-scope" id="toc-sources-and-scope" class="nav-link" data-scroll-target="#sources-and-scope">Sources and Scope</a></li>
+  </ul>
+</nav>
+    </div>
+<!-- main -->
+<main class="content" id="quarto-document-content">
+
+<header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item">C Programming</li><li class="breadcrumb-item"><a href="../../../pensum/C/03-concurrency-and-memory-safety/01-posix-threads.html">Concurrency &amp; Safety</a></li><li class="breadcrumb-item"><a href="../../../pensum/C/03-concurrency-and-memory-safety/04-concurrency-and-safety-practical.html">Concurrency and Safety - Practical</a></li></ol></nav>
+<div class="quarto-title">
+<h1 class="title">Concurrency and Safety - Practical</h1>
+</div>
+
+
+
+<div class="quarto-title-meta">
+
+    
+  
+    
+  </div>
+  
+
+
+</header>
+
+
+<section id="overview" class="level2">
+<h2 class="anchored" data-anchor-id="overview">Overview</h2>
+<p>Dette heftet samler praktiske oppgaver fra POSIX Threads, Thread Synchronization og Memory Safety. Målet er å kunne lese, analysere og skrive C-kode som bruker flere threads, beskytter shared state og håndterer memory på en sikker måte. De siste oppgavene er direkte knyttet til tidligere eksamener eller kombinerer mekanismer fra hele C-guiden.</p>
+<p>Alle besvarelser skrives i <strong>egne <code>.c</code>-filer</strong> i <code>concurrency-and-safety-exercises/</code>. Oppgaven oppgir filnavnet du skal bruke. Ved kodeanalyse skriver du først prediksjon og begrunnelse som C-comments i filen, før du eventuelt kjører en korrekt versjon av programmet. Ved rene teorioppgaver holder det med comments og en tom <code>main()</code> som returnerer 0. Hver fil skal kunne kompileres separat. Ingen fasit eller ferdige løsningsfiler følger med.</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Markering</th>
+<th>Betydning</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Original</td>
+<td>De opprinnelige faglige kravene er beholdt, med tilpasset leveranseformat.</td>
+</tr>
+<tr class="even">
+<td>Modified</td>
+<td>En kildeoppgave er bearbeidet, rekonstruert eller utvidet.</td>
+</tr>
+<tr class="odd">
+<td>New</td>
+<td>Egenprodusert oppgave basert på de foregående kapitlene.</td>
+</tr>
+</tbody>
+</table>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Level</th>
+<th>Betydning</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Basic</td>
+<td>Avgrenset oppgave om en sentral mekanisme.</td>
+</tr>
+<tr class="even">
+<td>Intermediate</td>
+<td>Krever analyse, flere funksjoner eller sammensatt synchronization.</td>
+</tr>
+<tr class="odd">
+<td>Challenge</td>
+<td>Større anvendelse eller supplerende C/POSIX-kunnskap, utover det som er dokumentert som et selvstendig eksamenskrav.</td>
+</tr>
+</tbody>
+</table>
+<section id="working-environment" class="level3">
+<h3 class="anchored" data-anchor-id="working-environment">Working Environment</h3>
+<p>Bruk Linux og GCC. Lag arbeidsmappen ved siden av notatene:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="fu">mkdir</span> <span class="at">-p</span> concurrency-and-safety-exercises</span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="bu">cd</span> concurrency-and-safety-exercises</span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="fu">gcc</span> <span class="at">-std</span><span class="op">=</span>c11 <span class="at">-D_POSIX_C_SOURCE</span><span class="op">=</span>200809L <span class="at">-Wall</span> <span class="at">-Wextra</span> <span class="at">-pedantic</span> <span class="at">-g</span> <span class="at">-pthread</span> 01-first-thread.c <span class="at">-o</span> 01-first-thread</span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a><span class="ex">./01-first-thread</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Bruk samme compiler options for de øvrige oppgavene, med riktig filnavn. Prøv også <code>-O2</code> på ferdige programmer. <code>-pthread</code> brukes både ved compilation og linking. Hvis du trenger dokumentasjon, kan du bruke for eksempel <code>man 3 pthread_create</code>, <code>man 3 pthread_join</code>, <code>man 3 pthread_mutex_lock</code>, <code>man 3 pthread_cond_wait</code>, <code>man 3 sem_wait</code> og <code>man 3 fgets</code>.</p>
+<p>Ved debugging kan du kompilere en korrekt eller reparert løsning med sanitizers (dersom GCC-miljøet støtter det):</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="fu">gcc</span> <span class="at">-std</span><span class="op">=</span>c11 <span class="at">-D_POSIX_C_SOURCE</span><span class="op">=</span>200809L <span class="at">-Wall</span> <span class="at">-Wextra</span> <span class="at">-g</span> <span class="at">-O1</span> <span class="at">-pthread</span> <span class="at">-fsanitize</span><span class="op">=</span>address,undefined <span class="at">-fno-omit-frame-pointer</span> 01-first-thread.c <span class="at">-o</span> check-memory</span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="ex">./check-memory</span></span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a><span class="fu">gcc</span> <span class="at">-std</span><span class="op">=</span>c11 <span class="at">-D_POSIX_C_SOURCE</span><span class="op">=</span>200809L <span class="at">-Wall</span> <span class="at">-Wextra</span> <span class="at">-g</span> <span class="at">-O1</span> <span class="at">-pthread</span> <span class="at">-fsanitize</span><span class="op">=</span>thread 01-first-thread.c <span class="at">-o</span> check-threads</span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a><span class="ex">./check-threads</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Dette er separate builds. ThreadSanitizer kombineres ikke med AddressSanitizer. Manglende støtte for sanitizers eller <code>strace</code> er ikke til hinder for å løse heftet. En test uten feil er ikke et bevis på at et concurrent program alltid er korrekt.</p>
+</section>
+<section id="general-requirements" class="level3">
+<h3 class="anchored" data-anchor-id="general-requirements">General Requirements</h3>
+<ul>
+<li>Bruk <code>pthread_t</code> som thread handle. Kontroller returverdier; pthread-funksjonene returnerer normalt et error number direkte, mens <code>sem_wait()</code> og andre semaphore-funksjoner bruker <code>-1</code> og <code>errno</code> ved feil. Bruk riktig konvensjon.</li>
+<li>Opprett og join threads på en måte som holder alle argumenter og resultater gyldige så lenge de brukes. Frigjør heap memory, og destroy synchronization objects først når ingen thread bruker dem lenger.</li>
+<li>På feil ved thread creation skal allerede startede threads håndteres før ressurser de bruker frigjøres. For en selvstendig, kort demonstrasjon er kontrollert avslutning av hele prosessen ved uventet API-feil også akseptabelt. Ikke fortsett med uinitialiserte handles.</li>
+<li>Bruk ikke <code>sleep()</code> eller <code>usleep()</code> som erstatning for synchronization. Ingen oppgave krever en bestemt scheduling order med mindre den er eksplisitt gitt som analyseantakelse.</li>
+<li>Kode merket <strong>Analysis only</strong> inneholder bevisste feil eller er ufullstendig. Ikke kjør den som en korrekt løsning; analyser den først og kompiler bare den rettede versjonen der det etterspørres.</li>
+<li>Alle testene bruker egne lokale programmer og testfiler. Ingen oppgave krever å deaktivere memory protection, fremprovosere memory corruption, utnytte en sårbarhet eller endre globale systeminnstillinger.</li>
+<li>Output order kan variere mellom uavhengige threads. Test det som faktisk er et krav, som antall linjer, resultater, invariants og nødvendige ordering constraints.</li>
+</ul>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 30%">
+<col style="width: 40%">
+<col style="width: 30%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Part</th>
+<th style="text-align: right;">Exercises</th>
+<th>Main focus</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>1 - POSIX Threads</td>
+<td style="text-align: right;">01–07</td>
+<td>Create, join, arguments, return values, shared memory</td>
+</tr>
+<tr class="even">
+<td>2 - Mutexes and Critical Sections</td>
+<td style="text-align: right;">08–13</td>
+<td>Race conditions, locking, shared objects</td>
+</tr>
+<tr class="odd">
+<td>3 - Condition Variables and Semaphores</td>
+<td style="text-align: right;">14–21</td>
+<td>Predicates, ordering, producer-consumer</td>
+</tr>
+<tr class="even">
+<td>4 - Deadlocks and Liveness</td>
+<td style="text-align: right;">22–25</td>
+<td>Lock ordering, deadlock analysis, progress</td>
+</tr>
+<tr class="odd">
+<td>5 - Memory Safety</td>
+<td style="text-align: right;">26–32</td>
+<td>Bounds, input, ownership, allocation, mitigations</td>
+</tr>
+<tr class="even">
+<td>6 - Integrated Exam Practice</td>
+<td style="text-align: right;">33–38</td>
+<td>Original and modified exam tasks, final project</td>
+</tr>
+</tbody>
+</table>
+</section>
+</section>
+<section id="part-1---posix-threads" class="level2">
+<h2 class="anchored" data-anchor-id="part-1---posix-threads">Part 1 - POSIX Threads</h2>
+<section id="exercise-01---your-first-thread" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-01---your-first-thread">Exercise 01 - Your First Thread</h3>
+<p><em>Modified · Threading exercises §1.1 · Basic · File: <code>01-first-thread.c</code></em></p>
+<p>Write a C program that starts one thread. The thread prints <code>Hello from worker</code> and returns. The main thread waits for the worker to terminate and then prints <code>Main done</code>.</p>
+<pre class="text"><code>Hello from worker
+Main done</code></pre>
+<p>Bruk en start routine med korrekt signature. Forklar i en comment hva de fire argumentene til <code>pthread_create()</code> brukes til, og hvorfor <code>pthread_join()</code> mottar en thread handle i stedet for adressen til den. Forklar også hva som kan skje hvis du fjerner join-operasjonen og lar <code>main()</code> returnere direkte. Test den ferdige løsningen fem ganger. Dersom <code>strace</code> er tilgjengelig, observer thread creation med <code>strace -f -e trace=clone,clone3 ./01-first-thread</code>.</p>
+</section>
+<section id="exercise-02---creation-order-and-join-order" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-02---creation-order-and-join-order">Exercise 02 - Creation Order and Join Order</h3>
+<p><em>Modified · Threading exercises §§1.1.1–1.1.5, OBL2 §2 · Basic · File: <code>02-thread-order.c</code></em></p>
+<p>Create three threads with logical IDs 1, 2 and 3. Each worker prints <code>Hello from thread N</code>, where <code>N</code> is its own ID. Main creates all three before joining any of them. It prints <code>All threads done</code> after the three joins.</p>
+<p>Kjør programmet minst ti ganger. Noter hvilke rekkefølger du observerer, og hvilke rekkefølger du mener er mulige. Endre deretter join order slik at main joiner 3, 2 og 1. Dokumenter om dette endrer kravene til worker-output. Ikke legg inn tidsforsinkelser for å tvinge frem en bestemt rekkefølge.</p>
+</section>
+<section id="exercise-03---passing-a-loop-variable" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-03---passing-a-loop-variable">Exercise 03 - Passing a Loop Variable</h3>
+<p><em>New · Chapter 01, Passing Arguments to Threads · Intermediate · File: <code>03-loop-arguments.c</code></em></p>
+<p><strong>Analysis only:</strong> Consider the following fragment inside <code>main()</code>:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode c code-with-copy"><code class="sourceCode c"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a>pthread_t threads<span class="op">[</span><span class="dv">5</span><span class="op">];</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> <span class="dv">5</span><span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>    pthread_create<span class="op">(&amp;</span>threads<span class="op">[</span>i<span class="op">],</span> NULL<span class="op">,</span> worker<span class="op">,</span> <span class="op">&amp;</span>i<span class="op">);</span></span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> <span class="dv">5</span><span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>    pthread_join<span class="op">(</span>threads<span class="op">[</span>i<span class="op">],</span> NULL<span class="op">);</span></span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Assume <code>worker</code> dereferences its argument as an <code>int *</code> and prints the value. Identify all relevant problems with shared access and lifetime. Explain whether joining after the loop alone makes this safe.</p>
+<p>Rewrite the program so each worker receives a distinct logical ID from 0 to 4. The five IDs must each appear exactly once. Store the explanation of the original fragment as a comment in the corrected program. Test repeated runs and explain why your argument storage stays valid.</p>
+</section>
+<section id="exercise-04---structs-as-thread-arguments" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-04---structs-as-thread-arguments">Exercise 04 - Structs as Thread Arguments</h3>
+<p><em>New · Chapter 01, Passing Multiple Arguments with Structs; Lab 3, Threading a server program (design pattern) · Intermediate · File: <code>04-struct-arguments.c</code></em></p>
+<p>Write a program with three workers. Each worker receives its own <code>Task</code> struct containing a logical ID, a start value, an end value and a result field. The worker calculates the sum of all integers in its inclusive range and stores the result in its own struct. Use the ranges 1–10, 11–20 and 21–30.</p>
+<p>Main creates all workers, joins them, prints their individual results in ID order, and prints the combined result. No global writable result variable is allowed. No mutex is required for this task. Explain why the result fields may be read after successful joins, and what would change if main tried to read them while the workers were running. Use a sufficiently wide integer type for sums.</p>
+</section>
+<section id="exercise-05---returning-heap-allocated-results" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-05---returning-heap-allocated-results">Exercise 05 - Returning Heap-Allocated Results</h3>
+<p><em>Modified · OBL2 §2, H2023 Q11 (return-value pattern) · Intermediate · File: <code>05-thread-result.c</code></em></p>
+<p>Create a thread that receives an integer <code>n</code>, calculates its square for <code>0 &lt;= n &lt;= 1000</code>, allocates an integer result on the heap and returns a pointer to it. Main joins the worker, prints the result and releases the allocation. Accept <code>n</code> as a command-line argument and reject input outside the range or invalid numeric input.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="ex">./05-thread-result</span> 12</span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a><span class="ex">./05-thread-result</span> 0</span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a><span class="ex">./05-thread-result</span> 1000</span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a><span class="ex">./05-thread-result</span> <span class="at">-1</span></span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a><span class="ex">./05-thread-result</span> abc</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>The first run prints <code>144</code>; invalid input must produce an error and a non-zero exit status. Handle allocation failure without dereferencing <code>NULL</code>. In a comment explain why returning the address of a worker’s ordinary local variable is invalid, and why the address passed to the second parameter of <code>pthread_join()</code> must match its declared type. Do not use integer-to-pointer casts to transport the result.</p>
+</section>
+<section id="exercise-06---process-memory-vs-thread-memory" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-06---process-memory-vs-thread-memory">Exercise 06 - Process Memory vs Thread Memory</h3>
+<p><em>Modified · Threading exercises §2 · Intermediate · File: <code>06-fork-vs-thread.c</code></em></p>
+<p>Create a global integer initially set to 0. First create a child process with <code>fork()</code>. The child increments its copy, prints the value and exits. The parent waits and prints its value. Only after the child has been reaped, create one pthread that increments the same global variable once. Join the pthread and print the final value in main.</p>
+<p>Before running, write down the expected values and explain how address-space sharing differs between a process created with <code>fork()</code> and a pthread. Ensure that the child output is flushed before termination and that the parent does not duplicate earlier buffered output. Do not use simultaneous unprotected increments from multiple threads. Observe that the experiment only tests sharing, not synchronization of concurrent writes.</p>
+</section>
+<section id="exercise-07---parallel-reduction" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-07---parallel-reduction">Exercise 07 - Parallel Reduction</h3>
+<p><em>Modified · Threading exercises §1.2 · Challenge · File: <code>07-parallel-reduction.c</code></em></p>
+<p>Allocate an array of <code>n</code> integers, fill it with <code>i % 100</code> for indices <code>i = 0 ... n-1</code>, and calculate its sum in two ways: serially and with <code>k</code> pthreads. Take <code>n</code> and <code>k</code> from the command line with <code>1 &lt;= n &lt;= 1000000</code> and <code>1 &lt;= k &lt;= 32</code>. Divide all elements among the workers without overlap or omission, including when <code>n</code> is not divisible by <code>k</code> or when <code>k &gt; n</code>. Empty worker ranges are allowed.</p>
+<p>Each worker receives a range and stores a private partial result. Main combines the results only after joins. The serial and parallel sums must match. Use a suitable integer type for the sum, and release all allocated resources.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb6"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="ex">./07-parallel-reduction</span> 10 3</span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a><span class="ex">./07-parallel-reduction</span> 1 4</span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a><span class="ex">./07-parallel-reduction</span> 1000000 1</span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a><span class="ex">./07-parallel-reduction</span> 1000000 4</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Optional: measure both phases using a monotonic clock or compare repeated runs with <code>time</code>. Discuss thread creation overhead and why extra threads are not guaranteed to improve wall-clock time. Timing is not part of the correctness requirement.</p>
+</section>
+</section>
+<section id="part-2---mutexes-and-critical-sections" class="level2">
+<h2 class="anchored" data-anchor-id="part-2---mutexes-and-critical-sections">Part 2 - Mutexes and Critical Sections</h2>
+<section id="exercise-08---identifying-a-critical-section" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-08---identifying-a-critical-section">Exercise 08 - Identifying a Critical Section</h3>
+<p><em>Modified · OBL3 §§2–4; Synchronisation exercises §2.1 · Basic · File: <code>08-critical-section.c</code></em></p>
+<p><strong>Analysis only:</strong> Two threads both execute the following function, with a shared global <code>int balance = 0</code>:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb7"><pre class="sourceCode c code-with-copy"><code class="sourceCode c"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> <span class="op">*</span>add_one<span class="op">(</span><span class="dt">void</span> <span class="op">*</span>arg<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>    <span class="op">(</span><span class="dt">void</span><span class="op">)</span>arg<span class="op">;</span></span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> value <span class="op">=</span> balance<span class="op">;</span></span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>    value<span class="op">++;</span></span>
+<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a>    balance <span class="op">=</span> value<span class="op">;</span></span>
+<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> NULL<span class="op">;</span></span>
+<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Write a possible conceptual interleaving that loses an update. Which variables are local, and which object is shared? Identify the smallest critical section that must be protected if the function is used exactly as written. Explain why the C language does not guarantee a particular result for the unprotected program. Can a thread holding a lock still be preempted?</p>
+<p>Implement a corrected program with two workers and a mutex. The final balance must be 2. Keep the analysis in the same file.</p>
+</section>
+<section id="exercise-09---mutex-lifecycle" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-09---mutex-lifecycle">Exercise 09 - Mutex Lifecycle</h3>
+<p><em>Modified · Synchronisation exercises §§1.1–1.4 · Basic · File: <code>09-mutex-lifecycle.c</code></em></p>
+<p>Declare a mutex and initialize it with <code>pthread_mutex_init()</code>. In main, acquire it, print <code>inside the critical section</code>, release it and destroy it. Repeat using a separate version of the mutex initialized with <code>PTHREAD_MUTEX_INITIALIZER</code> (you may put the two demonstrations in separate functions within the file).</p>
+<p>Explain the difference between initialization, acquisition, release and destruction. State whether either form of initialization requires <code>pthread_mutex_init()</code> afterwards. What must be true about the mutex and its users before it is destroyed? Check all relevant return values.</p>
+</section>
+<section id="exercise-10---balance-with-two-workers" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-10---balance-with-two-workers">Exercise 10 - Balance with Two Workers</h3>
+<p><em>Modified · Synchronisation exercises §1.6 · Basic · File: <code>10-balance.c</code></em></p>
+<p>Create two threads. One increments a global balance one million times; the other decrements it one million times. Start at zero. Use one mutex to protect each update and print the balance only after both threads terminate. It must always be zero.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> i <span class="kw">in</span> <span class="va">$(</span><span class="fu">seq</span> 1 10<span class="va">)</span><span class="kw">;</span> <span class="cf">do</span> <span class="fu">timeout</span> 10 ./10-balance <span class="kw">||</span> <span class="cf">break</span><span class="kw">;</span> <span class="cf">done</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Explain which operations belong to the critical section. In comments, compare this version with a hypothetical version that holds the mutex across the entire loop. Would both be correct? What is the tradeoff? Do not execute a version containing unprotected shared writes.</p>
+</section>
+<section id="exercise-11---protecting-an-invariant" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-11---protecting-an-invariant">Exercise 11 - Protecting an Invariant</h3>
+<p><em>New · Chapter 02, Critical Sections and Atomicity; OBL3 · Intermediate · File: <code>11-account-transfer.c</code></em></p>
+<p>Two accounts start with balances 1000 and 1000. One worker transfers 1 unit from A to B a thousand times, and another transfers 1 unit from B to A a thousand times. Transfers must be conditional on sufficient funds. Create a third worker that reads a snapshot of both balances 1000 times and reports an error if their sum differs from 2000 or either is negative.</p>
+<p>Use a single mutex to protect the complete transfer and the complete snapshot. Start all workers before joining them. At the end print both balances and the combined total; both must again be 1000. Explain why individually protecting each write would not be sufficient to preserve the invariant observed by the reader.</p>
+</section>
+<section id="exercise-12---lock-scope-and-performance" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-12---lock-scope-and-performance">Exercise 12 - Lock Scope and Performance</h3>
+<p><em>Modified · Synchronisation exercises §§2–3; H2023 Q12 (general technique) · Intermediate · File: <code>12-lock-scope.c</code></em></p>
+<p>Four workers each add the integers 1 through 250000 to a shared <code>long long total</code>. Implement two versions in the same program: one that locks around each individual addition and another that performs private calculations before updating shared state. Run each version separately from a clean initial state and verify identical results.</p>
+<p>Measure each phase with a monotonic clock if available. Explain the number of lock acquisitions in each design, the size of the critical section, and why the result is independent of scheduling. Timing can vary; the assignment does not require a particular speedup. Do not serialize thread creation and joining one worker at a time.</p>
+</section>
+<section id="exercise-13---reviewing-lock-ownership" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-13---reviewing-lock-ownership">Exercise 13 - Reviewing Lock Ownership</h3>
+<p><em>New · Chapter 02, Mutexes; Synchronisation exercises §3.2 · Intermediate · File: <code>13-lock-review.c</code></em></p>
+<p><strong>Analysis only:</strong> Assume a shared array has capacity 8 and <code>count</code> records its used entries. A mutex protects both.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9"><pre class="sourceCode c code-with-copy"><code class="sourceCode c"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> add<span class="op">(</span><span class="dt">int</span> value<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a>    pthread_mutex_lock<span class="op">(&amp;</span>lock<span class="op">);</span></span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>count <span class="op">==</span> <span class="dv">8</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> <span class="op">-</span><span class="dv">1</span><span class="op">;</span></span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a>    values<span class="op">[</span>count<span class="op">++]</span> <span class="op">=</span> value<span class="op">;</span></span>
+<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a>    pthread_mutex_unlock<span class="op">(&amp;</span>lock<span class="op">);</span></span>
+<span id="cb9-8"><a href="#cb9-8" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb9-9"><a href="#cb9-9" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Explain what happens on every return path and what consequence this can have for other threads. Rewrite <code>add()</code> with correct lock handling and create a test program with two workers, each attempting ten insertions. The final count must be 8; exactly eight insertions succeed, and the remaining twelve are rejected. Store each worker’s success count privately and read them after joining. The actual set of inserted values may vary. Do not read the shared array concurrently without protection.</p>
+</section>
+</section>
+<section id="part-3---condition-variables-and-semaphores" class="level2">
+<h2 class="anchored" data-anchor-id="part-3---condition-variables-and-semaphores">Part 3 - Condition Variables and Semaphores</h2>
+<section id="exercise-14---wait-for-a-predicate" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-14---wait-for-a-predicate">Exercise 14 - Wait for a Predicate</h3>
+<p><em>Modified · Synchronisation exercises §4 · Basic · File: <code>14-wait-ready.c</code></em></p>
+<p>A producer sets a shared integer <code>value</code> to 42 and changes a shared boolean-like predicate <code>ready</code> from 0 to 1. A consumer must print the value only after it becomes ready. Use one mutex and one condition variable. Write the program so it works regardless of which worker reaches its first synchronization operation first.</p>
+<p>Run the program with consumer creation first, then producer creation first. Explain the role of each synchronization object, the state of the mutex while a waiter is blocked, and why notifying before a waiter starts need not cause a hang when the predicate is handled correctly. Do not use sleep or busy waiting.</p>
+</section>
+<section id="exercise-15---waiting-with-if-vs-while" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-15---waiting-with-if-vs-while">Exercise 15 - Waiting with if vs while</h3>
+<p><em>Modified · Synchronisation exercises §4.1; main curriculum <code>04-condition-variables.qmd</code> · Intermediate · File: <code>15-recheck-predicate.c</code></em></p>
+<p><strong>Analysis only:</strong> Two consumers share a single-slot buffer. Both are allowed to consume only when <code>full</code> is true. They use the same mutex and condition variable.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10"><pre class="sourceCode c code-with-copy"><code class="sourceCode c"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a>pthread_mutex_lock<span class="op">(&amp;</span>lock<span class="op">);</span></span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> <span class="op">(!</span>full<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a>    pthread_cond_wait<span class="op">(&amp;</span>changed<span class="op">,</span> <span class="op">&amp;</span>lock<span class="op">);</span></span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> item <span class="op">=</span> slot<span class="op">;</span></span>
+<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a>full <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a>pthread_mutex_unlock<span class="op">(&amp;</span>lock<span class="op">);</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>A producer can add one item and broadcast to both consumers. Explain a schedule where this code violates the intended condition, even without a spurious wakeup. Explain separately why spurious wakeups matter.</p>
+<p>Write a repaired standalone program: one producer provides two items, 11 and 22, and two consumers each take exactly one. Coordinate both an empty and a full slot without busy waiting. Either consumer may receive either value. After joining, main prints both results and checks that each item was consumed exactly once.</p>
+</section>
+<section id="exercise-16---broadcast-to-multiple-waiters" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-16---broadcast-to-multiple-waiters">Exercise 16 - Broadcast to Multiple Waiters</h3>
+<p><em>Modified · Synchronisation exercises §4.1 · Intermediate · File: <code>16-broadcast.c</code></em></p>
+<p>Start four workers that wait until a shared <code>start</code> flag becomes true. Main then sets the flag and permits all four to proceed. Each worker prints its unique logical ID once and exits. Use a mutex and a condition variable. All four threads must terminate even if some have not yet entered the wait operation when main changes <code>start</code>.</p>
+<p>Explain whether a single notification that wakes one waiter would be sufficient for this specification. Also explain why this mechanism does not enforce a particular print order among the four workers. Test ten runs with a timeout to detect hangs.</p>
+</section>
+<section id="exercise-17---semaphore-as-a-resource-counter" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-17---semaphore-as-a-resource-counter">Exercise 17 - Semaphore as a Resource Counter</h3>
+<p><em>Modified · Synchronisation exercises §5; H2025 Q5 · Intermediate · File: <code>17-resource-limit.c</code></em></p>
+<p>Create six workers that use a simulated resource with capacity two. Use a POSIX unnamed semaphore to restrict the number of workers that have acquired a resource permit. In addition, keep <code>active</code> and <code>max_active</code> counters protected by a separate mutex. Each worker acquires a permit, increments <code>active</code>, updates <code>max_active</code>, performs a small finite task, decrements <code>active</code> and releases the permit.</p>
+<p>After joining, print <code>max_active</code> and <code>active</code>. The maximum must be between 1 and 2 inclusive, and the final active count must be zero. Do not require exactly two simultaneous workers because scheduling may serialize them. Explain what changes if the semaphore is initialized to 1 or 0. Handle interrupted <code>sem_wait()</code> correctly. Do not run a version initialized to zero without a corresponding producer of permits.</p>
+</section>
+<section id="exercise-18---ordered-events-with-semaphores" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-18---ordered-events-with-semaphores">Exercise 18 - Ordered Events with Semaphores</h3>
+<p><em>Modified · Synchronisation exercises §5 · Basic · File: <code>18-ordered-events.c</code></em></p>
+<p>Create two workers A and B. They must print exactly three lines in this order:</p>
+<pre class="text"><code>A1
+B1
+A2</code></pre>
+<p>A prints the first and third lines, B prints the middle line. Use unnamed semaphores for synchronization; do not use sleep, polling, a condition variable or join between the creation of the two workers. Main joins both after creation. Try reversing creation order and verify that the output remains identical. Explain how the initial semaphore counts and wait/post operations encode the dependencies.</p>
+</section>
+<section id="exercise-19---semaphore-vs-condition-variable" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-19---semaphore-vs-condition-variable">Exercise 19 - Semaphore vs Condition Variable</h3>
+<p><em>Modified · Synchronisation exercises §§4–5; main curriculum <code>08-semaphores.qmd</code> · Intermediate · File: <code>19-event-semantics.c</code></em></p>
+<p>For each of these two independent scenarios, predict what happens when a worker begins to wait:</p>
+<ol type="1">
+<li>A semaphore starts at 0. Another thread has already called <code>sem_post()</code> twice before the worker calls <code>sem_wait()</code> twice.</li>
+<li>A condition variable has received two calls to <code>pthread_cond_signal()</code> when no thread was waiting. A later worker locks the mutex and calls <code>pthread_cond_wait()</code> without checking any predicate.</li>
+</ol>
+<p>Explain whether the notifications are stored in the synchronization object. Implement the first scenario as a finite demonstration. Implement the second scenario only in a corrected form: include a shared integer <code>available</code> initially set to 2 under the mutex, and let the worker consume both units without hanging. Explain the difference between a notification and shared state.</p>
+</section>
+<section id="exercise-20---bounded-buffer-with-condition-variables" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-20---bounded-buffer-with-condition-variables">Exercise 20 - Bounded Buffer with Condition Variables</h3>
+<p><em>New · Main curriculum <code>04-condition-variables.qmd</code>, <code>05-designing-shared-objects.qmd</code> · Challenge · File: <code>20-buffer-cond.c</code></em></p>
+<p>Implement a ring buffer of capacity 4 for integers. A producer inserts the integers 1 through 20, in order. A consumer removes exactly 20 integers and prints them in FIFO order. Use one mutex, two condition variables and shared state describing the buffer contents. Producers must wait while the buffer is full; consumers must wait while it is empty. No element may be overwritten or read before it is present.</p>
+<p>Main joins both workers and checks that the buffer is empty. Test with capacity 1, 4 and 20 (for example by changing a compile-time constant). Explain which shared fields form the invariant, where each predicate is checked, and why waiting must not prevent the other worker from changing that predicate. Include a short comment explaining how you would support several producers or consumers.</p>
+</section>
+<section id="exercise-21---bounded-buffer-with-semaphores" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-21---bounded-buffer-with-semaphores">Exercise 21 - Bounded Buffer with Semaphores</h3>
+<p><em>New · Main curriculum <code>08-semaphores.qmd</code>; Chapter 02, Producer-Consumer · Challenge · File: <code>21-buffer-sem.c</code></em></p>
+<p>Solve the same FIFO problem as Exercise 20 using a mutex and two counting semaphores instead of condition variables. Use capacity 4, one producer inserting 1–20 and one consumer removing exactly 20. Output must preserve insertion order and the final buffer must be empty.</p>
+<p>Explain in a comment what each semaphore counts and why its initial value is correct. Identify the ordering of permit acquisition, mutex acquisition, buffer access, mutex release and permit publication. Explain whether waiting for a resource while already holding the buffer mutex could prevent progress. Test capacities 1, 4 and 20, and compare the implementation to the condition-variable version.</p>
+</section>
+</section>
+<section id="part-4---deadlocks-and-liveness" class="level2">
+<h2 class="anchored" data-anchor-id="part-4---deadlocks-and-liveness">Part 4 - Deadlocks and Liveness</h2>
+<section id="exercise-22---acquiring-the-same-mutex-twice" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-22---acquiring-the-same-mutex-twice">Exercise 22 - Acquiring the Same Mutex Twice</h3>
+<p><em>Modified · Synchronisation exercises §1.5 · Intermediate · File: <code>22-self-deadlock.c</code></em></p>
+<p><strong>Analysis only:</strong> A thread locks a non-recursive mutex and calls a helper function that tries to lock the very same mutex before accessing the shared object. The outer function unlocks only after the helper returns.</p>
+<p>Explain why this can cause self-deadlock. Distinguish the conceptual behavior of a normal mutex from the unspecified or type-dependent behavior of relocking a default mutex. Redesign the program so one outer function acquires the mutex and updates the object through a helper whose precondition is that the caller holds the mutex. Demonstrate two workers calling the outer function 100 times each; the final counter must be 200. Do not run the deadlocking version.</p>
+</section>
+<section id="exercise-23---circular-wait" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-23---circular-wait">Exercise 23 - Circular Wait</h3>
+<p><em>New · Main curriculum <code>05-deadlock-fundamentals.qmd</code>, <code>06-deadlock-prevention.qmd</code> · Intermediate · File: <code>23-lock-order.c</code></em></p>
+<p><strong>Analysis only:</strong> Thread A acquires <code>lock_A</code>, then <code>lock_B</code>; thread B acquires <code>lock_B</code>, then <code>lock_A</code>. Both unlock in reverse acquisition order after their work.</p>
+<p>Write a possible interleaving that leaves both waiting. Draw a small wait-for graph using ASCII comments and identify the four necessary conditions for deadlock in this scenario. Can each thread be individually correct about unlocking and the system still deadlock?</p>
+<p>Implement a deadlock-free version with a documented global lock order. Each worker must acquire both mutexes, update a pair of integers protected by the two locks, and release them. Run 1000 updates per worker; final counters must both be 2000. Test ten runs under a timeout. A passing test is not a substitute for explaining why circular wait is prevented.</p>
+</section>
+<section id="exercise-24---waiting-while-holding-a-lock" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-24---waiting-while-holding-a-lock">Exercise 24 - Waiting While Holding a Lock</h3>
+<p><em>New · Chapter 02, Condition Variables and Deadlocks · Intermediate · File: <code>24-wait-deadlock.c</code></em></p>
+<p><strong>Analysis only:</strong> Main locks a mutex <code>m</code>, creates worker W, then calls <code>pthread_join(W, NULL)</code> before unlocking <code>m</code>. W must lock <code>m</code> before it can finish. Assume creation succeeds and the initial lock acquisition succeeds.</p>
+<p>Explain the dependency cycle. Would replacing <code>pthread_join()</code> with <code>pthread_cond_wait()</code> automatically solve the problem? State what additional shared state and synchronization protocol would be necessary if main needs to wait for a condition instead of termination.</p>
+<p>Implement a corrected program with one worker that sets a shared value to 7. Main must print 7 only after it joins successfully. Explain the chosen lifetime and lock order. Do not execute the original deadlocking pattern.</p>
+</section>
+<section id="exercise-25---safety-liveness-and-lock-contention" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-25---safety-liveness-and-lock-contention">Exercise 25 - Safety, Liveness and Lock Contention</h3>
+<p><em>Modified · OBL3 §§2–6; main curriculum <code>01-multiprocessor-lock-performance.qmd</code> · Intermediate · File: <code>25-liveness-review.c</code></em></p>
+<p>Write a short code review as C-comments for each of the following designs:</p>
+<ul>
+<li>A lock protects all updates to an object, but one thread holds it indefinitely.</li>
+<li>Two workers repeatedly use <code>pthread_mutex_trylock()</code> in a tight retry loop and never block explicitly.</li>
+<li>Two workers update different integers in the same cache line, and neither accesses the other’s integer.</li>
+<li>A worker checks a shared predicate once and then waits even if another worker has already changed it.</li>
+</ul>
+<p>For each, describe whether the primary concern is safety, liveness, or performance, and identify the mechanism involved. Distinguish starvation, deadlock, busy waiting, and false sharing when applicable. If several interpretations are possible, state your assumptions. No executable demonstration is required; a comment-only answer with an empty <code>main()</code> is sufficient.</p>
+</section>
+</section>
+<section id="part-5---memory-safety" class="level2">
+<h2 class="anchored" data-anchor-id="part-5---memory-safety">Part 5 - Memory Safety</h2>
+<section id="exercise-26---unsafe-input-on-the-stack" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-26---unsafe-input-on-the-stack">Exercise 26 - Unsafe Input on the Stack</h3>
+<p><em>Modified · H2025 Q19 (original 2 points); Security exercises §1 · Basic · File: <code>26-safe-input.c</code></em></p>
+<p><strong>Analysis only:</strong> The exam presents a program equivalent to the following fragment:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb12"><pre class="sourceCode c code-with-copy"><code class="sourceCode c"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="dt">char</span> buff<span class="op">[</span><span class="dv">32</span><span class="op">];</span></span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a>gets<span class="op">(</span>buff<span class="op">);</span></span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a>printf<span class="op">(</span><span class="st">"</span><span class="sc">%s</span><span class="st">"</span><span class="op">,</span> buff<span class="op">);</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Identify the insecure function call and explain why it cannot guarantee the array’s bounds. How many non-null bytes can this buffer store as a valid C string? Why is the placement of other local variables not a portable consequence of the source-code declaration order?</p>
+<p>Write a safe version that accepts at most 31 text bytes on one input line (excluding the newline), prints the accepted text followed by a newline and rejects longer lines with a diagnostic on stderr. An empty line is valid. A final line without a newline is valid. EOF before any input may terminate successfully without output. Treat input as ordinary text without embedded null bytes. Do not use <code>gets()</code> in a compiled program.</p>
+<p>Test empty input, an empty line, 1 character, 30, 31 and 32 characters, and a final line without newline. Explain how your version distinguishes an exact-fit input from a truncated longer input.</p>
+</section>
+<section id="exercise-27---string-copy-and-truncation" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-27---string-copy-and-truncation">Exercise 27 - String Copy and Truncation</h3>
+<p><em>New · Chapter 03, Buffer Capacity and Bounds · Intermediate · File: <code>27-checked-label.c</code></em></p>
+<p>Implement a function <code>int make_label(char *dst, size_t cap, const char *name, int id)</code> that formats a label <code>name:id</code> into a caller-provided buffer. Assume <code>name</code> is a valid null-terminated string, <code>dst</code> points to at least <code>cap</code> writable bytes when <code>cap &gt; 0</code>, and source and destination do not overlap. Return 0 for success and -1 for formatting failure or insufficient capacity. If <code>cap == 0</code>, return -1 without accessing <code>dst</code>. A truncated label must not be treated as a successful result.</p>
+<p>In main, use fixed buffers and test the function with capacity 8 and input <code>abc</code>, ID 123 (exact fit including the terminator), and with <code>abcd</code>, ID 123 (too long). Test capacity 1 and 0 as well. Print only successful labels. Explain why both negative and non-negative return values from <code>snprintf()</code> must be interpreted with care. Do not rely on unsafe copying.</p>
+</section>
+<section id="exercise-28---byte-buffers-are-not-strings" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-28---byte-buffers-are-not-strings">Exercise 28 - Byte Buffers Are Not Strings</h3>
+<p><em>New · Chapters 03 and System Programming / File I/O · Intermediate · File: <code>28-byte-buffer.c</code></em></p>
+<p>Write a program that takes one local filename and copies its entire contents to stdout in chunks of at most 16 bytes. Use POSIX <code>read()</code> and <code>write()</code>. The program must copy bytes exactly, including embedded null bytes, and must not add newline characters. Handle EOF, read/write errors and partial writes.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb13"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="bu">printf</span> <span class="st">'abc\000def\n'</span> <span class="op">&gt;</span> bytes.bin</span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a><span class="ex">./28-byte-buffer</span> bytes.bin <span class="op">&gt;</span> copied.bin</span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a><span class="fu">cmp</span> bytes.bin copied.bin</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Test an empty file, a file of exactly 16 bytes and a file exceeding 16 bytes. Explain why calling <code>strlen()</code> on the buffer, printing it with <code>%s</code>, or writing a terminator at index equal to the capacity can be wrong. Limit accesses to initialized bytes. This exercise revisits file I/O from a memory-safety perspective.</p>
+</section>
+<section id="exercise-29---untrusted-format-strings" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-29---untrusted-format-strings">Exercise 29 - Untrusted Format Strings</h3>
+<p><em>Modified · H2025 Q23 (unsafe output expression in suggested solution); Chapter 03 · Basic · File: <code>29-format-string.c</code></em></p>
+<p><strong>Analysis only:</strong> A program obtains a string from <code>argv[1]</code> and uses <code>printf(argv[1]);</code>.</p>
+<p>Explain why the expression is not equivalent to printing an arbitrary string literally. Write a corrected program that takes exactly one string argument and prints the text followed by a newline, regardless of whether it contains percent characters. Do not interpret any part of the input as a format string. Missing or extra arguments must cause a diagnostic and non-zero exit status.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb14"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="ex">./29-format-string</span> <span class="st">'100% complete'</span></span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a><span class="ex">./29-format-string</span> <span class="st">'%s %d'</span></span>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a><span class="ex">./29-format-string</span> <span class="st">''</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>The output must match the supplied text literally, with one additional newline. Compile with <code>-Wformat=2</code>. Do not run the unsafe expression with any input.</p>
+</section>
+<section id="exercise-30---checked-dynamic-allocation" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-30---checked-dynamic-allocation">Exercise 30 - Checked Dynamic Allocation</h3>
+<p><em>New · Chapter 03, Allocation Sizes and Integer Overflow · Intermediate · File: <code>30-checked-allocation.c</code></em></p>
+<p>Write a function <code>int allocate_array(size_t n, int **out)</code> that allocates space for <code>n</code> integers, initializes each element to zero, and returns 0 on success. It returns -1 on failure and leaves <code>*out == NULL</code>. Assume <code>out</code> is non-null, points to an initialized <code>int *</code> set to <code>NULL</code>, and does not alias the allocation. Define zero elements as invalid for this interface. Check that the byte-count calculation is representable before attempting allocation.</p>
+<p>In main, test <code>n = 1</code>, <code>n = 10</code>, <code>n = 0</code> and a size greater than <code>SIZE_MAX / sizeof(int)</code> (on the Linux target, where <code>sizeof(int) &gt; 1</code>). Reject invalid sizes before any allocation attempt. Do not allocate huge memory to test error handling. Verify the initialized elements for successful small requests, then free them. Explain why a multiplication can wrap before <code>malloc()</code> sees the result, and why <code>malloc()</code> returning non-null alone would not prove that the requested element count fits.</p>
+</section>
+<section id="exercise-31---object-lifetime-and-ownership-review" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-31---object-lifetime-and-ownership-review">Exercise 31 - Object Lifetime and Ownership Review</h3>
+<p><em>New · Chapter 03, Object Lifetime and Ownership · Intermediate · File: <code>31-ownership.c</code></em></p>
+<p><strong>Analysis only:</strong> Assume the initial <code>malloc()</code> calls in these independent fragments succeed; <code>realloc()</code> may fail. For each, identify the invalid behavior or resource leak and explain when the object’s lifetime ends.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb15"><pre class="sourceCode c code-with-copy"><code class="sourceCode c"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="co">/* A */</span></span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> <span class="op">*</span>p <span class="op">=</span> malloc<span class="op">(</span><span class="kw">sizeof</span> <span class="op">*</span>p<span class="op">);</span></span>
+<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a><span class="op">*</span>p <span class="op">=</span> <span class="dv">4</span><span class="op">;</span></span>
+<span id="cb15-4"><a href="#cb15-4" aria-hidden="true" tabindex="-1"></a>free<span class="op">(</span>p<span class="op">);</span></span>
+<span id="cb15-5"><a href="#cb15-5" aria-hidden="true" tabindex="-1"></a>printf<span class="op">(</span><span class="st">"</span><span class="sc">%d\n</span><span class="st">"</span><span class="op">,</span> <span class="op">*</span>p<span class="op">);</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb16"><pre class="sourceCode c code-with-copy"><code class="sourceCode c"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="co">/* B */</span></span>
+<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> <span class="op">*</span>p <span class="op">=</span> malloc<span class="op">(</span><span class="kw">sizeof</span> <span class="op">*</span>p<span class="op">);</span></span>
+<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> <span class="op">*</span>alias <span class="op">=</span> p<span class="op">;</span></span>
+<span id="cb16-4"><a href="#cb16-4" aria-hidden="true" tabindex="-1"></a>free<span class="op">(</span>p<span class="op">);</span></span>
+<span id="cb16-5"><a href="#cb16-5" aria-hidden="true" tabindex="-1"></a>free<span class="op">(</span>alias<span class="op">);</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb17"><pre class="sourceCode c code-with-copy"><code class="sourceCode c"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a><span class="co">/* C */</span></span>
+<span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> <span class="op">*</span>p <span class="op">=</span> malloc<span class="op">(</span><span class="dv">4</span> <span class="op">*</span> <span class="kw">sizeof</span> <span class="op">*</span>p<span class="op">);</span></span>
+<span id="cb17-3"><a href="#cb17-3" aria-hidden="true" tabindex="-1"></a>p <span class="op">=</span> realloc<span class="op">(</span>p<span class="op">,</span> <span class="dv">8</span> <span class="op">*</span> <span class="kw">sizeof</span> <span class="op">*</span>p<span class="op">);</span></span>
+<span id="cb17-4"><a href="#cb17-4" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> <span class="op">(</span>p <span class="op">==</span> NULL<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb17-5"><a href="#cb17-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="dv">1</span><span class="op">;</span></span>
+<span id="cb17-6"><a href="#cb17-6" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb18"><pre class="sourceCode c code-with-copy"><code class="sourceCode c"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a><span class="co">/* D */</span></span>
+<span id="cb18-2"><a href="#cb18-2" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> <span class="op">*</span>worker<span class="op">(</span><span class="dt">void</span> <span class="op">*</span>arg<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb18-3"><a href="#cb18-3" aria-hidden="true" tabindex="-1"></a>    <span class="op">(</span><span class="dt">void</span><span class="op">)</span>arg<span class="op">;</span></span>
+<span id="cb18-4"><a href="#cb18-4" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> result <span class="op">=</span> <span class="dv">123</span><span class="op">;</span></span>
+<span id="cb18-5"><a href="#cb18-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="op">&amp;</span>result<span class="op">;</span></span>
+<span id="cb18-6"><a href="#cb18-6" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Write a corrected program demonstrating all four ownership patterns. Check allocation results, retain ownership if resizing fails, and keep returned thread data alive long enough for main to read it. Use a separately stored pointer for any alias that remains valid while the original object is alive; do not evaluate dangling pointer values after release. Explain why setting just one pointer to <code>NULL</code> does not repair all aliases. Run a memory sanitizer on the corrected program if supported.</p>
+</section>
+<section id="exercise-32---memory-protection-and-mitigations" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-32---memory-protection-and-mitigations">Exercise 32 - Memory Protection and Mitigations</h3>
+<p><em>Modified · Security exercises §3; H2024 Q7 and Q19 (2 points each); H2025 Q11 · Intermediate · File: <code>32-memory-protection.c</code></em></p>
+<p>Write a safe C program that prints the addresses of a local integer, a global integer and an allocated heap integer, using the appropriate format specifier. Free the heap allocation afterwards. Run it several times as a normal user. Record the observed addresses in a comment; there is no requirement that every address must differ.</p>
+<p>In comments, explain ASLR, stack canaries, NX and least privilege. Distinguish measures that prevent an invalid memory operation from measures that detect corruption or limit the damage. Explain why a writable memory page may contain several independent C objects and why the kernel does not normally enforce their individual array bounds. Explain why the code segment should normally not be writable. Do not change ASLR settings or disable compiler protections for this exercise.</p>
+</section>
+</section>
+<section id="part-6---integrated-exam-practice" class="level2">
+<h2 class="anchored" data-anchor-id="part-6---integrated-exam-practice">Part 6 - Integrated Exam Practice</h2>
+<section id="exercise-33---thread-return-value-h2023" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-33---thread-return-value-h2023">Exercise 33 - Thread Return Value: H2023</h3>
+<p><em>Original · H2023 Q11, <code>threading.sum</code> · Intermediate · File: <code>33-exam-thread-sum.c</code> · Original maximum: 10 points</em></p>
+<p>Write a small C program using the pthread library that starts a new thread that calculates the sum of the integers 1 to 1000 and returns the result as the thread exit status. The main process waits for the thread to complete and prints the result. Pseudocode was acceptable in the original exam, provided the correct pthread function names were used. In this booklet, write a complete C program.</p>
+<p>Use the following starting structure (comments and whitespace adapted):</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb19"><pre class="sourceCode c code-with-copy"><code class="sourceCode c"><span id="cb19-1"><a href="#cb19-1" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;stdio.h&gt;</span></span>
+<span id="cb19-2"><a href="#cb19-2" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;stdlib.h&gt;</span></span>
+<span id="cb19-3"><a href="#cb19-3" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;pthread.h&gt;</span></span>
+<span id="cb19-4"><a href="#cb19-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb19-5"><a href="#cb19-5" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> <span class="op">*</span>calculateSum<span class="op">(</span><span class="dt">void</span> <span class="op">*</span>args<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb19-6"><a href="#cb19-6" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> sum <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb19-7"><a href="#cb19-7" aria-hidden="true" tabindex="-1"></a>    <span class="co">/* Write your answer here. */</span></span>
+<span id="cb19-8"><a href="#cb19-8" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb19-9"><a href="#cb19-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb19-10"><a href="#cb19-10" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">(</span><span class="dt">void</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb19-11"><a href="#cb19-11" aria-hidden="true" tabindex="-1"></a>    pthread_t thread<span class="op">;</span></span>
+<span id="cb19-12"><a href="#cb19-12" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> result<span class="op">;</span></span>
+<span id="cb19-13"><a href="#cb19-13" aria-hidden="true" tabindex="-1"></a>    <span class="co">/* Write your answer here. */</span></span>
+<span id="cb19-14"><a href="#cb19-14" aria-hidden="true" tabindex="-1"></a>    printf<span class="op">(</span><span class="st">"The sum of integers from 1 to 1000: </span><span class="sc">%d\n</span><span class="st">"</span><span class="op">,</span> result<span class="op">);</span></span>
+<span id="cb19-15"><a href="#cb19-15" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb19-16"><a href="#cb19-16" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>You may add declarations and change the parameter handling to keep the returned result valid. The result must be transported through the thread return-value interface, not simply through an unprotected global variable. The original question is worth 10 points. Robust allocation and API-error handling are additional practice requirements, not a new official marking scheme.</p>
+</section>
+<section id="exercise-34---minimum-critical-section-h2023" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-34---minimum-critical-section-h2023">Exercise 34 - Minimum Critical Section: H2023</h3>
+<p><em>Modified · H2023 Q12, <code>synchro.sum</code> · Intermediate · File: <code>34-exam-global-sum.c</code> · Original maximum: 10 points</em></p>
+<p>Consider the previous program. Assume <code>sum</code> is global instead of local to <code>calculateSum</code>. Main starts ten threads that split the work evenly: thread 1 sums 1–100, thread 2 sums 101–200, and so on until thread 10 sums 901–1000. Each thread must update the global sum with its result.</p>
+<p>Answer the original two questions as comments before writing code:</p>
+<ol type="1">
+<li>Describe the minimum critical section of the thread function <code>calculateSum</code>. (5 points)</li>
+<li>What synchronization mechanism would you use and where would you place it? (5 points)</li>
+</ol>
+<p>The original exam did not require C code or pseudocode. For practice, also implement your design in the same file. The final result must match Exercise 33; main must join all ten workers before printing it. Do not protect unrelated local computation unnecessarily. Compare the number of shared updates with a design that adds each integer directly to the global sum.</p>
+</section>
+<section id="exercise-35---complete-the-thread-program-h2024" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-35---complete-the-thread-program-h2024">Exercise 35 - Complete the Thread Program: H2024</h3>
+<p><em>Modified · H2024 Q23, <code>Threading</code> · Intermediate · File: <code>35-exam-thread-fill.c</code> · Original maximum: 16 points</em></p>
+<p>The following program creates five threads and waits for them to finish before printing their return values. Fill in the missing words. This reconstruction preserves the create/join structure of the exam but changes the argument storage and output types so that the completed program can be compiled as valid C.</p>
+<p><strong>Analysis only until completed:</strong></p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb20"><pre class="sourceCode c code-with-copy"><code class="sourceCode c"><span id="cb20-1"><a href="#cb20-1" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;BLANK_1&gt;</span></span>
+<span id="cb20-2"><a href="#cb20-2" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;BLANK_2.h&gt;</span></span>
+<span id="cb20-3"><a href="#cb20-3" aria-hidden="true" tabindex="-1"></a><span class="pp">#define NUMTHREADS </span><span class="dv">5</span></span>
+<span id="cb20-4"><a href="#cb20-4" aria-hidden="true" tabindex="-1"></a>pthread_t threads<span class="op">[</span>NUMTHREADS<span class="op">];</span></span>
+<span id="cb20-5"><a href="#cb20-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb20-6"><a href="#cb20-6" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> <span class="op">*</span>go<span class="op">(</span><span class="dt">void</span> <span class="op">*</span>BLANK_3<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb20-7"><a href="#cb20-7" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> <span class="op">*</span>id <span class="op">=</span> param<span class="op">;</span></span>
+<span id="cb20-8"><a href="#cb20-8" aria-hidden="true" tabindex="-1"></a>    printf<span class="op">(</span><span class="st">"Thread </span><span class="sc">%d</span><span class="st"> says hello</span><span class="sc">\n</span><span class="st">"</span><span class="op">,</span> <span class="op">*</span>id<span class="op">);</span></span>
+<span id="cb20-9"><a href="#cb20-9" aria-hidden="true" tabindex="-1"></a>    pthread_BLANK_4<span class="op">(</span>id<span class="op">);</span></span>
+<span id="cb20-10"><a href="#cb20-10" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb20-11"><a href="#cb20-11" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb20-12"><a href="#cb20-12" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> BLANK_5<span class="op">(</span><span class="dt">void</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb20-13"><a href="#cb20-13" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> ids<span class="op">[</span>NUMTHREADS<span class="op">];</span></span>
+<span id="cb20-14"><a href="#cb20-14" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> BLANK_6<span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb20-15"><a href="#cb20-15" aria-hidden="true" tabindex="-1"></a>        ids<span class="op">[</span>i<span class="op">]</span> <span class="op">=</span> i<span class="op">;</span></span>
+<span id="cb20-16"><a href="#cb20-16" aria-hidden="true" tabindex="-1"></a>        pthread_BLANK_7<span class="op">(&amp;</span>threads<span class="op">[</span>i<span class="op">],</span> NULL<span class="op">,</span> BLANK_8<span class="op">,</span> <span class="op">&amp;</span>ids<span class="op">[</span>i<span class="op">]);</span></span>
+<span id="cb20-17"><a href="#cb20-17" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb20-18"><a href="#cb20-18" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> NUMTHREADS<span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb20-19"><a href="#cb20-19" aria-hidden="true" tabindex="-1"></a>        <span class="dt">void</span> <span class="op">*</span>retval<span class="op">;</span></span>
+<span id="cb20-20"><a href="#cb20-20" aria-hidden="true" tabindex="-1"></a>        pthread_BLANK_9<span class="op">(</span>threads<span class="op">[</span>i<span class="op">],</span> <span class="op">&amp;</span>retval<span class="op">);</span></span>
+<span id="cb20-21"><a href="#cb20-21" aria-hidden="true" tabindex="-1"></a>        printf<span class="op">(</span><span class="st">"main: thread </span><span class="sc">%d</span><span class="st"> returned </span><span class="sc">%d\n</span><span class="st">"</span><span class="op">,</span> i<span class="op">,</span> <span class="op">*(</span><span class="dt">int</span> <span class="op">*)</span>retval<span class="op">);</span></span>
+<span id="cb20-22"><a href="#cb20-22" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb20-23"><a href="#cb20-23" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb20-24"><a href="#cb20-24" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Word bank (some words are not used): <code>join</code>, <code>stdin</code>, <code>pthread</code>, <code>go</code>, <code>execve</code>, <code>param</code>, <code>stdio.h</code>, <code>NUMTHREADS</code>, <code>fork</code>, <code>exit</code>, <code>create</code>, <code>wait</code>, <code>main</code>, <code>input</code>, <code>libc.h</code>.</p>
+<p>First write your filled-in words in a comment. Then complete the code, check pthread return values, and compile and run it. Explain which parts of the output order are fixed. The worker returns the address of its own element in <code>ids</code>; no allocation or <code>free()</code> is required for those elements. Explain the lifetime requirement. The 16-point total belongs to the original exam, not to a new per-blank marking scheme.</p>
+</section>
+<section id="exercise-36---analyze-synchronized-output-h2025" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-36---analyze-synchronized-output-h2025">Exercise 36 - Analyze Synchronized Output: H2025</h3>
+<p><em>Modified · H2025 Q21, <code>threading.sync</code> · Intermediate · File: <code>36-exam-sync-order.c</code> · Original maximum: 8 points</em></p>
+<p>Study the following C program, adapted from the original exam. The two thread routines preserve the original synchronization and output logic. The <code>usleep(1000)</code> call from the original has been omitted: in an actual program such a delay does not guarantee scheduling order.</p>
+<p>For the exam-style analysis, assume all calls succeed, B reaches its first <code>pthread_cond_wait()</code> before A starts executing, and neither thread experiences spurious wakeups. The assumptions apply only to the first analysis, not to the program’s actual executions.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb21"><pre class="sourceCode c code-with-copy"><code class="sourceCode c"><span id="cb21-1"><a href="#cb21-1" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;stdio.h&gt;</span></span>
+<span id="cb21-2"><a href="#cb21-2" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;stdlib.h&gt;</span></span>
+<span id="cb21-3"><a href="#cb21-3" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;pthread.h&gt;</span></span>
+<span id="cb21-4"><a href="#cb21-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb21-5"><a href="#cb21-5" aria-hidden="true" tabindex="-1"></a>pthread_mutex_t lock_A <span class="op">=</span> PTHREAD_MUTEX_INITIALIZER<span class="op">;</span></span>
+<span id="cb21-6"><a href="#cb21-6" aria-hidden="true" tabindex="-1"></a>pthread_cond_t cond_A <span class="op">=</span> PTHREAD_COND_INITIALIZER<span class="op">;</span></span>
+<span id="cb21-7"><a href="#cb21-7" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> ready_A <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb21-8"><a href="#cb21-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb21-9"><a href="#cb21-9" aria-hidden="true" tabindex="-1"></a>pthread_mutex_t lock_B <span class="op">=</span> PTHREAD_MUTEX_INITIALIZER<span class="op">;</span></span>
+<span id="cb21-10"><a href="#cb21-10" aria-hidden="true" tabindex="-1"></a>pthread_cond_t cond_B <span class="op">=</span> PTHREAD_COND_INITIALIZER<span class="op">;</span></span>
+<span id="cb21-11"><a href="#cb21-11" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> ready_B <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb21-12"><a href="#cb21-12" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb21-13"><a href="#cb21-13" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> <span class="op">*</span>thread_A<span class="op">(</span><span class="dt">void</span> <span class="op">*</span>arg<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb21-14"><a href="#cb21-14" aria-hidden="true" tabindex="-1"></a>    <span class="op">(</span><span class="dt">void</span><span class="op">)</span>arg<span class="op">;</span></span>
+<span id="cb21-15"><a href="#cb21-15" aria-hidden="true" tabindex="-1"></a>    printf<span class="op">(</span><span class="st">"Alpha 1</span><span class="sc">\n</span><span class="st">"</span><span class="op">);</span></span>
+<span id="cb21-16"><a href="#cb21-16" aria-hidden="true" tabindex="-1"></a>    pthread_mutex_lock<span class="op">(&amp;</span>lock_A<span class="op">);</span></span>
+<span id="cb21-17"><a href="#cb21-17" aria-hidden="true" tabindex="-1"></a>    ready_A <span class="op">=</span> <span class="dv">1</span><span class="op">;</span></span>
+<span id="cb21-18"><a href="#cb21-18" aria-hidden="true" tabindex="-1"></a>    printf<span class="op">(</span><span class="st">"Ready A updated</span><span class="sc">\n</span><span class="st">"</span><span class="op">);</span></span>
+<span id="cb21-19"><a href="#cb21-19" aria-hidden="true" tabindex="-1"></a>    printf<span class="op">(</span><span class="st">"Alpha 2</span><span class="sc">\n</span><span class="st">"</span><span class="op">);</span></span>
+<span id="cb21-20"><a href="#cb21-20" aria-hidden="true" tabindex="-1"></a>    pthread_cond_signal<span class="op">(&amp;</span>cond_A<span class="op">);</span></span>
+<span id="cb21-21"><a href="#cb21-21" aria-hidden="true" tabindex="-1"></a>    pthread_mutex_unlock<span class="op">(&amp;</span>lock_A<span class="op">);</span></span>
+<span id="cb21-22"><a href="#cb21-22" aria-hidden="true" tabindex="-1"></a>    pthread_mutex_lock<span class="op">(&amp;</span>lock_B<span class="op">);</span></span>
+<span id="cb21-23"><a href="#cb21-23" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(!</span>ready_B<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb21-24"><a href="#cb21-24" aria-hidden="true" tabindex="-1"></a>        pthread_cond_wait<span class="op">(&amp;</span>cond_B<span class="op">,</span> <span class="op">&amp;</span>lock_B<span class="op">);</span></span>
+<span id="cb21-25"><a href="#cb21-25" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb21-26"><a href="#cb21-26" aria-hidden="true" tabindex="-1"></a>    pthread_mutex_unlock<span class="op">(&amp;</span>lock_B<span class="op">);</span></span>
+<span id="cb21-27"><a href="#cb21-27" aria-hidden="true" tabindex="-1"></a>    printf<span class="op">(</span><span class="st">"Alpha 3</span><span class="sc">\n</span><span class="st">"</span><span class="op">);</span></span>
+<span id="cb21-28"><a href="#cb21-28" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> NULL<span class="op">;</span></span>
+<span id="cb21-29"><a href="#cb21-29" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb21-30"><a href="#cb21-30" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb21-31"><a href="#cb21-31" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> <span class="op">*</span>thread_B<span class="op">(</span><span class="dt">void</span> <span class="op">*</span>arg<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb21-32"><a href="#cb21-32" aria-hidden="true" tabindex="-1"></a>    <span class="op">(</span><span class="dt">void</span><span class="op">)</span>arg<span class="op">;</span></span>
+<span id="cb21-33"><a href="#cb21-33" aria-hidden="true" tabindex="-1"></a>    pthread_mutex_lock<span class="op">(&amp;</span>lock_A<span class="op">);</span></span>
+<span id="cb21-34"><a href="#cb21-34" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(!</span>ready_A<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb21-35"><a href="#cb21-35" aria-hidden="true" tabindex="-1"></a>        printf<span class="op">(</span><span class="st">"Beta 1</span><span class="sc">\n</span><span class="st">"</span><span class="op">);</span></span>
+<span id="cb21-36"><a href="#cb21-36" aria-hidden="true" tabindex="-1"></a>        pthread_cond_wait<span class="op">(&amp;</span>cond_A<span class="op">,</span> <span class="op">&amp;</span>lock_A<span class="op">);</span></span>
+<span id="cb21-37"><a href="#cb21-37" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb21-38"><a href="#cb21-38" aria-hidden="true" tabindex="-1"></a>    printf<span class="op">(</span><span class="st">"Beta 2</span><span class="sc">\n</span><span class="st">"</span><span class="op">);</span></span>
+<span id="cb21-39"><a href="#cb21-39" aria-hidden="true" tabindex="-1"></a>    pthread_mutex_unlock<span class="op">(&amp;</span>lock_A<span class="op">);</span></span>
+<span id="cb21-40"><a href="#cb21-40" aria-hidden="true" tabindex="-1"></a>    printf<span class="op">(</span><span class="st">"Beta 3</span><span class="sc">\n</span><span class="st">"</span><span class="op">);</span></span>
+<span id="cb21-41"><a href="#cb21-41" aria-hidden="true" tabindex="-1"></a>    pthread_mutex_lock<span class="op">(&amp;</span>lock_B<span class="op">);</span></span>
+<span id="cb21-42"><a href="#cb21-42" aria-hidden="true" tabindex="-1"></a>    ready_B <span class="op">=</span> <span class="dv">1</span><span class="op">;</span></span>
+<span id="cb21-43"><a href="#cb21-43" aria-hidden="true" tabindex="-1"></a>    printf<span class="op">(</span><span class="st">"Ready B updated</span><span class="sc">\n</span><span class="st">"</span><span class="op">);</span></span>
+<span id="cb21-44"><a href="#cb21-44" aria-hidden="true" tabindex="-1"></a>    pthread_cond_signal<span class="op">(&amp;</span>cond_B<span class="op">);</span></span>
+<span id="cb21-45"><a href="#cb21-45" aria-hidden="true" tabindex="-1"></a>    pthread_mutex_unlock<span class="op">(&amp;</span>lock_B<span class="op">);</span></span>
+<span id="cb21-46"><a href="#cb21-46" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> NULL<span class="op">;</span></span>
+<span id="cb21-47"><a href="#cb21-47" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb21-48"><a href="#cb21-48" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb21-49"><a href="#cb21-49" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">(</span><span class="dt">void</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb21-50"><a href="#cb21-50" aria-hidden="true" tabindex="-1"></a>    pthread_t tA<span class="op">,</span> tB<span class="op">;</span></span>
+<span id="cb21-51"><a href="#cb21-51" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>pthread_create<span class="op">(&amp;</span>tB<span class="op">,</span> NULL<span class="op">,</span> thread_B<span class="op">,</span> NULL<span class="op">)</span> <span class="op">!=</span> <span class="dv">0</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb21-52"><a href="#cb21-52" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> EXIT_FAILURE<span class="op">;</span></span>
+<span id="cb21-53"><a href="#cb21-53" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb21-54"><a href="#cb21-54" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>pthread_create<span class="op">(&amp;</span>tA<span class="op">,</span> NULL<span class="op">,</span> thread_A<span class="op">,</span> NULL<span class="op">)</span> <span class="op">!=</span> <span class="dv">0</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb21-55"><a href="#cb21-55" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> EXIT_FAILURE<span class="op">;</span></span>
+<span id="cb21-56"><a href="#cb21-56" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb21-57"><a href="#cb21-57" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>pthread_join<span class="op">(</span>tA<span class="op">,</span> NULL<span class="op">)</span> <span class="op">!=</span> <span class="dv">0</span> <span class="op">||</span></span>
+<span id="cb21-58"><a href="#cb21-58" aria-hidden="true" tabindex="-1"></a>        pthread_join<span class="op">(</span>tB<span class="op">,</span> NULL<span class="op">)</span> <span class="op">!=</span> <span class="dv">0</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb21-59"><a href="#cb21-59" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> EXIT_FAILURE<span class="op">;</span></span>
+<span id="cb21-60"><a href="#cb21-60" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb21-61"><a href="#cb21-61" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb21-62"><a href="#cb21-62" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Write the exact eight-line output under the stated assumptions, before compiling or running. Describe each dependency that constrains the order of the eight lines. In particular, for each condition variable explain when its waiter releases and reacquires the associated mutex. Then remove the scheduling assumptions from your analysis: what lines can vary in occurrence or position? Can either worker finish before the other, and under what interpretation of “finish” (last print versus return from the routine)?</p>
+<p>Compile the program and run it ten times; actual execution need not match the exam assumption. The worker functions omit return-value checks on synchronization calls for readability, as in the original exam; add checks in your runnable copy to handle API failures explicitly. In a second experiment, use a synchronization mechanism to guarantee that B reaches its first wait path before A begins its original logic. Explain how your modification provides this guarantee without using a delay. Do not claim that this alone rules out spurious wakeups. The original exam asked for the correct order only (8 points); the additional analysis and modification are practice, not official grading criteria.</p>
+</section>
+<section id="exercise-37---stack-and-heap-buffer-overflow-h2023" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-37---stack-and-heap-buffer-overflow-h2023">Exercise 37 - Stack and Heap Buffer Overflow: H2023</h3>
+<p><em>Original · H2023 Q21, <code>security.heapbuffer</code> · Intermediate · File: <code>37-exam-buffer-overflow.c</code> · Original maximum: 9 points</em></p>
+<p>Consider a programming error that leads to a buffer overflow where an attacker can control the data written into the buffer.</p>
+<ol type="1">
+<li>What consequences can this have when the buffer is stored on the stack? (3 points)</li>
+<li>What consequences can this have when the buffer is stored on the heap? (3 points)</li>
+<li>There are many measures to mitigate or reduce the impact of buffer overflows. Name one such measure and describe it briefly. (3 points)</li>
+</ol>
+<p>Answer as C-comments in the designated file. The original task is theoretical; no vulnerable program, exploitation technique or demonstration of corruption is required. For additional practice, sketch the conceptual layout of a stack frame and a heap containing several allocated objects, without assuming a compiler-specific ordering. Distinguish the bug itself from its potential security consequences. The additional sketch has no official points.</p>
+</section>
+<section id="exercise-38---final-programming-assignment-concurrent-file-statistics" class="level3 semantic-exercise">
+<h3 class="semantic-exercise anchored" data-anchor-id="exercise-38---final-programming-assignment-concurrent-file-statistics">Exercise 38 - Final Programming Assignment: Concurrent File Statistics</h3>
+<p><em>New · Integrated practice based on the C guide, threading exercises, synchronization exercises and security exercises · Challenge · File: <code>38-concurrent-file-stats.c</code> · Suggested maximum: 30 points (not an official exam question)</em></p>
+<p>Implement a bounded worker pool that processes local text or binary files concurrently. This is a larger assignment combining command-line arguments, file I/O, pointers, structs, memory allocation, thread creation, shared objects, synchronization and memory safety. It is not intended to represent the length of one ordinary exam question.</p>
+<section id="interface" class="level4">
+<h4 class="anchored" data-anchor-id="interface">Interface</h4>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb22"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb22-1"><a href="#cb22-1" aria-hidden="true" tabindex="-1"></a><span class="ex">./38-concurrent-file-stats</span> 3 file1.txt file2.bin file3.txt</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>The first argument is the number of worker threads, from 1 to 8. All remaining arguments are local filenames to process. Require at least one filename and at most 100. Reject invalid worker counts, missing arguments and excessive file counts before starting workers. Filenames containing spaces or percent characters must be handled literally; the invoking shell may require quoting.</p>
+</section>
+<section id="functional-requirements" class="level4">
+<h4 class="anchored" data-anchor-id="functional-requirements">Functional Requirements</h4>
+<p>Main is the producer. It adds one task per filename to a bounded FIFO queue of capacity 4. Each task identifies its filename and its position in the command-line argument list. Create the requested worker threads before submitting tasks. Workers remove a task, process the corresponding file, store its result and return to the queue. After submitting all tasks, main closes the queue for new tasks. Workers must process all pending tasks before exiting; main joins them before generating the final report.</p>
+<p>Each worker opens the file in binary read mode (or uses POSIX descriptor I/O) and reads the full file in chunks of at most 1024 bytes. Count the following statistics:</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Statistic</th>
+<th>Definition</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>bytes</code></td>
+<td>Total number of bytes read, including any null bytes.</td>
+</tr>
+<tr class="even">
+<td><code>newlines</code></td>
+<td>Number of bytes equal to <code>\n</code>. A final line without a newline does not add to this count.</td>
+</tr>
+<tr class="odd">
+<td><code>status</code></td>
+<td><code>OK</code> when the complete file is successfully processed and closed, otherwise <code>ERROR</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>The program is concerned with local regular files only. Test inputs are finite and each file is smaller than 1 GiB. No special files, network resources or permissions changes are required. The total number of bytes and newlines must be representable even if all 100 files approach the size limit; choose an appropriate type. Handle failures of file opening, reading and closing. If a file fails, the remaining tasks must still be processed. Failed files are excluded from totals, even when some bytes were read before an error.</p>
+<p>Store one result per input argument in a dynamically allocated array of structs. Each input argument corresponds to exactly one result slot, even if the same filename occurs more than once. Main prints results in original argument order, independent of worker completion order. Use the following exact format, with decimal counts:</p>
+<pre class="text"><code>file1.txt: bytes=4 newlines=2
+file2.bin: bytes=5 newlines=0
+file3.txt: ERROR
+TOTAL: bytes=9 newlines=2 ok=2 failed=1</code></pre>
+<p>The example assumes <code>file1.txt</code> contains <code>a\nb\n</code>, <code>file2.bin</code> contains five bytes and no newline, and <code>file3.txt</code> is missing. Print a useful file-specific diagnostic on stderr for each failed task, with thread-safe output (the order of diagnostics is unspecified). Return a non-zero exit status if any task fails. Otherwise return zero. Assume filenames do not contain newline characters for this report format.</p>
+</section>
+<section id="synchronization-requirements" class="level4">
+<h4 class="anchored" data-anchor-id="synchronization-requirements">Synchronization Requirements</h4>
+<p>Use a mutex and condition variables to protect the queue. Your queue must support blocking insertion when full, blocking removal when empty and normal termination when the queue is closed and empty. A close operation must allow all waiting workers to notice the changed state. Queue operations must preserve FIFO order when assigning tasks, but actual processing and completion order may vary.</p>
+<p>The worker must not hold the queue mutex while opening, reading or closing a file. The result array is read by main only after successful joins; document whether and why your result-slot access needs additional synchronization. Each task must be assigned exactly once. No polling or sleep-based coordination is permitted. Do not use one thread per file or replace the worker pool with serial processing.</p>
+<p>Document your queue invariants, the conditions under which producers and consumers wait, and the protocol for shutting down the queue. If thread creation fails partway through setup, close the queue, notify any workers that were created, and join them, or terminate the process safely with a diagnostic. Do not use a handle for a thread that was never created. Unexpected synchronization failures may terminate the whole process rather than attempting to recover in an unknown mutex state.</p>
+</section>
+<section id="memory-safety-and-resource-management" class="level4">
+<h4 class="anchored" data-anchor-id="memory-safety-and-resource-management">Memory Safety and Resource Management</h4>
+<p>Allocate exactly enough result slots for the validated number of input arguments, with appropriate size checks. The input filenames may be referenced from <code>argv</code> as long as the worker lifetime is contained within <code>main()</code>. Alternatively, copy them with checked capacities and clearly documented ownership. Avoid unbounded strings and unsafe format strings. Do not use C-string functions to determine the number of bytes returned by binary file I/O.</p>
+<p>Ensure task storage remains valid until the worker no longer needs it. Release allocated memory, file handles, and synchronization objects after their last use. Destroy mutexes and condition variables only when there are no remaining users or waiters. Include a short ownership description as comments.</p>
+</section>
+<section id="test-plan" class="level4">
+<h4 class="anchored" data-anchor-id="test-plan">Test Plan</h4>
+<p>Create local fixtures in the exercise directory:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb24"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb24-1"><a href="#cb24-1" aria-hidden="true" tabindex="-1"></a><span class="bu">printf</span> <span class="st">'a\nb\n'</span> <span class="op">&gt;</span> file1.txt</span>
+<span id="cb24-2"><a href="#cb24-2" aria-hidden="true" tabindex="-1"></a><span class="bu">printf</span> <span class="st">'A\000BCD'</span> <span class="op">&gt;</span> file2.bin</span>
+<span id="cb24-3"><a href="#cb24-3" aria-hidden="true" tabindex="-1"></a><span class="bu">:</span> <span class="op">&gt;</span> empty.txt</span>
+<span id="cb24-4"><a href="#cb24-4" aria-hidden="true" tabindex="-1"></a><span class="bu">printf</span> <span class="st">'hello'</span> <span class="op">&gt;</span> no-newline.txt</span>
+<span id="cb24-5"><a href="#cb24-5" aria-hidden="true" tabindex="-1"></a><span class="bu">printf</span> <span class="st">'x\ny\n'</span> <span class="op">&gt;</span> <span class="st">'name with spaces.txt'</span></span>
+<span id="cb24-6"><a href="#cb24-6" aria-hidden="true" tabindex="-1"></a><span class="bu">printf</span> <span class="st">'100%%\n'</span> <span class="op">&gt;</span> <span class="st">'percent%.txt'</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Use an unused filename for missing-file tests. Check these scenarios:</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Case</th>
+<th>Expected property</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>One worker, one file</td>
+<td>Correct byte and newline counts; successful exit.</td>
+</tr>
+<tr class="even">
+<td>Eight workers, one file</td>
+<td>One result; all workers exit normally.</td>
+</tr>
+<tr class="odd">
+<td>One worker, more than four files</td>
+<td>All tasks processed even with bounded capacity.</td>
+</tr>
+<tr class="even">
+<td>Three workers, six valid files</td>
+<td>Correct results in argument order.</td>
+</tr>
+<tr class="odd">
+<td>Same filename passed twice</td>
+<td>Two independent result entries.</td>
+</tr>
+<tr class="even">
+<td>Missing file between two valid files</td>
+<td>Both valid files still processed; failed count 1; non-zero exit.</td>
+</tr>
+<tr class="odd">
+<td>Empty and no-newline files</td>
+<td>Correct zero counts where appropriate.</td>
+</tr>
+<tr class="even">
+<td>Embedded null bytes</td>
+<td>Byte count includes every byte.</td>
+</tr>
+<tr class="odd">
+<td>Filenames with spaces or <code>%</code></td>
+<td>Filename is handled and printed literally.</td>
+</tr>
+<tr class="even">
+<td>0, 9, negative or non-numeric worker count</td>
+<td>Rejected before worker creation.</td>
+</tr>
+<tr class="odd">
+<td>No files or more than 100 files</td>
+<td>Rejected before worker creation.</td>
+</tr>
+<tr class="even">
+<td>Repeated runs with valid inputs</td>
+<td>Same report, no hang.</td>
+</tr>
+</tbody>
+</table>
+<p>Examples:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb25"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb25-1"><a href="#cb25-1" aria-hidden="true" tabindex="-1"></a><span class="fu">timeout</span> 10 ./38-concurrent-file-stats 1 file1.txt</span>
+<span id="cb25-2"><a href="#cb25-2" aria-hidden="true" tabindex="-1"></a><span class="fu">timeout</span> 10 ./38-concurrent-file-stats 8 file1.txt</span>
+<span id="cb25-3"><a href="#cb25-3" aria-hidden="true" tabindex="-1"></a><span class="fu">timeout</span> 10 ./38-concurrent-file-stats 3 file1.txt file2.bin empty.txt no-newline.txt <span class="st">'name with spaces.txt'</span> <span class="st">'percent%.txt'</span></span>
+<span id="cb25-4"><a href="#cb25-4" aria-hidden="true" tabindex="-1"></a><span class="fu">timeout</span> 10 ./38-concurrent-file-stats 3 file1.txt missing.txt file2.bin</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Use <code>wc -c</code> and <code>wc -l</code> to verify the counts independently. Repeat a mixed workload at least ten times with a timeout; also compile with <code>-O2</code>. If available, use AddressSanitizer and ThreadSanitizer in separate builds of the finished program. Explain why repeated successful execution is not proof of correctness and use your stated invariants to justify the design.</p>
+</section>
+<section id="suggested-assessment" class="level4">
+<h4 class="anchored" data-anchor-id="suggested-assessment">Suggested Assessment</h4>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 42%">
+<col style="width: 57%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Criterion</th>
+<th style="text-align: right;">Points</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Argument validation and correct task/result structure</td>
+<td style="text-align: right;">4</td>
+</tr>
+<tr class="even">
+<td>Worker creation, joining and lifecycle management</td>
+<td style="text-align: right;">5</td>
+</tr>
+<tr class="odd">
+<td>Bounded FIFO queue with mutex and condition variables</td>
+<td style="text-align: right;">7</td>
+</tr>
+<tr class="even">
+<td>Correct shutdown and liveness, including wakeup of waiting workers</td>
+<td style="text-align: right;">4</td>
+</tr>
+<tr class="odd">
+<td>Binary-safe file processing and deterministic report</td>
+<td style="text-align: right;">5</td>
+</tr>
+<tr class="even">
+<td>Memory safety, ownership and error handling</td>
+<td style="text-align: right;">5</td>
+</tr>
+<tr class="odd">
+<td><strong>Total</strong></td>
+<td style="text-align: right;"><strong>30</strong></td>
+</tr>
+</tbody>
+</table>
+<p>Dette er et egenprodusert vurderingsskjema, ikke NTNU sin offisielle poengfordeling. Delvis uttelling er naturlig dersom en avgrenset mekanisme fungerer, selv om integrasjonen ikke er komplett. Det er ikke krav om å implementere sockets, signal handling, fork, lock-free queues eller avanserte scheduling policies i denne oppgaven.</p>
+</section>
+</section>
+</section>
+<section id="sources-and-scope" class="level2">
+<h2 class="anchored" data-anchor-id="sources-and-scope">Sources and Scope</h2>
+<p>Oppgavene bygger på de følgende vedlagte prosjektkildene og de tre foregående kapitlene. Oppgaver merket New er nye anvendelser, ikke originaloppgaver fra emnet.</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Source</th>
+<th>Relevant sections</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>C Programming Exam Study Guide.rtf</code></td>
+<td>pthread functions, synchronization, security implications of C</td>
+</tr>
+<tr class="even">
+<td><code>pensum-idatt2202-clean.txt</code></td>
+<td>04 Concurrency and Threads; 07 Synchronization; 08 Advanced Synchronization and Deadlocks</td>
+</tr>
+<tr class="odd">
+<td><code>threading-exercises-1.pdf</code></td>
+<td>§§1.1, 1.2, 2</td>
+</tr>
+<tr class="even">
+<td><code>synchronisation-exercises (1).pdf</code></td>
+<td>§§1–5</td>
+</tr>
+<tr class="odd">
+<td><code>security-exercises.pdf</code></td>
+<td>§§1–3 (defensive analysis and safer code)</td>
+</tr>
+<tr class="even">
+<td><code>02-kernel_threads_processes-solution.pdf</code></td>
+<td>OBL2 §2</td>
+</tr>
+<tr class="odd">
+<td><code>03-synchronisation-solution.pdf</code></td>
+<td>OBL3, critical regions, blocking, race conditions and multicore synchronization</td>
+</tr>
+<tr class="even">
+<td><code>lab-øvinger-idatt2202.pdf</code></td>
+<td>Threading a server program (struct-based arguments)</td>
+</tr>
+<tr class="odd">
+<td><code>exam-h2023-solutions.pdf.pdf</code></td>
+<td>Q11, Q12, Q21</td>
+</tr>
+<tr class="even">
+<td><code>idatt2202-exam-h2024-solutions.pdf.pdf</code></td>
+<td>Q7, Q19, Q23</td>
+</tr>
+<tr class="odd">
+<td><code>idatt2202-exam-h2025-suggested-solution.pdf</code></td>
+<td>Q5, Q11, Q19, Q21, Q23</td>
+</tr>
+</tbody>
+</table>
+<p>De separate Canvas-filene som øvingene henviser til, blant annet <code>threadHello-unsafe.c</code>, <code>no-mutex.c</code>, <code>mutex.c</code>, <code>cond.c</code>, <code>sem.c</code>, <code>sem2.c</code> og <code>buffo.c</code>, er ikke tilgjengelige som selvstendige filer i prosjektet. De tilhørende oppgavene er derfor merket Modified og basert på de tilgjengelige oppgavetekstene, eller New der de er egenproduserte. Labben har vedlagt serverkode, men oppgavene her trenger ikke socket-programmering. Eksamensrekonstruksjonene bevarer de faglige kravene, men bruker gyldige pointer-typer, sikker ressursbruk og eksplisitte analyseantakelser. Offisielle poeng er kun oppgitt for kildeoppgavene. Avansert lock-implementering, Banker’s algorithm og praktisk utnyttelse av memory corruption inngår ikke i dette C-heftet; bruk de separate OS-notatene for teorien.</p>
+
+
+</section>
+
+</main> <!-- /main -->
+<script>
+// Quarto renders search in the sidebar and breadcrumbs in the page header.
+// Move the existing search control between Quarto's desktop and mobile headers.
+document.addEventListener("DOMContentLoaded", () => {
+  const search = document.getElementById("quarto-search");
+  const desktop = document.querySelector(".quarto-title-breadcrumbs");
+  const mobile = document.querySelector(".quarto-secondary-nav .quarto-page-breadcrumbs");
+  if (!search || !desktop || !mobile) return;
+
+  const desktopQuery = window.matchMedia("(min-width: 992px)");
+  let header;
+  function placeSearch() {
+    header = desktopQuery.matches ? desktop : mobile;
+    header.prepend(search);
+    document.documentElement.classList.add("search-header-ready");
+    positionDialog();
+  }
+  function positionDialog() {
+    if (!header) return;
+    const rect = header.getBoundingClientRect();
+    const root = document.documentElement.style;
+    root.setProperty("--header-search-left", `${rect.left}px`);
+    root.setProperty("--header-search-top", `${Math.max(8, rect.top)}px`);
+    root.setProperty("--header-search-width", `${rect.width}px`);
+  }
+  placeSearch();
+  desktopQuery.addEventListener("change", placeSearch);
+  window.addEventListener("resize", positionDialog);
+  window.addEventListener("scroll", positionDialog, { passive: true });
+  document.addEventListener("keydown", positionDialog, true);
+  search.addEventListener("click", positionDialog, true);
+  new MutationObserver(positionDialog).observe(document.body, { childList: true });
+});
+</script>
+<script>
+// Quarto 1.10 renders collapsible callout headers as non-focusable divs.
+// Keep Bootstrap's native click handling and expanded-state updates.
+document.addEventListener("DOMContentLoaded", () => {
+  const selector = ".semantic-solution .callout-header[data-bs-toggle='collapse']";
+  document.querySelectorAll(selector).forEach(header => {
+    header.tabIndex = 0;
+    header.setAttribute("role", "button");
+    const titleNode = header.querySelector(".callout-title-container")?.cloneNode(true);
+    titleNode?.querySelectorAll(".screen-reader-only").forEach(node => node.remove());
+    const title = titleNode?.textContent.trim();
+    if (title) header.setAttribute("aria-label", title);
+  });
+  document.addEventListener("keydown", event => {
+    if (event.defaultPrevented || event.repeat || !["Enter", " "].includes(event.key)) return;
+    if (!(event.target instanceof Element) || !event.target.matches(selector)) return;
+    event.preventDefault();
+    event.target.click();
+  });
+});
+</script>
+<script>
+(() => {
+   const root = document.querySelector('meta[name="quarto:offset"]')?.content || './';
+   const script = document.createElement('script');
+   script.src = root + 'active-recall/active-recall.js';
+   script.defer = true;
+   document.head.appendChild(script);
+ })();
+</script>
+<script id="quarto-html-after-body" type="application/javascript">
+  window.document.addEventListener("DOMContentLoaded", function (event) {
+    const icon = "";
+    const anchorJS = new window.AnchorJS();
+    anchorJS.options = {
+      placement: 'right',
+      icon: icon
+    };
+    anchorJS.add('.anchored');
+    const isCodeAnnotation = (el) => {
+      for (const clz of el.classList) {
+        if (clz.startsWith('code-annotation-')) {                     
+          return true;
+        }
+      }
+      return false;
+    }
+    const onCopySuccess = function(e) {
+      // button target
+      const button = e.trigger;
+      // don't keep focus
+      button.blur();
+      // flash "checked"
+      button.classList.add('code-copy-button-checked');
+      var currentTitle = button.getAttribute("title");
+      button.setAttribute("title", "Copied!");
+      let tooltip;
+      if (window.bootstrap) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "Copied!");
+        tooltip = new bootstrap.Tooltip(button, 
+          { trigger: "manual", 
+            customClass: "code-copy-button-tooltip",
+            offset: [0, -8]});
+        tooltip.show();    
+      }
+      setTimeout(function() {
+        if (tooltip) {
+          tooltip.hide();
+          button.removeAttribute("data-bs-title");
+          button.removeAttribute("data-bs-toggle");
+          button.removeAttribute("data-bs-placement");
+        }
+        button.setAttribute("title", currentTitle);
+        button.classList.remove('code-copy-button-checked');
+      }, 1000);
+      // clear code selection
+      e.clearSelection();
+    }
+    const getTextToCopy = function(trigger) {
+      const outerScaffold = trigger.parentElement.cloneNode(true);
+      const codeEl = outerScaffold.querySelector('code');
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+    }
+    const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+      text: getTextToCopy
+    });
+    clipboard.on('success', onCopySuccess);
+    if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+      const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+        text: getTextToCopy,
+        container: window.document.getElementById('quarto-embedded-source-code-modal')
+      });
+      clipboardModal.on('success', onCopySuccess);
+    }
+      var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+      var mailtoRegex = new RegExp(/^mailto:/);
+        var filterRegex = new RegExp('/' + window.location.host + '/');
+      var isInternal = (href) => {
+          return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+      }
+      // Inspect non-navigation links and adorn them if external
+     var links = window.document.querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+      for (var i=0; i<links.length; i++) {
+        const link = links[i];
+        if (!isInternal(link.href)) {
+          // undo the damage that might have been done by quarto-nav.js in the case of
+          // links that we want to consider external
+          if (link.dataset.originalHref !== undefined) {
+            link.href = link.dataset.originalHref;
+          }
+        }
+      }
+    function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+      const config = {
+        allowHTML: true,
+        maxWidth: 500,
+        delay: 100,
+        arrow: false,
+        appendTo: function(el) {
+            return el.parentElement;
+        },
+        interactive: true,
+        interactiveBorder: 10,
+        theme: 'quarto',
+        placement: 'bottom-start',
+      };
+      if (contentFn) {
+        config.content = contentFn;
+      }
+      if (onTriggerFn) {
+        config.onTrigger = onTriggerFn;
+      }
+      if (onUntriggerFn) {
+        config.onUntrigger = onUntriggerFn;
+      }
+      window.tippy(el, config); 
+    }
+    const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+    for (var i=0; i<noterefs.length; i++) {
+      const ref = noterefs[i];
+      tippyHover(ref, function() {
+        // use id or data attribute instead here
+        let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+        try { href = new URL(href).hash; } catch {}
+        const id = href.replace(/^#\/?/, "");
+        const note = window.document.getElementById(id);
+        if (note) {
+          return note.innerHTML;
+        } else {
+          return "";
+        }
+      });
+    }
+    const xrefs = window.document.querySelectorAll('a.quarto-xref');
+    const processXRef = (id, note) => {
+      // Strip column container classes
+      const stripColumnClz = (el) => {
+        el.classList.remove("page-full", "page-columns");
+        if (el.children) {
+          for (const child of el.children) {
+            stripColumnClz(child);
+          }
+        }
+      }
+      stripColumnClz(note)
+      if (id === null || id.startsWith('sec-')) {
+        // Special case sections, only their first couple elements
+        const container = document.createElement("div");
+        if (note.children && note.children.length > 2) {
+          container.appendChild(note.children[0].cloneNode(true));
+          for (let i = 1; i < note.children.length; i++) {
+            const child = note.children[i];
+            if (child.tagName === "P" && child.innerText === "") {
+              continue;
+            } else {
+              container.appendChild(child.cloneNode(true));
+              break;
+            }
+          }
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(container);
+          }
+          return container.innerHTML
+        } else {
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(note);
+          }
+          return note.innerHTML;
+        }
+      } else {
+        // Remove any anchor links if they are present
+        const anchorLink = note.querySelector('a.anchorjs-link');
+        if (anchorLink) {
+          anchorLink.remove();
+        }
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(note);
+        }
+        if (note.classList.contains("callout")) {
+          return note.outerHTML;
+        } else {
+          return note.innerHTML;
+        }
+      }
+    }
+    for (var i=0; i<xrefs.length; i++) {
+      const xref = xrefs[i];
+      tippyHover(xref, undefined, function(instance) {
+        instance.disable();
+        let url = xref.getAttribute('href');
+        let hash = undefined; 
+        if (url.startsWith('#')) {
+          hash = url;
+        } else {
+          try { hash = new URL(url).hash; } catch {}
+        }
+        if (hash) {
+          const id = hash.replace(/^#\/?/, "");
+          const note = window.document.getElementById(id);
+          if (note !== null) {
+            try {
+              const html = processXRef(id, note.cloneNode(true));
+              instance.setContent(html);
+            } finally {
+              instance.enable();
+              instance.show();
+            }
+          } else {
+            // See if we can fetch this
+            fetch(url.split('#')[0])
+            .then(res => res.text())
+            .then(html => {
+              const parser = new DOMParser();
+              const htmlDoc = parser.parseFromString(html, "text/html");
+              const note = htmlDoc.getElementById(id);
+              if (note !== null) {
+                const html = processXRef(id, note);
+                instance.setContent(html);
+              } 
+            }).finally(() => {
+              instance.enable();
+              instance.show();
+            });
+          }
+        } else {
+          // See if we can fetch a full url (with no hash to target)
+          // This is a special case and we should probably do some content thinning / targeting
+          fetch(url)
+          .then(res => res.text())
+          .then(html => {
+            const parser = new DOMParser();
+            const htmlDoc = parser.parseFromString(html, "text/html");
+            const note = htmlDoc.querySelector('main.content');
+            if (note !== null) {
+              // This should only happen for chapter cross references
+              // (since there is no id in the URL)
+              // remove the first header
+              if (note.children.length > 0 && note.children[0].tagName === "HEADER") {
+                note.children[0].remove();
+              }
+              const html = processXRef(null, note);
+              instance.setContent(html);
+            } 
+          }).finally(() => {
+            instance.enable();
+            instance.show();
+          });
+        }
+      }, function(instance) {
+      });
+    }
+        let selectedAnnoteEl;
+        const selectorForAnnotation = ( cell, annotation) => {
+          let cellAttr = 'data-code-cell="' + cell + '"';
+          let lineAttr = 'data-code-annotation="' +  annotation + '"';
+          const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+          return selector;
+        }
+        const selectCodeLines = (annoteEl) => {
+          const doc = window.document;
+          const targetCell = annoteEl.getAttribute("data-target-cell");
+          const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+          const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+          const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+          const lineIds = lines.map((line) => {
+            return targetCell + "-" + line;
+          })
+          let top = null;
+          let height = null;
+          let parent = null;
+          if (lineIds.length > 0) {
+              //compute the position of the single el (top and bottom and make a div)
+              const el = window.document.getElementById(lineIds[0]);
+              top = el.offsetTop;
+              height = el.offsetHeight;
+              parent = el.parentElement.parentElement;
+            if (lineIds.length > 1) {
+              const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+              const bottom = lastEl.offsetTop + lastEl.offsetHeight;
+              height = bottom - top;
+            }
+            if (top !== null && height !== null && parent !== null) {
+              // cook up a div (if necessary) and position it 
+              let div = window.document.getElementById("code-annotation-line-highlight");
+              if (div === null) {
+                div = window.document.createElement("div");
+                div.setAttribute("id", "code-annotation-line-highlight");
+                div.style.position = 'absolute';
+                parent.appendChild(div);
+              }
+              div.style.top = top - 2 + "px";
+              div.style.height = height + 4 + "px";
+              div.style.left = 0;
+              let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+              if (gutterDiv === null) {
+                gutterDiv = window.document.createElement("div");
+                gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+                gutterDiv.style.position = 'absolute';
+                const codeCell = window.document.getElementById(targetCell);
+                const gutter = codeCell.querySelector('.code-annotation-gutter');
+                gutter.appendChild(gutterDiv);
+              }
+              gutterDiv.style.top = top - 2 + "px";
+              gutterDiv.style.height = height + 4 + "px";
+            }
+            selectedAnnoteEl = annoteEl;
+          }
+        };
+        const unselectCodeLines = () => {
+          const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+          elementsIds.forEach((elId) => {
+            const div = window.document.getElementById(elId);
+            if (div) {
+              div.remove();
+            }
+          });
+          selectedAnnoteEl = undefined;
+        };
+          // Handle positioning of the toggle
+      window.addEventListener(
+        "resize",
+        throttle(() => {
+          elRect = undefined;
+          if (selectedAnnoteEl) {
+            selectCodeLines(selectedAnnoteEl);
+          }
+        }, 10)
+      );
+      function throttle(fn, ms) {
+      let throttle = false;
+      let timer;
+        return (...args) => {
+          if(!throttle) { // first call gets through
+              fn.apply(this, args);
+              throttle = true;
+          } else { // all the others get throttled
+              if(timer) clearTimeout(timer); // cancel #2
+              timer = setTimeout(() => {
+                fn.apply(this, args);
+                timer = throttle = false;
+              }, ms);
+          }
+        };
+      }
+        // Attach click handler to the DT
+        const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+        for (const annoteDlNode of annoteDls) {
+          annoteDlNode.addEventListener('click', (event) => {
+            const clickedEl = event.target;
+            if (clickedEl !== selectedAnnoteEl) {
+              unselectCodeLines();
+              const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+              if (activeEl) {
+                activeEl.classList.remove('code-annotation-active');
+              }
+              selectCodeLines(clickedEl);
+              clickedEl.classList.add('code-annotation-active');
+            } else {
+              // Unselect the line
+              unselectCodeLines();
+              clickedEl.classList.remove('code-annotation-active');
+            }
+          });
+        }
+    const findCites = (el) => {
+      const parentEl = el.parentElement;
+      if (parentEl) {
+        const cites = parentEl.dataset.cites;
+        if (cites) {
+          return {
+            el,
+            cites: cites.split(' ')
+          };
+        } else {
+          return findCites(el.parentElement)
+        }
+      } else {
+        return undefined;
+      }
+    };
+    var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+    for (var i=0; i<bibliorefs.length; i++) {
+      const ref = bibliorefs[i];
+      const citeInfo = findCites(ref);
+      if (citeInfo) {
+        tippyHover(citeInfo.el, function() {
+          var popup = window.document.createElement('div');
+          citeInfo.cites.forEach(function(cite) {
+            var citeDiv = window.document.createElement('div');
+            citeDiv.classList.add('hanging-indent');
+            citeDiv.classList.add('csl-entry');
+            var biblioDiv = window.document.getElementById('ref-' + cite);
+            if (biblioDiv) {
+              citeDiv.innerHTML = biblioDiv.innerHTML;
+            }
+            popup.appendChild(citeDiv);
+          });
+          return popup.innerHTML;
+        });
+      }
+    }
+  });
+  </script>
+</div> <!-- /content -->
+
+
+
+
+</body></html>

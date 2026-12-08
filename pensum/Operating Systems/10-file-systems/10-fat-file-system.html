@@ -1,0 +1,2351 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.10.18">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+
+<title>FAT File System – IDATT2202</title>
+<style>
+/* Default styles provided by pandoc.
+** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+*/
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: 1.5em;}
+div.column{flex: auto;}
+@media screen {
+div.columns{gap: min(4vw, 1.5em);}
+div.column{overflow-x: auto;}
+}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+</style>
+
+
+<script src="../../../site_libs/quarto-nav/quarto-nav.js"></script>
+<script src="../../../site_libs/quarto-nav/headroom.min.js"></script>
+<script src="../../../site_libs/clipboard/clipboard.min.js"></script>
+<script src="../../../site_libs/quarto-search/autocomplete.umd.js"></script>
+<script src="../../../site_libs/quarto-search/fuse.min.js"></script>
+<script src="../../../site_libs/quarto-search/quarto-search.js"></script>
+<meta name="quarto:offset" content="../../../">
+<script src="../../../site_libs/quarto-html/quarto.js" type="module"></script>
+<script src="../../../site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="../../../site_libs/quarto-html/popper.min.js"></script>
+<script src="../../../site_libs/quarto-html/tippy.umd.min.js"></script>
+<script src="../../../site_libs/quarto-html/anchor.min.js"></script>
+<link href="../../../site_libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="../../../site_libs/quarto-html/quarto-syntax-highlighting-dark-b85bc7c33db8c58e0ec93c3465666fed.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<script src="../../../site_libs/bootstrap/bootstrap.min.js"></script>
+<link href="../../../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="../../../site_libs/bootstrap/bootstrap-70e62c07278502d365a9c96796cc0f84.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="dark">
+<script id="quarto-search-options" type="application/json">{
+  "location": "sidebar",
+  "copy-button": false,
+  "collapse-after": 1,
+  "panel-placement": "start",
+  "type": "overlay",
+  "limit": 15,
+  "keyboard-shortcut": [
+    "/"
+  ],
+  "show-item-context": "tree",
+  "language": {
+    "search-no-results-text": "No results",
+    "search-matching-documents-text": "matching documents",
+    "search-copy-link-title": "Copy link to search",
+    "search-hide-matches-text": "Hide additional matches",
+    "search-more-match-text": "more match in this document",
+    "search-more-matches-text": "more matches in this document",
+    "search-clear-button-title": "Clear",
+    "search-text-placeholder": "Search notes...",
+    "search-detached-cancel-button-title": "Cancel",
+    "search-submit-button-title": "Submit",
+    "search-label": "Search"
+  }
+}</script>
+<script>
+// Restore the local preference before layout; the control joins the existing search bar.
+(() => {
+  const root = document.documentElement;
+  const storageKey = "idatt2202.focus-mode";
+  try {
+    root.classList.toggle("focus-mode", localStorage.getItem(storageKey) === "on");
+  } catch (_) { /* Reading still works when storage is unavailable. */ }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    const desktop = document.querySelector(".quarto-title-breadcrumbs");
+    const mobile = document.querySelector(".quarto-secondary-nav .quarto-page-breadcrumbs");
+    if (!desktop || !mobile || !document.getElementById("quarto-search")) {
+      root.classList.remove("focus-mode");
+      return;
+    }
+
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "focus-mode-toggle";
+    const icon = document.createElement("i");
+    icon.setAttribute("aria-hidden", "true");
+    button.append(icon);
+    const desktopQuery = window.matchMedia("(min-width: 992px)");
+
+    function updateButton() {
+      const active = root.classList.contains("focus-mode");
+      const label = active ? "Exit focus mode" : "Focus mode";
+      button.setAttribute("aria-pressed", String(active));
+      button.setAttribute("aria-label", label);
+      button.title = label;
+      icon.className = active ? "bi bi-fullscreen-exit" : "bi bi-fullscreen";
+    }
+
+    function placeButton() {
+      (desktopQuery.matches ? desktop : mobile).append(button);
+    }
+
+    function setFocus(active) {
+      // Keep the text nearest the upper reading area at the same viewport position.
+      const main = document.querySelector("main.content");
+      const anchor = main && [...main.querySelectorAll("p, li, pre, table, h2, h3, h4")]
+        .find(el => {
+          const rect = el.getBoundingClientRect();
+          return rect.bottom > 120 && rect.top < window.innerHeight && rect.height > 0;
+        });
+      const before = anchor?.getBoundingClientRect().top;
+      root.classList.toggle("focus-mode", active);
+      updateButton();
+      if (anchor && before !== undefined) {
+        window.scrollBy({ top: anchor.getBoundingClientRect().top - before, behavior: "instant" });
+      }
+      try { localStorage.setItem(storageKey, active ? "on" : "off"); } catch (_) {}
+      window.dispatchEvent(new Event("resize"));
+    }
+
+    button.addEventListener("click", () => setFocus(!root.classList.contains("focus-mode")));
+    document.addEventListener("keydown", event => {
+      if (event.key !== "Escape" || event.defaultPrevented || !root.classList.contains("focus-mode")) return;
+      const target = event.target;
+      if (target instanceof Element && target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='dialog'], [role='menu'], [aria-expanded='true']")) return;
+      if (document.querySelector("body.aa-Detached, .modal.show, dialog[open], [role='dialog'][aria-modal='true'], :popover-open")) return;
+      setFocus(false);
+    });
+    placeButton();
+    updateButton();
+    desktopQuery.addEventListener("change", placeButton);
+  });
+})();
+</script>
+
+  <script src="https://cdnjs.cloudflare.com/polyfill/v3/polyfill.min.js?features=es6"></script>
+  <script defer="" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-chtml.js" type="text/javascript"></script>
+
+<script type="text/javascript">
+const typesetMath = (el) => {
+  if (window.MathJax) {
+    // MathJax Typeset
+    window.MathJax.typeset([el]);
+  } else if (window.katex) {
+    // KaTeX Render
+    var mathElements = el.getElementsByClassName("math");
+    var macros = [];
+    for (var i = 0; i < mathElements.length; i++) {
+      var texText = mathElements[i].firstChild;
+      if (mathElements[i].tagName == "SPAN" && texText && texText.data) {
+        window.katex.render(texText.data, mathElements[i], {
+          displayMode: mathElements[i].classList.contains('display'),
+          throwOnError: false,
+          macros: macros,
+          fleqn: false
+        });
+      }
+    }
+  }
+}
+window.Quarto = {
+  typesetMath
+};
+</script>
+
+<link rel="stylesheet" href="../../../notebook.css">
+<link rel="stylesheet" href="../../../active-recall/active-recall.css">
+</head>
+
+<body class="nav-sidebar docked quarto-light">
+
+<div id="quarto-search-results"></div>
+  <header id="quarto-header" class="headroom fixed-top">
+  <nav class="quarto-secondary-nav">
+    <div class="container-fluid d-flex">
+      <button type="button" class="quarto-btn-toggle btn" data-bs-toggle="collapse" role="button" data-bs-target=".quarto-sidebar-collapse-item" aria-controls="quarto-sidebar" aria-expanded="false" aria-label="Toggle sidebar navigation" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
+        <i class="bi bi-layout-text-sidebar-reverse"></i>
+      </button>
+        <nav class="quarto-page-breadcrumbs" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item">Operating Systems</li><li class="breadcrumb-item"><a href="../../../pensum/Operating Systems/10-file-systems/01-persistent-storage-fundamentals.html">File Systems</a></li><li class="breadcrumb-item"><a href="../../../pensum/Operating Systems/10-file-systems/10-fat-file-system.html">FAT File System</a></li></ol></nav>
+        <a class="flex-grow-1" role="navigation" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item" aria-controls="quarto-sidebar" aria-expanded="false" aria-label="Toggle sidebar navigation" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">      
+        </a>
+      <button type="button" class="btn quarto-search-button" aria-label="Search" onclick="window.quartoOpenSearch();">
+        <i class="bi bi-search"></i>
+      </button>
+    </div>
+  </nav>
+</header>
+<!-- content -->
+<div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article">
+<!-- sidebar -->
+  <nav id="quarto-sidebar" class="sidebar collapse collapse-horizontal quarto-sidebar-collapse-item sidebar-navigation docked overflow-auto">
+    <div class="pt-lg-2 mt-2 text-left sidebar-header">
+    <div class="sidebar-title mb-0 py-0">
+      <a href="../../../">IDATT2202</a> 
+    </div>
+      </div>
+        <div class="mt-2 flex-shrink-0 align-items-center">
+        <div class="sidebar-search">
+        <div id="quarto-search" class="" title="Search"></div>
+        </div>
+        </div>
+    <div class="sidebar-menu-container"> 
+    <ul class="list-unstyled mt-1">
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-1" role="navigation" aria-expanded="true">
+ <span class="menu-text">Background</span></a>
+          <a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-1" role="navigation" aria-expanded="true" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-1" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-2" role="navigation" aria-expanded="false">
+ <span class="menu-text">Hardware</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-2" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-2" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/00-computer-basics/00-overview.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Introduksjon</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/00-computer-basics/01-ram.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">RAM</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/00-computer-basics/02-cpu-alu.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">ALU</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/00-computer-basics/03-cpu-cu.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Control Unit</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/00-computer-basics/04-cpu-cache.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Cache</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/00-computer-basics/05-cpu-registers.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Registers</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/00-computer-basics/06-instruction-cycle.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Instruction Cycle</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-3" role="navigation" aria-expanded="false">
+ <span class="menu-text">Linux</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-3" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-3" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/03-linux-unix/00-linux-cli.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Linux CLI</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/03-linux-unix/01-filesystem-cli.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Filesystem CLI</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/03-linux-unix/02-process-tools.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Process Tools</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/03-linux-unix/03-permissions.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Permissions</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/03-linux-unix/04-redirection-pipes.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Redirection and Pipes</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Background/03-linux-unix/05-compiling-debugging.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Compiling and Debugging</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-4" role="navigation" aria-expanded="true">
+ <span class="menu-text">C Programming</span></a>
+          <a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-4" role="navigation" aria-expanded="true" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-4" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-5" role="navigation" aria-expanded="false">
+ <span class="menu-text">Fundamentals</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-5" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-5" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/01-introduction-to-c.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Introduction to C</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/02-data-types-and-operators.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Data Types and Operators</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/03-control-flow-and-functions.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Control Flow and Functions</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/04-arrays-and-strings.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Arrays and Strings</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/05-pointers.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Pointers</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/06-memory-management.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Memory Management</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/07-structs-and-function-pointers.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Structs and Function Pointers</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/08-standard-io.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Standard I/O</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/09-command-line-arguments.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Command-Line Arguments</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/01-c-fundamentals/10-c-fundamentals-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">C Fundamentals - Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-6" role="navigation" aria-expanded="false">
+ <span class="menu-text">System Programming</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-6" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-6" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/01-libc-and-system-calls.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">libc and System Calls</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/02-file-io.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File I/O</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/03-process-management.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Process Management</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/04-pipes-and-redirection.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Pipes and Redirection</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/05-implementing-a-shell.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Implementing a Shell</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/06-signals.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Signals</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/07-memory-mapping.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Memory Mapping</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/02-system-programming/08-system-programming-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">System Programming - Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-7" role="navigation" aria-expanded="false">
+ <span class="menu-text">Concurrency &amp; Safety</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-7" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-7" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/03-concurrency-and-memory-safety/01-posix-threads.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">POSIX Threads</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/03-concurrency-and-memory-safety/02-thread-synchronization.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Thread Synchronization</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/03-concurrency-and-memory-safety/03-memory-safety.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Memory Safety</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/C/03-concurrency-and-memory-safety/04-concurrency-and-safety-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Concurrency and Safety - Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-8" role="navigation" aria-expanded="true">
+ <span class="menu-text">Operating Systems</span></a>
+          <a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-8" role="navigation" aria-expanded="true" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-8" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-9" role="navigation" aria-expanded="false">
+ <span class="menu-text">Introduction</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-9" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-9" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/01-introduction/1.1-what-is-an-operating-system.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">What Is an Operating System?</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/01-introduction/1.2-operating-system-evaluation.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Operating System Evaluation</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/01-introduction/1.3-operating-system-past-present-and-future.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Operating Systems: Past, Present, and Future</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-10" role="navigation" aria-expanded="false">
+ <span class="menu-text">Kernel Abstraction</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-10" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-10" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/01-process-abstraction.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">The Process Abstraction</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/02-process.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Process</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/03-dual-mode-operation.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Dual-Mode Operation</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/04-mode-transfers.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Types of Mode Transfer</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/05-safe-mode-transfer.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Safe Mode Transfer</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/06-secure-system-calls.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Secure System Calls</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/07-starting-a-new-processes.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Starting a New Process</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/08-upcalls.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Upcalls</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/09-booting-the-kernel.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Booting the Kernel</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/10-virtual-machines.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Virtual Machines</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/02-kernel-abstraction/11-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Kernel Abstraction — Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-11" role="navigation" aria-expanded="false">
+ <span class="menu-text">Programming Interface</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-11" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-11" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/03-programming-interface/00-programming-interface.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">The Programming Interface</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/03-programming-interface/01-process-managment.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Process Management</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/03-programming-interface/02-input-output.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Input / Output</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/03-programming-interface/03-implementing-a-shell.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Implementing a Shell</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/03-programming-interface/04-interprocess-communication.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Interprocess Communication</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/03-programming-interface/05-operating-system-structure.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Operating System Structure</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/03-programming-interface/06-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">The Programming Interface - Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-12" role="navigation" aria-expanded="false">
+ <span class="menu-text">Concurrency &amp; Threads</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-12" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-12" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/00-concurrency-and-threads.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Concurrency and Threads</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/01-thread-use-cases.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Thread Use Cases</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/02-thread-abstraction.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Thread Abstraction</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/03-simple-thread-api.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Simple Thread API</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/04-thread-data-structures.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Thread Data Structures</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/05-thread-life-cycle.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Thread Life Cycle</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/06-implementing-multithreaded-processes.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Implementing Multi-Threaded Processes</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/04-concurency-threads/07-concurrency-and-threads-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Concurrency and Threads — Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-13" role="navigation" aria-expanded="false">
+ <span class="menu-text">Address Translation</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-13" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-13" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/01-address-translation-concept.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Address Translation Concept</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/02-base-and-bounds.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Base and Bounds</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/03-segmentation.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Segmentation</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/04-paging.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Paging</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/05-multi-level-translation.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Multi-Level Translation</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/06-efficient-address-translation.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Efficient Address Translation</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/07-software-protection.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Software Protection</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/05-address-translation/08-address-translation-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Address Translation — Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-14" role="navigation" aria-expanded="false">
+ <span class="menu-text">Caching</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-14" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-14" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/01-cache-concept.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Cache Concept</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/02-memory-hierarchy.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Memory Hierarchy</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/03-when-caches-work-and-when-they-dont.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">When Caches Work and When They Do Not</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/04-memory-cache-lookup.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Memory Cache Lookup</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/05-replacement-policies.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Replacement Policies</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/06-memory-mapped-files.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Memory-Mapped Files</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/07-virtual-memory.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Virtual Memory</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/06-caching/08-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Caching and Virtual Memory — Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-15" role="navigation" aria-expanded="false">
+ <span class="menu-text">Synchronization</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-15" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-15" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/01-synchronization-challenges.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Synchronization Challenges</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/02-shared-objects.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Shared Objects</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/03-locks-mutual-exclusion.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Locks: Mutual Exclusion</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/04-condition-variables.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Condition Variables</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/05-designing-shared-objects.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Designing and Implementing Shared Objects</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/06-synchronization-case-studies.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Synchronization Case Studies</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/07-implementing-synchronization.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Implementing Synchronization</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/08-semaphores.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Semaphores</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/07-synchronization/09-synchronization-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Synchronization Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-16" role="navigation" aria-expanded="false">
+ <span class="menu-text">Deadlocks</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-16" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-16" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/01-multiprocessor-lock-performance.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Multiprocessor Lock Performance</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/02-lock-design-patterns.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Lock Design Patterns</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/03-mcs-locks.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">MCS Locks</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/04-read-copy-update.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Read-Copy-Update (RCU)</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/05-deadlock-fundamentals.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Deadlock Fundamentals</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/06-deadlock-prevention.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Deadlock Prevention</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/07-bankers-algorithm.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Deadlock Avoidance and Banker’s Algorithm</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/08-deadlock-detection-and-recovery.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Deadlock Detection and Recovery</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/08-advanced-synchronization-and-deadlocks/09-advanced-sync-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Advanced Synchronization Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-17" role="navigation" aria-expanded="false">
+ <span class="menu-text">Scheduling</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-17" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-17" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/01-scheduling-fundamentals.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Scheduling Fundamentals</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/02-fifo-and-sjf.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">FIFO and Shortest Job First</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/03-round-robin.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Round Robin Scheduling</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/04-max-min-fairness.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Max-Min Fairness</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/05-multilevel-feedback-queue.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Multi-Level Feedback Queue</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/06-multiprocessor-affinity-scheduling.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Multiprocessor Affinity Scheduling</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/07-parallel-application-scheduling.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Scheduling Parallel Applications</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/09-scheduling/08-scheduling-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Scheduling Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-18" role="navigation" aria-expanded="true">
+ <span class="menu-text">File Systems</span></a>
+          <a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-18" role="navigation" aria-expanded="true" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-18" class="collapse list-unstyled sidebar-section depth2 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/01-persistent-storage-fundamentals.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Persistent Storage Fundamentals</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/02-file-system-abstraction.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File System Abstraction</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/03-file-system-api.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File System API</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/04-file-system-layers-and-caching.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File System Layers and Caching</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/05-device-io-mechanisms.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Device I/O Mechanisms</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/06-magnetic-disks-and-scheduling.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Magnetic Disks and Scheduling</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/07-flash-storage-and-ssds.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Flash Storage and SSDs</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/08-file-system-implementation.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File System Implementation</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/09-directory-implementation.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Directory Implementation</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/10-fat-file-system.html" class="sidebar-item-text sidebar-link active">
+ <span class="menu-text">FAT File System</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/11-ffs-inodes-and-locality.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">FFS: Inodes and Locality</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/12-ntfs-extents-and-mft.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">NTFS: Extents and Master File Table</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/13-copy-on-write-file-systems.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Copy-on-Write File Systems</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/14-file-and-directory-access.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File and Directory Access</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/15-file-system-design-comparison.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File System Design Comparison</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/16-storage-and-io-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Storage and I/O Practical</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../../pensum/Operating Systems/10-file-systems/17-file-system-layout-practical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">File System Layout Practical</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+      </ul>
+  </li>
+    </ul>
+    </div>
+</nav>
+<div id="quarto-sidebar-glass" class="quarto-sidebar-collapse-item" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item"></div>
+<!-- margin-sidebar -->
+    <div id="quarto-margin-sidebar" class="sidebar margin-sidebar">
+        <nav id="TOC" role="doc-toc" class="toc-active">
+    <h2 id="toc-title">On this page</h2>
+   
+  <ul>
+  <li><a href="#file-allocation-table-fat" id="toc-file-allocation-table-fat" class="nav-link active" data-scroll-target="#file-allocation-table-fat">File Allocation Table (FAT)</a>
+  <ul class="collapse">
+  <li><a href="#how-the-fat-table-works" id="toc-how-the-fat-table-works" class="nav-link" data-scroll-target="#how-the-fat-table-works">How the FAT Table Works</a></li>
+  </ul></li>
+  <li><a href="#fat-file-system-layout" id="toc-fat-file-system-layout" class="nav-link" data-scroll-target="#fat-file-system-layout">FAT File System Layout</a>
+  <ul class="collapse">
+  <li><a href="#directories-and-file-metadata" id="toc-directories-and-file-metadata" class="nav-link" data-scroll-target="#directories-and-file-metadata">Directories and File Metadata</a></li>
+  <li><a href="#directories-are-also-stored-as-data" id="toc-directories-are-also-stored-as-data" class="nav-link" data-scroll-target="#directories-are-also-stored-as-data">Directories Are Also Stored as Data</a></li>
+  </ul></li>
+  <li><a href="#following-a-fat-chain" id="toc-following-a-fat-chain" class="nav-link" data-scroll-target="#following-a-fat-chain">Following a FAT Chain</a></li>
+  <li><a href="#sequential-and-random-file-access" id="toc-sequential-and-random-file-access" class="nav-link" data-scroll-target="#sequential-and-random-file-access">Sequential and Random File Access</a>
+  <ul class="collapse">
+  <li><a href="#sequential-access" id="toc-sequential-access" class="nav-link" data-scroll-target="#sequential-access">Sequential Access</a></li>
+  <li><a href="#random-access" id="toc-random-access" class="nav-link" data-scroll-target="#random-access">Random Access</a></li>
+  <li><a href="#does-every-fat-lookup-require-disk-io" id="toc-does-every-fat-lookup-require-disk-io" class="nav-link" data-scroll-target="#does-every-fat-lookup-require-disk-io">Does Every FAT Lookup Require Disk I/O?</a></li>
+  </ul></li>
+  <li><a href="#creating-appending-and-deleting-files" id="toc-creating-appending-and-deleting-files" class="nav-link" data-scroll-target="#creating-appending-and-deleting-files">Creating, Appending and Deleting Files</a>
+  <ul class="collapse">
+  <li><a href="#creating-a-new-file" id="toc-creating-a-new-file" class="nav-link" data-scroll-target="#creating-a-new-file">Creating a New File</a></li>
+  <li><a href="#appending-to-a-file" id="toc-appending-to-a-file" class="nav-link" data-scroll-target="#appending-to-a-file">Appending to a File</a></li>
+  <li><a href="#deleting-a-file" id="toc-deleting-a-file" class="nav-link" data-scroll-target="#deleting-a-file">Deleting a File</a></li>
+  </ul></li>
+  <li><a href="#free-space-management-and-fragmentation" id="toc-free-space-management-and-fragmentation" class="nav-link" data-scroll-target="#free-space-management-and-fragmentation">Free-Space Management and Fragmentation</a>
+  <ul class="collapse">
+  <li><a href="#fat-as-a-free-space-map" id="toc-fat-as-a-free-space-map" class="nav-link" data-scroll-target="#fat-as-a-free-space-map">FAT as a Free-Space Map</a></li>
+  <li><a href="#allocation-policies" id="toc-allocation-policies" class="nav-link" data-scroll-target="#allocation-policies">Allocation Policies</a></li>
+  <li><a href="#file-fragmentation" id="toc-file-fragmentation" class="nav-link" data-scroll-target="#file-fragmentation">File Fragmentation</a></li>
+  <li><a href="#deletes-leave-holes" id="toc-deletes-leave-holes" class="nav-link" data-scroll-target="#deletes-leave-holes">Deletes Leave Holes</a></li>
+  <li><a href="#defragmentation" id="toc-defragmentation" class="nav-link" data-scroll-target="#defragmentation">Defragmentation</a></li>
+  </ul></li>
+  <li><a href="#fat-limitations-and-design-tradeoffs" id="toc-fat-limitations-and-design-tradeoffs" class="nav-link" data-scroll-target="#fat-limitations-and-design-tradeoffs">FAT Limitations and Design Tradeoffs</a>
+  <ul class="collapse">
+  <li><a href="#random-access-performance" id="toc-random-access-performance" class="nav-link" data-scroll-target="#random-access-performance">Random Access Performance</a></li>
+  <li><a href="#limited-metadata-and-access-control" id="toc-limited-metadata-and-access-control" class="nav-link" data-scroll-target="#limited-metadata-and-access-control">Limited Metadata and Access Control</a></li>
+  <li><a href="#no-hard-links" id="toc-no-hard-links" class="nav-link" data-scroll-target="#no-hard-links">No Hard Links</a></li>
+  <li><a href="#maximum-volume-size-in-fat32" id="toc-maximum-volume-size-in-fat32" class="nav-link" data-scroll-target="#maximum-volume-size-in-fat32">Maximum Volume Size in FAT32</a></li>
+  <li><a href="#maximum-file-size-in-fat32" id="toc-maximum-file-size-in-fat32" class="nav-link" data-scroll-target="#maximum-file-size-in-fat32">Maximum File Size in FAT32</a></li>
+  <li><a href="#reliability" id="toc-reliability" class="nav-link" data-scroll-target="#reliability">Reliability</a></li>
+  </ul></li>
+  <li><a href="#when-is-fat-a-good-choice" id="toc-when-is-fat-a-good-choice" class="nav-link" data-scroll-target="#when-is-fat-a-good-choice">When Is FAT a Good Choice?</a></li>
+  </ul>
+</nav>
+    </div>
+<!-- main -->
+<main class="content" id="quarto-document-content">
+
+<header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item">Operating Systems</li><li class="breadcrumb-item"><a href="../../../pensum/Operating Systems/10-file-systems/01-persistent-storage-fundamentals.html">File Systems</a></li><li class="breadcrumb-item"><a href="../../../pensum/Operating Systems/10-file-systems/10-fat-file-system.html">FAT File System</a></li></ol></nav>
+<div class="quarto-title">
+<h1 class="title">FAT File System</h1>
+</div>
+
+
+
+<div class="quarto-title-meta">
+
+    
+  
+    
+  </div>
+  
+
+
+</header>
+
+
+<section id="file-allocation-table-fat" class="level2 semantic-numbered">
+<h2 class="semantic-numbered anchored" data-anchor-id="file-allocation-table-fat">File Allocation Table (FAT)</h2>
+<p><code>File Allocation Table (FAT)</code> er et filesystem som bruker en <strong>linked list</strong> til å holde oversikt over hvilke storage blocks som tilhører en fil. I stedet for at filens metadata inneholder en pointer til hver data block, bruker FAT en felles tabell med én entry for hver block på volumet.</p>
+<p>Hovedideen er enkel: En directory entry forteller hvor filen starter, og FAT-tabellen forteller hvor neste block i filen ligger. Ved å følge disse referansene kan filesystemet finne hele filinnholdet, selv om data blocks ligger spredt på storage.</p>
+<pre class="text"><code>Directory Entry
+"file.txt"
+     │
+     │ Start Block = 3
+     ▼
+   Block 3
+     │
+     ▼
+   Block 4
+     │
+     ▼
+   Block 7
+     │
+     ▼
+   Block 8
+     │
+     ▼
+     END</code></pre>
+<p>FAT er en relativt enkel filesystem-implementasjon og har vært mye brukt på blant annet USB-drives og minnekort. Den viktigste fordelen er at strukturen er lett å implementere og støttes av mange operativsystemer. Ulempene blir særlig tydelige ved <code>random access</code>, store filer og fragmentation.</p>
+<section id="how-the-fat-table-works" class="level3">
+<h3 class="anchored" data-anchor-id="how-the-fat-table-works">How the FAT Table Works</h3>
+<div class="semantic-definition callout callout-style-default callout-note callout-titled" title="Definisjon">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">Note</span>Definisjon
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p><code>FAT Array</code> — En tabell som har <strong>én entry for hver adresserbare data block</strong> i filesystemet. En FAT entry forteller enten hvilken block som kommer neste i en fil, at blocken er ledig, eller at filens block chain slutter her.</p>
+</div>
+</div>
+<p>I en forenklet modell har FAT entries tre mulige verdier:</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>FAT Entry</th>
+<th>Betydning</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>0</code></td>
+<td>Blocken er ledig</td>
+</tr>
+<tr class="even">
+<td><code>Next Block Number</code></td>
+<td>Blocken er i bruk, og verdien peker til neste block i filen</td>
+</tr>
+<tr class="odd">
+<td><code>END</code></td>
+<td>Dette er filens siste block</td>
+</tr>
+</tbody>
+</table>
+<p>FAT har også egne reserverte verdier, blant annet for ugyldige eller defekte blocks. Vi bruker <code>END</code> som en lesbar forkortelse for en spesiell end-of-chain-verdi.</p>
+<p>Anta at en fil består av fire blocks, som fysisk ligger på adressene <code>3</code>, <code>4</code>, <code>7</code> og <code>8</code>.</p>
+<pre class="text"><code>FAT Array
+
+Index       Value
+-----------------
+  3           4
+  4           7
+  5           0
+  6           0
+  7           8
+  8          END</code></pre>
+<p>Når filesystemet skal finne dataene til filen, starter det på block <code>3</code>. Deretter leser det <code>FAT[3] = 4</code>, som forteller at neste block er <code>4</code>. Videre viser <code>FAT[4] = 7</code>, og <code>FAT[7] = 8</code>, før <code>FAT[8] = END</code> markerer slutten på filen.</p>
+<pre class="text"><code>File's Logical Blocks:
+
+Block 0     Block 1     Block 2     Block 3
+   │           │           │           │
+   ▼           ▼           ▼           ▼
+Storage 3   Storage 4   Storage 7   Storage 8
+
+FAT Chain: 3 → 4 → 7 → 8 → END</code></pre>
+<p><strong>Det er viktig å skille FAT entry fra data block.</strong> <code>FAT[3]</code> inneholder ikke selve filinnholdet og ligger heller ikke inne i data block 3. Den er en entry i FAT-tabellen som forteller hvor filesystemet skal finne neste block. Selve dataene ligger i storage block 3.</p>
+<p>FAT-tabellen fungerer dermed som filenes felles <code>index structure</code>. Ved å følge entries i riktig rekkefølge kan filesystemet oversette en logisk fil til en sekvens av storage blocks.</p>
+<hr>
+</section>
+</section>
+<section id="fat-file-system-layout" class="level2 semantic-numbered">
+<h2 class="semantic-numbered anchored" data-anchor-id="fat-file-system-layout">FAT File System Layout</h2>
+<p>Et FAT-volume består av flere områder med forskjellige oppgaver. I en forenklet modell kan vi dele det inn i <strong>filesystem metadata, FAT array, directories og data blocks</strong>.</p>
+<pre class="text"><code>                    FAT Volume
+
+┌────────────────────────────────────────┐
+│ Boot / Volume Information              │
+├────────────────────────────────────────┤
+│ File Allocation Table                  │
+│ FAT[0], FAT[1], FAT[2], ...            │
+├────────────────────────────────────────┤
+│ Directory Data                         │
+│ Filenames, Start Blocks, Metadata      │
+├────────────────────────────────────────┤
+│ Data Blocks                            │
+│ Actual file and directory contents     │
+└────────────────────────────────────────┘</code></pre>
+<p>Den konkrete disk layouten varierer mellom FAT12, FAT16 og FAT32. De har også reserverte områder og kan ha flere kopier av FAT-tabellen. For å forstå hovedmekanismen holder det foreløpig å skille mellom <strong>tabellen som kobler blocks sammen</strong>, <strong>directories som lagrer filenames</strong>, og <strong>blocks som inneholder data</strong>.</p>
+<section id="directories-and-file-metadata" class="level3">
+<h3 class="anchored" data-anchor-id="directories-and-file-metadata">Directories and File Metadata</h3>
+<p>I FAT lagres mye av filens metadata direkte i dens <code>directory entry</code>. Dette er forskjellig fra FFS, der en directory entry vanligvis refererer til en separat inode som holder metadata og block pointers.</p>
+<p>En FAT directory entry inneholder blant annet informasjon om:</p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th>Information</th>
+<th>Hva brukes det til?</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><strong>Filename</strong></td>
+<td>Navnet som brukes for å finne filen</td>
+</tr>
+<tr class="even">
+<td><strong>Start Block</strong></td>
+<td>Den første data blocken i filens FAT chain</td>
+</tr>
+<tr class="odd">
+<td><strong>File Size</strong></td>
+<td>Filens størrelse i bytes</td>
+</tr>
+<tr class="even">
+<td><strong>Attributes</strong></td>
+<td>For eksempel read-only, hidden og directory</td>
+</tr>
+<tr class="odd">
+<td><strong>Timestamps</strong></td>
+<td>Informasjon om opprettelse og endringer</td>
+</tr>
+</tbody>
+</table>
+<p>Anta at directory-en <code>/photos</code> inneholder følgende fil:</p>
+<pre class="text"><code>Directory Entry
+
+Filename:      holiday.jpg
+Start Block:   9
+File Size:     20480 bytes</code></pre>
+<p>Med en block size på 4096 bytes består filen av fem data blocks. Directory entryen forteller bare hvor den første blocken ligger, mens FAT-tabellen brukes til å finne resten.</p>
+<pre class="text"><code>"holiday.jpg"
+      │
+      ▼
+Directory Entry
+Start Block = 9
+Size = 20480
+      │
+      ▼
+     FAT
+      │
+      ▼
+9 → 10 → 11 → 3 → 18 → END</code></pre>
+<p>Selve filnavnet brukes altså for å finne directory entryen. Deretter bruker filesystemet start block og FAT-tabellen for å finne filens data.</p>
+<p><strong>FAT lagrer normalt ikke en separat inode med alle filens block pointers.</strong> Directory entryen holder den viktigste filinformasjonen, mens block chain er representert gjennom FAT-tabellen.</p>
+<p>En tom fil kan ha størrelse <code>0</code> uten å ha fått allokert en data block. Når programmet senere skriver data til filen, kan filesystemet finne en ledig block og oppdatere directory entryen med filens start block.</p>
+</section>
+<section id="directories-are-also-stored-as-data" class="level3">
+<h3 class="anchored" data-anchor-id="directories-are-also-stored-as-data">Directories Are Also Stored as Data</h3>
+<p>Directories i FAT lagres også på filesystemet og inneholder entries for filer og subdirectories. En vanlig subdirectory kan selv være lagret som en chain av blocks, på samme måte som en regular file.</p>
+<p>Når kernel følger en path, må den derfor finne directory-en, lese de relevante directory entries og fortsette til neste del av pathen. Når den endelig finner målfilen, bruker den målfilens start block til å følge dens FAT chain.</p>
+<p>Dette gjør at FAT kan bruke den samme enkle block-chain-mekanismen til å administrere både file data og directory data.</p>
+<hr>
+</section>
+</section>
+<section id="following-a-fat-chain" class="level2 semantic-numbered">
+<h2 class="semantic-numbered anchored" data-anchor-id="following-a-fat-chain">Following a FAT Chain</h2>
+<p>Vi kan bruke samme eksempel som i forelesningen, der én fil starter på block <code>9</code> og består av fem blocks, mens en annen starter på block <code>12</code> og består av to blocks.</p>
+<pre class="text"><code>File A:
+Start Block = 9
+
+9 → 10 → 11 → 3 → 18 → END
+
+
+File B:
+Start Block = 12
+
+12 → 16 → END</code></pre>
+<p>De relevante entries i FAT-tabellen blir:</p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th>FAT Index</th>
+<th>Value</th>
+<th>Betydning</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>3</code></td>
+<td><code>18</code></td>
+<td>Etter block 3 kommer block 18</td>
+</tr>
+<tr class="even">
+<td><code>9</code></td>
+<td><code>10</code></td>
+<td>Etter block 9 kommer block 10</td>
+</tr>
+<tr class="odd">
+<td><code>10</code></td>
+<td><code>11</code></td>
+<td>Etter block 10 kommer block 11</td>
+</tr>
+<tr class="even">
+<td><code>11</code></td>
+<td><code>3</code></td>
+<td>Etter block 11 kommer block 3</td>
+</tr>
+<tr class="odd">
+<td><code>12</code></td>
+<td><code>16</code></td>
+<td>Etter block 12 kommer block 16</td>
+</tr>
+<tr class="even">
+<td><code>16</code></td>
+<td><code>END</code></td>
+<td>Siste block i File B</td>
+</tr>
+<tr class="odd">
+<td><code>18</code></td>
+<td><code>END</code></td>
+<td>Siste block i File A</td>
+</tr>
+</tbody>
+</table>
+<p>Filenes logiske og fysiske block-rekkefølge er altså forskjellig:</p>
+<pre class="text"><code>File A
+
+Logical Block:     0     1     2     3     4
+                   │     │     │     │     │
+                   ▼     ▼     ▼     ▼     ▼
+Storage Block:     9    10    11     3    18</code></pre>
+<p>Filesystemet vet hvilken block som kommer neste fordi hver FAT entry inneholder neste block number. De fysiske block-numrene trenger ikke være sortert eller sammenhengende.</p>
+<p><strong>En FAT chain beskriver rekkefølgen på blocks i filen, ikke rekkefølgen på blocks på lagringsenheten.</strong></p>
+<p>Dette er en styrke ved FAT fordi filen kan utvides med en hvilken som helst ledig block. Samtidig skaper det et problem: Hvis filesystemet vil finne en block langt ute i filen, må det normalt følge kjeden fra starten.</p>
+<hr>
+</section>
+<section id="sequential-and-random-file-access" class="level2 semantic-numbered">
+<h2 class="semantic-numbered anchored" data-anchor-id="sequential-and-random-file-access">Sequential and Random File Access</h2>
+<section id="sequential-access" class="level3">
+<h3 class="anchored" data-anchor-id="sequential-access">Sequential Access</h3>
+<p>Ved <code>sequential access</code> leser programmet filens data i rekkefølge. FAT passer relativt godt til dette fordi filesystemet kan følge block chain videre fra den nåværende posisjonen.</p>
+<p>Anta at programmet skal lese hele File A:</p>
+<pre class="text"><code>Start Block = 9
+
+Read Block 9
+     │
+     ▼
+FAT[9] = 10
+     │
+     ▼
+Read Block 10
+     │
+     ▼
+FAT[10] = 11
+     │
+     ▼
+Read Block 11
+     │
+     ▼
+     ...</code></pre>
+<p>Når filesystemet allerede vet hvilken block det leser, trenger det bare å følge neste FAT entry for å finne neste del av filen. Det trenger ikke starte fra første block for hver sequential read dersom det beholder den nåværende posisjonen.</p>
+<p><strong>Sequential access krever derfor ikke at hele FAT chain gjennomgås fra starten for hver block.</strong> Det er likevel en fordel om data blocks ligger fysisk nær hverandre, fordi det kan redusere storage-I/O-kostnaden.</p>
+</section>
+<section id="random-access" class="level3">
+<h3 class="anchored" data-anchor-id="random-access">Random Access</h3>
+<p><code>Random Access</code> betyr at et program ønsker å lese eller skrive en bestemt logical file block uten nødvendigvis å ha lest de foregående blocks først.</p>
+<p>Anta at programmet ønsker <strong>logical block 4</strong> i File A. Directory entryen inneholder bare start block <code>9</code>. For å finne logical block 4 må filesystemet derfor følge FAT chain:</p>
+<pre class="text"><code>Logical Block 0: Storage 9
+                  │ FAT[9] = 10
+                  ▼
+Logical Block 1: Storage 10
+                  │ FAT[10] = 11
+                  ▼
+Logical Block 2: Storage 11
+                  │ FAT[11] = 3
+                  ▼
+Logical Block 3: Storage 3
+                  │ FAT[3] = 18
+                  ▼
+Logical Block 4: Storage 18</code></pre>
+<p>Filesystemet må følge fire FAT-links for å komme fra logical block 0 til logical block 4.</p>
+<p>For å finne logical block <code>n</code> i en FAT chain må filesystemet i den grunnleggende modellen følge <code>n</code> links fra start block. Oppslagskostnaden vokser dermed lineært med avstanden fra filens begynnelse.</p>
+<p><span class="math display">\[
+T_{\text{lookup}} = O(n)
+\]</span></p>
+<p>Dette er hovedproblemet med FAT ved random access. En stor fil kan inneholde svært mange blocks, og et oppslag langt ute i filen kan kreve at filesystemet følger en lang kjede.</p>
+</section>
+<section id="does-every-fat-lookup-require-disk-io" class="level3">
+<h3 class="anchored" data-anchor-id="does-every-fat-lookup-require-disk-io">Does Every FAT Lookup Require Disk I/O?</h3>
+<p>FAT-tabellen ligger persistent på storage, men operativsystemet kan beholde den i RAM for å forbedre performance.</p>
+<p>Hvis FAT-tabellen er cached, kan kernel følge entries gjennom memory accesses:</p>
+<pre class="text"><code>FAT Cached in RAM
+
+Start Block 9
+     │
+     ▼
+FAT[9] → FAT[10] → FAT[11] → FAT[3]
+     │
+     ▼
+Storage Block 18
+     │
+     ▼
+Read requested data</code></pre>
+<p>I dette tilfellet trenger ikke hver FAT-link en separat fysisk disk read. Oppslagene kan utføres i RAM, og deretter kan kernel hente den aktuelle data blocken dersom den ikke allerede er cached.</p>
+<p>Hvis FAT-tabellen derimot ikke finnes i RAM, kan filesystemet måtte hente relevante deler av tabellen fra storage. Da kan chain traversal bli betydelig dyrere.</p>
+<p><strong>Det er viktig å skille mellom antall FAT lookups og antall fysiske disk accesses.</strong> Random access krever fortsatt mange logiske oppslag, selv om caching kan gjøre hvert oppslag mye raskere.</p>
+<p>Å cache FAT-tabellen bruker også RAM. Siden tabellen har en entry for hver block på volumet, vokser størrelsen på tabellen med antallet storage blocks.</p>
+<hr>
+</section>
+</section>
+<section id="creating-appending-and-deleting-files" class="level2 semantic-numbered">
+<h2 class="semantic-numbered anchored" data-anchor-id="creating-appending-and-deleting-files">Creating, Appending and Deleting Files</h2>
+<p>FAT bruker den samme tabellen til å finne file data og administrere ledig plass. Dette gjør mange filoperasjoner enkle å implementere, men betyr også at FAT entries må oppdateres når filer opprettes, utvides eller slettes.</p>
+<section id="creating-a-new-file" class="level3">
+<h3 class="anchored" data-anchor-id="creating-a-new-file">Creating a New File</h3>
+<p>Når et program oppretter en fil, må filesystemet opprette en directory entry med filnavn og metadata. En helt tom fil trenger ikke nødvendigvis en data block.</p>
+<p>Når programmet skriver data til filen for første gang, finner filesystemet en ledig block og registrerer den som filens start block.</p>
+<pre class="text"><code>Create "data.txt"
+       │
+       ▼
+Create Directory Entry
+       │
+       ▼
+Write first block
+       │
+       ▼
+Find free storage block 3
+       │
+       ▼
+FAT[3] = END
+       │
+       ▼
+Directory Entry:
+Start Block = 3</code></pre>
+<p>Etter dette består filen av én data block:</p>
+<pre class="text"><code>data.txt → Block 3 → END</code></pre>
+<p>Hvis programmet skriver mindre enn én hel filesystem block, må filens metadata fortsatt angi den faktiske størrelsen i bytes. Blocken kan være større enn innholdet programmet har skrevet.</p>
+</section>
+<section id="appending-to-a-file" class="level3">
+<h3 class="anchored" data-anchor-id="appending-to-a-file">Appending to a File</h3>
+<p>Når et program legger mer data til slutten av filen, kan filesystemet måtte allokere en ny data block.</p>
+<p>Anta at filen allerede bruker block <code>3</code>, og at block <code>4</code> er ledig. Filesystemet kan allokere block <code>4</code> og endre den gamle end-of-chain-entryen.</p>
+<pre class="text"><code>Before Append:
+
+Directory: Start Block = 3
+
+FAT[3] = END
+
+
+After Append:
+
+FAT[3] = 4
+FAT[4] = END
+
+File: 3 → 4 → END</code></pre>
+<p>Filesystemet må også oppdatere filens størrelse i directory entryen, slik at den samsvarer med den logiske mengden data programmet har lagret.</p>
+<p>Dette er en av grunnene til at FAT er relativt enkel å implementere. Når filesystemet kjenner filens siste block og har funnet en ledig block, trenger det bare å oppdatere noen få FAT entries.</p>
+<p>Det finnes likevel en kostnad: Hvis filesystemet <strong>ikke allerede kjenner siste block</strong>, må det følge FAT chain til <code>END</code> før det kan legge til en ny block. En lang chain kan derfor gjøre append dyrere, selv om selve koblingen av en ny block er enkel.</p>
+</section>
+<section id="deleting-a-file" class="level3">
+<h3 class="anchored" data-anchor-id="deleting-a-file">Deleting a File</h3>
+<p>Når en fil slettes, må filesystemet frigjøre blocks som tilhører filen. FAT gjør dette ved å følge filens block chain og markere hver FAT entry som ledig.</p>
+<p>Anta at filen bruker:</p>
+<pre class="text"><code>3 → 4 → 7 → 8 → END</code></pre>
+<p>Filesystemet følger først kjeden for å finne alle blocks som tilhører filen:</p>
+<pre class="text"><code>FAT[3] = 4
+FAT[4] = 7
+FAT[7] = 8
+FAT[8] = END</code></pre>
+<p>Deretter kan det markere dem som ledige:</p>
+<pre class="text"><code>After Deletion:
+
+FAT[3] = 0
+FAT[4] = 0
+FAT[7] = 0
+FAT[8] = 0</code></pre>
+<p>Directory entryen fjernes eller markeres som slettet, og blocks kan senere allokeres til andre filer.</p>
+<p><strong>Sletting krever ikke at dataene fysisk overskrives med nuller.</strong> Det er tilstrekkelig å fjerne filens directory entry og gjøre de tidligere allokerte blocks tilgjengelige for gjenbruk.</p>
+<p>Siden filens blocks finnes gjennom en chain, må filesystemet normalt følge kjeden for å frigjøre alle blocks. Arbeidet øker derfor med antallet blocks filen består av.</p>
+<hr>
+</section>
+</section>
+<section id="free-space-management-and-fragmentation" class="level2 semantic-numbered">
+<h2 class="semantic-numbered anchored" data-anchor-id="free-space-management-and-fragmentation">Free-Space Management and Fragmentation</h2>
+<section id="fat-as-a-free-space-map" class="level3">
+<h3 class="anchored" data-anchor-id="fat-as-a-free-space-map">FAT as a Free-Space Map</h3>
+<p>FAT-tabellen har to oppgaver:</p>
+<ol type="1">
+<li>Den fungerer som <strong>index structure</strong> ved å koble blocks som tilhører samme fil.</li>
+<li>Den fungerer som <strong>free-space map</strong> ved å markere hvilke blocks som er ledige.</li>
+</ol>
+<p>I FAT representerer verdien <code>0</code> normalt en ledig data block.</p>
+<pre class="text"><code>FAT Array
+
+Index:     3   4   5   6   7   8
+Value:     4   E   0   0   8   E
+                    ▲   ▲
+                 Free Blocks</code></pre>
+<p>Når filesystemet skal utvide en fil, kan det søke gjennom FAT-tabellen etter en entry med verdien <code>0</code>. Når en block er valgt, oppdateres entryen slik at den inngår i den riktige filens chain.</p>
+<p>Til forskjell fra FFS trenger FAT derfor ikke en separat bitmap for å holde oversikt over ledige data blocks. Denne informasjonen ligger allerede i FAT array.</p>
+</section>
+<section id="allocation-policies" class="level3">
+<h3 class="anchored" data-anchor-id="allocation-policies">Allocation Policies</h3>
+<p>Når FAT-tabellen viser hvilke blocks som er ledige, må filesystemet bestemme hvilken block som skal brukes.</p>
+<p>En enkel policy er <code>First Fit</code>, der filesystemet søker etter den første ledige blocken i et bestemt søkeområde. En annen er <code>Next Fit</code>, der søket fortsetter fra stedet forrige allokering sluttet.</p>
+<p><code>Next Fit</code> — En allocation policy som <strong>søker etter neste ledige block fra den siste allokeringsposisjonen</strong>, i stedet for å begynne søket på nytt fra starten hver gang.</p>
+<p>Slike policies er enkle å implementere og kan finne ledige blocks uten kompliserte datastrukturer. Men de tar ikke nødvendigvis hensyn til hvor filens eksisterende blocks ligger.</p>
+<p>Anta at en fil bruker block <code>3</code> og <code>4</code>, men blocks <code>5</code> og <code>6</code> allerede tilhører en annen fil. Når den første filen skal utvides, kan filesystemet måtte fortsette på block <code>7</code>.</p>
+<pre class="text"><code>Storage:
+
+[ 3 ][ 4 ][ 5 ][ 6 ][ 7 ][ 8 ]
+  A    A    B    B    A    A
+
+File A: 3 → 4 → 7 → 8 → END</code></pre>
+<p>Filen er fortsatt logisk sammenhengende, fordi FAT chain beskriver riktig rekkefølge. Men dataene er ikke fysisk sammenhengende på storage.</p>
+</section>
+<section id="file-fragmentation" class="level3">
+<h3 class="anchored" data-anchor-id="file-fragmentation">File Fragmentation</h3>
+<p><span class="term">Fragmentation</span> — At blocks som tilhører samme fil, ligger fordelt på flere adskilte områder på lagringsenheten.</p>
+<p>FAT kan lett bli fragmented fordi nye blocks kan allokeres der det tilfeldigvis finnes ledig plass. Etter hvert som filer opprettes, utvides og slettes, kan ledige blocks bli fordelt mellom eksisterende filer.</p>
+<pre class="text"><code>Contiguous File:
+
+[ A ][ A ][ A ][ A ][ _ ][ _ ]
+
+
+Fragmented File:
+
+[ A ][ A ][ B ][ B ][ A ][ A ]</code></pre>
+<p>Begge layoutene kan representere en fil med fire data blocks. Men i den fragmented varianten må en HDD kanskje utføre ekstra seek og rotational delay for å lese hele filen sekvensielt.</p>
+<p>Dette blir spesielt viktig for store filer. Hvis mange av filens blocks ligger langt fra hverandre, kan fysisk sequential access bli betydelig tregere selv om programmet leser filen i riktig logisk rekkefølge.</p>
+</section>
+<section id="deletes-leave-holes" class="level3">
+<h3 class="anchored" data-anchor-id="deletes-leave-holes">Deletes Leave Holes</h3>
+<p>Et typisk problem oppstår når flere filer opprettes, og en av dem senere slettes.</p>
+<pre class="text"><code>Initial Layout:
+
+[ A ][ A ][ B ][ B ][ C ][ C ][ _ ][ _ ]
+
+
+Delete File B:
+
+[ A ][ A ][ _ ][ _ ][ C ][ C ][ _ ][ _ ]
+
+
+Create File D (4 blocks):
+
+[ A ][ A ][ D ][ D ][ C ][ C ][ D ][ D ]</code></pre>
+<p>FAT kan bruke de ledige blocks som ble frigjort etter slettingen av B, og deretter fortsette på de neste tilgjengelige blocks.</p>
+<p>File D blir da representert som én FAT chain, selv om den bruker to fysiske områder:</p>
+<pre class="text"><code>File D:
+
+3 → 4 → 7 → 8 → END
+
+Extent 1: [3, 4]
+Extent 2: [7, 8]</code></pre>
+<p><code>Extent</code> er en sammenhengende rekke storage blocks. I dette eksemplet består File D av to extents, men FAT registrerer fortsatt hver block separat gjennom linked-list entries.</p>
+<p>Filesystemet trenger altså ikke ha sammenhengende ledig plass for å opprette filen. Det kan bruke flere mindre områder. Ulempen er at den resulterende filen kan få dårlig <code>spatial locality</code>.</p>
+</section>
+<section id="defragmentation" class="level3">
+<h3 class="anchored" data-anchor-id="defragmentation">Defragmentation</h3>
+<p><code>Defragmentation</code> — En operasjon som forsøker å <strong>flytte blocks fra spredte områder til mer sammenhengende plasseringer</strong>.</p>
+<p>Hvis en fil består av flere extents, kan et defragmentation-verktøy kopiere dataene til nye blocks som ligger nærmere hverandre. Deretter oppdateres FAT chain slik at den peker til den nye plasseringen.</p>
+<pre class="text"><code>Before Defragmentation:
+
+3 → 4 → 7 → 8
+
+
+After Defragmentation:
+
+3 → 4 → 5 → 6</code></pre>
+<p>For programmet kan filen fortsatt ha samme filename og samme logiske innhold. Det som endres, er hvordan dataene er plassert på storage.</p>
+<p>Dette kan forbedre sequential performance på HDD-er fordi færre seeks blir nødvendige. Det er likevel en ekstra operasjon som krever at eksisterende data flyttes og FAT-tabellen oppdateres.</p>
+<p><strong>FAT sin enkelhet ved allocation gjør det mulig å lagre filer på spredte blocks, men kan samtidig gi dårlig spatial locality over tid.</strong></p>
+<hr>
+</section>
+</section>
+<section id="fat-limitations-and-design-tradeoffs" class="level2 semantic-numbered">
+<h2 class="semantic-numbered anchored" data-anchor-id="fat-limitations-and-design-tradeoffs">FAT Limitations and Design Tradeoffs</h2>
+<p>FAT er enkelt og kompatibelt med mange operativsystemer, men designet har flere begrensninger. De viktigste følger direkte av at filene er linked lists, og at metadata lagres i directory entries.</p>
+<section id="random-access-performance" class="level3">
+<h3 class="anchored" data-anchor-id="random-access-performance">Random Access Performance</h3>
+<p>FAT lagrer bare filens start block i directory entryen. For å finne logical block <code>n</code> må filesystemet normalt følge <code>n</code> links gjennom FAT array.</p>
+<p>Dette gir en lookup-kostnad på <code>O(n)</code>, mens en tree-based index kan finne blocks gjennom et mindre antall oppslag. Problemet blir derfor tydeligst når et program ofte leser eller skriver tilfeldige deler av store filer.</p>
+<p>En liten fil med bare én data block har derimot ingen lang FAT chain å følge. <strong>Det er derfor ikke selve FAT chain-traverseringen som gjør enhver liten fil treg.</strong> Kostnaden ved directory lookup, metadata og eventuelle disk accesses kan likevel være stor sammenlignet med mengden nyttedata i en liten fil.</p>
+</section>
+<section id="limited-metadata-and-access-control" class="level3">
+<h3 class="anchored" data-anchor-id="limited-metadata-and-access-control">Limited Metadata and Access Control</h3>
+<p>Tradisjonell FAT lagrer metadata som filename, size, timestamps og enkle file attributes. Den har derimot ikke den samme per-file metadata-strukturen som Unix filesystems bruker til blant annet owner, group og permissions.</p>
+<p>Det betyr at FAT ikke har vanlig Unix-basert per-file access control med forskjellige eier- og grupperettigheter. Et operativsystem kan fremdeles pålegge tilgangsregler på andre nivåer, for eksempel gjennom mount options, men denne informasjonen er ikke lagret som ordinære Unix-permissions for hver FAT-fil.</p>
+</section>
+<section id="no-hard-links" class="level3">
+<h3 class="anchored" data-anchor-id="no-hard-links">No Hard Links</h3>
+<p>FAT lagrer filmetadata direkte i directory entryen. Dette gjør det vanskelig å la flere forskjellige directory entries referere til samme underliggende fil og samtidig holde metadata og reference counts konsistente.</p>
+<p>FAT støtter derfor ikke vanlige Unix <code>hard links</code>.</p>
+<pre class="text"><code>FFS:
+
+"name1" ──┐
+          ├──► Shared Inode ───► File Data
+"name2" ──┘
+
+
+FAT:
+
+"name1" ──► Directory Entry ───► FAT Chain</code></pre>
+<p>En ny FAT directory entry representerer normalt en egen fil, med egne metadata og egen block chain. Hvis brukeren ønsker to uavhengige filnavn med samme innhold, må dataene vanligvis kopieres.</p>
+</section>
+<section id="maximum-volume-size-in-fat32" class="level3">
+<h3 class="anchored" data-anchor-id="maximum-volume-size-in-fat32">Maximum Volume Size in FAT32</h3>
+<p>FAT finnes i flere varianter, blant annet FAT12, FAT16 og FAT32. De bruker samme grunnidé med en File Allocation Table, men har forskjellig antall bits tilgjengelig for block identifiers.</p>
+<p>I FAT32 er en FAT entry på <strong>32 bits</strong>, men de øverste fire bits er reservert. Det betyr at FAT32 bruker <strong>28 bits til å identifisere data blocks</strong>.</p>
+<p>I den forenklede modellen gir dette maksimalt:</p>
+<p><span class="math display">\[
+2^{28} \text{ blocks}
+\]</span></p>
+<p>Hvis filesystemet bruker blocks på <code>4096 bytes</code>, blir maksimal volume-kapasitet:</p>
+<p><span class="math display">\[
+2^{28} \times 4096
+\]</span></p>
+<p>Siden:</p>
+<p><span class="math display">\[
+4096 = 2^{12}
+\]</span></p>
+<p>får vi:</p>
+<p><span class="math display">\[
+2^{28} \times 2^{12} = 2^{40} \text{ bytes}
+\]</span></p>
+<p><span class="math display">\[
+\boxed{2^{40} \text{ bytes} = 1 \text{ TiB}}
+\]</span></p>
+<p><strong>Med 28 bits til block addressing og 4 KiB blocks gir modellen altså omtrent 1 TiB maksimal volume size.</strong></p>
+<p>Den faktiske grensen kan være noe lavere på grunn av reserverte block identifiers og andre formatbegrensninger. Beregningen viser likevel hvordan maksimal kapasitet avhenger av antallet adresserbare blocks og størrelsen på hver block.</p>
+<p>Større blocks kan øke maksimal volume size, men fører også til mer <code>internal fragmentation</code> for små filer. Dette viser en viktig avveining mellom capacity og storage efficiency.</p>
+</section>
+<section id="maximum-file-size-in-fat32" class="level3">
+<h3 class="anchored" data-anchor-id="maximum-file-size-in-fat32">Maximum File Size in FAT32</h3>
+<p>FAT32 lagrer filstørrelsen i et felt på <code>32 bits</code>. Dette setter en separat grense for hvor stor én enkelt fil kan være.</p>
+<p>Den største representerbare størrelsen er:</p>
+<p><span class="math display">\[
+2^{32} - 1 \text{ bytes}
+\]</span></p>
+<p><span class="math display">\[
+\boxed{4\,294\,967\,295 \text{ bytes}}
+\]</span></p>
+<p>Dette tilsvarer <strong>4 GiB minus 1 byte</strong>.</p>
+<p>FAT32 kan dermed ha et volume som er mye større enn 4 GiB, men én enkelt fil kan ikke være større enn denne file-size-grensen.</p>
+<p>Det er viktig å skille mellom:</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Begrensning</th>
+<th>Hva bestemmer den?</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><strong>Maximum Volume Size</strong></td>
+<td>Antallet adresserbare blocks × block size</td>
+</tr>
+<tr class="even">
+<td><strong>Maximum File Size</strong></td>
+<td>Hvordan filstørrelsen representeres i metadata</td>
+</tr>
+</tbody>
+</table>
+<p>Dette er to forskjellige grenser. At et volume har ledig plass, betyr ikke nødvendigvis at én fil kan bruke all denne plassen.</p>
+</section>
+<section id="reliability" class="level3">
+<h3 class="anchored" data-anchor-id="reliability">Reliability</h3>
+<p>FAT krever at filesystemet oppdaterer både directory entries og FAT array når filer endres. Hvis strømmen forsvinner midt under en slik oppdatering, kan noen endringer være lagret mens andre mangler.</p>
+<p>En FAT chain kan for eksempel ha blitt oppdatert uten at den tilhørende directory entryen er oppdatert tilsvarende. Dette kan føre til inkonsistent metadata eller blocks som ikke lenger kan finnes gjennom en fil.</p>
+<p>Tradisjonell FAT mangler moderne transactional update-mekanismer som journaling. Det gjør den mer sårbar for filesystem corruption ved krasj under oppdateringer.</p>
+<hr>
+</section>
+</section>
+<section id="when-is-fat-a-good-choice" class="level2 semantic-numbered">
+<h2 class="semantic-numbered anchored" data-anchor-id="when-is-fat-a-good-choice">When Is FAT a Good Choice?</h2>
+<p>Selv om FAT har begrensninger, er den fortsatt relevant fordi en enkel implementasjon kan være en stor fordel. Et filesystem trenger ikke nødvendigvis støtte avanserte permissions, hard links eller svært store filer hvis det hovedsakelig skal brukes til å flytte bilder og dokumenter mellom forskjellige enheter.</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Egenskap</th>
+<th>FAT</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><strong>Index Structure</strong></td>
+<td>Linked list</td>
+</tr>
+<tr class="even">
+<td><strong>Directory Metadata</strong></td>
+<td>Metadata lagres hovedsakelig i directory entries</td>
+</tr>
+<tr class="odd">
+<td><strong>Free-Space Management</strong></td>
+<td>Ledige entries i FAT array</td>
+</tr>
+<tr class="even">
+<td><strong>Sequential Access</strong></td>
+<td>Enkelt å følge neste block i chain</td>
+</tr>
+<tr class="odd">
+<td><strong>Random Access</strong></td>
+<td>Kan kreve mange FAT lookups</td>
+</tr>
+<tr class="even">
+<td><strong>Appending</strong></td>
+<td>Enkel oppdatering av chain når siste block er kjent</td>
+</tr>
+<tr class="odd">
+<td><strong>Deletion</strong></td>
+<td>Følg chain og marker blocks som ledige</td>
+</tr>
+<tr class="even">
+<td><strong>Fragmentation</strong></td>
+<td>Kan bli omfattende ved enkel allocation policy</td>
+</tr>
+<tr class="odd">
+<td><strong>Access Control</strong></td>
+<td>Begrenset per-file permissions</td>
+</tr>
+<tr class="even">
+<td><strong>Hard Links</strong></td>
+<td>Ikke støttet</td>
+</tr>
+<tr class="odd">
+<td><strong>Styrke</strong></td>
+<td>Enkel implementasjon og bred kompatibilitet</td>
+</tr>
+</tbody>
+</table>
+<p>Et digitalt kamera er et godt eksempel. Kameraet trenger et filesystem som kan lagre bilder og gjøre dem lesbare på mange forskjellige maskiner. FAT sin enkelhet og kompatibilitet kan derfor være viktigere enn avansert access control eller optimal random access for svært store filer.</p>
+<p>Derimot er FAT mindre egnet for workloads som krever hyppige tilfeldige oppslag i store filer, mange avanserte metadata-operasjoner eller sterke crash-consistency-garantier.</p>
+<p><strong>Den viktigste sammenhengen er at FAT bruker én felles tabell både til å koble filens blocks sammen og til å holde oversikt over ledig plass.</strong> Dette gir en enkel implementasjon, men gjør random access avhengig av linked-list traversal og gir begrensede muligheter til å opprettholde god spatial locality.</p>
+<p>FFS løser flere av disse problemene ved å bruke <strong>inodes med direct og indirect block pointers</strong>, slik at filesystemet kan finne bestemte file blocks uten å følge en lang FAT chain fra starten.</p>
+
+
+</section>
+
+</main> <!-- /main -->
+<script>
+// Quarto renders search in the sidebar and breadcrumbs in the page header.
+// Move the existing search control between Quarto's desktop and mobile headers.
+document.addEventListener("DOMContentLoaded", () => {
+  const search = document.getElementById("quarto-search");
+  const desktop = document.querySelector(".quarto-title-breadcrumbs");
+  const mobile = document.querySelector(".quarto-secondary-nav .quarto-page-breadcrumbs");
+  if (!search || !desktop || !mobile) return;
+
+  const desktopQuery = window.matchMedia("(min-width: 992px)");
+  let header;
+  function placeSearch() {
+    header = desktopQuery.matches ? desktop : mobile;
+    header.prepend(search);
+    document.documentElement.classList.add("search-header-ready");
+    positionDialog();
+  }
+  function positionDialog() {
+    if (!header) return;
+    const rect = header.getBoundingClientRect();
+    const root = document.documentElement.style;
+    root.setProperty("--header-search-left", `${rect.left}px`);
+    root.setProperty("--header-search-top", `${Math.max(8, rect.top)}px`);
+    root.setProperty("--header-search-width", `${rect.width}px`);
+  }
+  placeSearch();
+  desktopQuery.addEventListener("change", placeSearch);
+  window.addEventListener("resize", positionDialog);
+  window.addEventListener("scroll", positionDialog, { passive: true });
+  document.addEventListener("keydown", positionDialog, true);
+  search.addEventListener("click", positionDialog, true);
+  new MutationObserver(positionDialog).observe(document.body, { childList: true });
+});
+</script>
+<script>
+// Quarto 1.10 renders collapsible callout headers as non-focusable divs.
+// Keep Bootstrap's native click handling and expanded-state updates.
+document.addEventListener("DOMContentLoaded", () => {
+  const selector = ".semantic-solution .callout-header[data-bs-toggle='collapse']";
+  document.querySelectorAll(selector).forEach(header => {
+    header.tabIndex = 0;
+    header.setAttribute("role", "button");
+    const titleNode = header.querySelector(".callout-title-container")?.cloneNode(true);
+    titleNode?.querySelectorAll(".screen-reader-only").forEach(node => node.remove());
+    const title = titleNode?.textContent.trim();
+    if (title) header.setAttribute("aria-label", title);
+  });
+  document.addEventListener("keydown", event => {
+    if (event.defaultPrevented || event.repeat || !["Enter", " "].includes(event.key)) return;
+    if (!(event.target instanceof Element) || !event.target.matches(selector)) return;
+    event.preventDefault();
+    event.target.click();
+  });
+});
+</script>
+<script>
+(() => {
+   const root = document.querySelector('meta[name="quarto:offset"]')?.content || './';
+   const script = document.createElement('script');
+   script.src = root + 'active-recall/active-recall.js';
+   script.defer = true;
+   document.head.appendChild(script);
+ })();
+</script>
+<script id="quarto-html-after-body" type="application/javascript">
+  window.document.addEventListener("DOMContentLoaded", function (event) {
+    const icon = "";
+    const anchorJS = new window.AnchorJS();
+    anchorJS.options = {
+      placement: 'right',
+      icon: icon
+    };
+    anchorJS.add('.anchored');
+    const isCodeAnnotation = (el) => {
+      for (const clz of el.classList) {
+        if (clz.startsWith('code-annotation-')) {                     
+          return true;
+        }
+      }
+      return false;
+    }
+    const onCopySuccess = function(e) {
+      // button target
+      const button = e.trigger;
+      // don't keep focus
+      button.blur();
+      // flash "checked"
+      button.classList.add('code-copy-button-checked');
+      var currentTitle = button.getAttribute("title");
+      button.setAttribute("title", "Copied!");
+      let tooltip;
+      if (window.bootstrap) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "Copied!");
+        tooltip = new bootstrap.Tooltip(button, 
+          { trigger: "manual", 
+            customClass: "code-copy-button-tooltip",
+            offset: [0, -8]});
+        tooltip.show();    
+      }
+      setTimeout(function() {
+        if (tooltip) {
+          tooltip.hide();
+          button.removeAttribute("data-bs-title");
+          button.removeAttribute("data-bs-toggle");
+          button.removeAttribute("data-bs-placement");
+        }
+        button.setAttribute("title", currentTitle);
+        button.classList.remove('code-copy-button-checked');
+      }, 1000);
+      // clear code selection
+      e.clearSelection();
+    }
+    const getTextToCopy = function(trigger) {
+      const outerScaffold = trigger.parentElement.cloneNode(true);
+      const codeEl = outerScaffold.querySelector('code');
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+    }
+    const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+      text: getTextToCopy
+    });
+    clipboard.on('success', onCopySuccess);
+    if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+      const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+        text: getTextToCopy,
+        container: window.document.getElementById('quarto-embedded-source-code-modal')
+      });
+      clipboardModal.on('success', onCopySuccess);
+    }
+      var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+      var mailtoRegex = new RegExp(/^mailto:/);
+        var filterRegex = new RegExp('/' + window.location.host + '/');
+      var isInternal = (href) => {
+          return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+      }
+      // Inspect non-navigation links and adorn them if external
+     var links = window.document.querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+      for (var i=0; i<links.length; i++) {
+        const link = links[i];
+        if (!isInternal(link.href)) {
+          // undo the damage that might have been done by quarto-nav.js in the case of
+          // links that we want to consider external
+          if (link.dataset.originalHref !== undefined) {
+            link.href = link.dataset.originalHref;
+          }
+        }
+      }
+    function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+      const config = {
+        allowHTML: true,
+        maxWidth: 500,
+        delay: 100,
+        arrow: false,
+        appendTo: function(el) {
+            return el.parentElement;
+        },
+        interactive: true,
+        interactiveBorder: 10,
+        theme: 'quarto',
+        placement: 'bottom-start',
+      };
+      if (contentFn) {
+        config.content = contentFn;
+      }
+      if (onTriggerFn) {
+        config.onTrigger = onTriggerFn;
+      }
+      if (onUntriggerFn) {
+        config.onUntrigger = onUntriggerFn;
+      }
+      window.tippy(el, config); 
+    }
+    const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+    for (var i=0; i<noterefs.length; i++) {
+      const ref = noterefs[i];
+      tippyHover(ref, function() {
+        // use id or data attribute instead here
+        let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+        try { href = new URL(href).hash; } catch {}
+        const id = href.replace(/^#\/?/, "");
+        const note = window.document.getElementById(id);
+        if (note) {
+          return note.innerHTML;
+        } else {
+          return "";
+        }
+      });
+    }
+    const xrefs = window.document.querySelectorAll('a.quarto-xref');
+    const processXRef = (id, note) => {
+      // Strip column container classes
+      const stripColumnClz = (el) => {
+        el.classList.remove("page-full", "page-columns");
+        if (el.children) {
+          for (const child of el.children) {
+            stripColumnClz(child);
+          }
+        }
+      }
+      stripColumnClz(note)
+      if (id === null || id.startsWith('sec-')) {
+        // Special case sections, only their first couple elements
+        const container = document.createElement("div");
+        if (note.children && note.children.length > 2) {
+          container.appendChild(note.children[0].cloneNode(true));
+          for (let i = 1; i < note.children.length; i++) {
+            const child = note.children[i];
+            if (child.tagName === "P" && child.innerText === "") {
+              continue;
+            } else {
+              container.appendChild(child.cloneNode(true));
+              break;
+            }
+          }
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(container);
+          }
+          return container.innerHTML
+        } else {
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(note);
+          }
+          return note.innerHTML;
+        }
+      } else {
+        // Remove any anchor links if they are present
+        const anchorLink = note.querySelector('a.anchorjs-link');
+        if (anchorLink) {
+          anchorLink.remove();
+        }
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(note);
+        }
+        if (note.classList.contains("callout")) {
+          return note.outerHTML;
+        } else {
+          return note.innerHTML;
+        }
+      }
+    }
+    for (var i=0; i<xrefs.length; i++) {
+      const xref = xrefs[i];
+      tippyHover(xref, undefined, function(instance) {
+        instance.disable();
+        let url = xref.getAttribute('href');
+        let hash = undefined; 
+        if (url.startsWith('#')) {
+          hash = url;
+        } else {
+          try { hash = new URL(url).hash; } catch {}
+        }
+        if (hash) {
+          const id = hash.replace(/^#\/?/, "");
+          const note = window.document.getElementById(id);
+          if (note !== null) {
+            try {
+              const html = processXRef(id, note.cloneNode(true));
+              instance.setContent(html);
+            } finally {
+              instance.enable();
+              instance.show();
+            }
+          } else {
+            // See if we can fetch this
+            fetch(url.split('#')[0])
+            .then(res => res.text())
+            .then(html => {
+              const parser = new DOMParser();
+              const htmlDoc = parser.parseFromString(html, "text/html");
+              const note = htmlDoc.getElementById(id);
+              if (note !== null) {
+                const html = processXRef(id, note);
+                instance.setContent(html);
+              } 
+            }).finally(() => {
+              instance.enable();
+              instance.show();
+            });
+          }
+        } else {
+          // See if we can fetch a full url (with no hash to target)
+          // This is a special case and we should probably do some content thinning / targeting
+          fetch(url)
+          .then(res => res.text())
+          .then(html => {
+            const parser = new DOMParser();
+            const htmlDoc = parser.parseFromString(html, "text/html");
+            const note = htmlDoc.querySelector('main.content');
+            if (note !== null) {
+              // This should only happen for chapter cross references
+              // (since there is no id in the URL)
+              // remove the first header
+              if (note.children.length > 0 && note.children[0].tagName === "HEADER") {
+                note.children[0].remove();
+              }
+              const html = processXRef(null, note);
+              instance.setContent(html);
+            } 
+          }).finally(() => {
+            instance.enable();
+            instance.show();
+          });
+        }
+      }, function(instance) {
+      });
+    }
+        let selectedAnnoteEl;
+        const selectorForAnnotation = ( cell, annotation) => {
+          let cellAttr = 'data-code-cell="' + cell + '"';
+          let lineAttr = 'data-code-annotation="' +  annotation + '"';
+          const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+          return selector;
+        }
+        const selectCodeLines = (annoteEl) => {
+          const doc = window.document;
+          const targetCell = annoteEl.getAttribute("data-target-cell");
+          const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+          const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+          const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+          const lineIds = lines.map((line) => {
+            return targetCell + "-" + line;
+          })
+          let top = null;
+          let height = null;
+          let parent = null;
+          if (lineIds.length > 0) {
+              //compute the position of the single el (top and bottom and make a div)
+              const el = window.document.getElementById(lineIds[0]);
+              top = el.offsetTop;
+              height = el.offsetHeight;
+              parent = el.parentElement.parentElement;
+            if (lineIds.length > 1) {
+              const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+              const bottom = lastEl.offsetTop + lastEl.offsetHeight;
+              height = bottom - top;
+            }
+            if (top !== null && height !== null && parent !== null) {
+              // cook up a div (if necessary) and position it 
+              let div = window.document.getElementById("code-annotation-line-highlight");
+              if (div === null) {
+                div = window.document.createElement("div");
+                div.setAttribute("id", "code-annotation-line-highlight");
+                div.style.position = 'absolute';
+                parent.appendChild(div);
+              }
+              div.style.top = top - 2 + "px";
+              div.style.height = height + 4 + "px";
+              div.style.left = 0;
+              let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+              if (gutterDiv === null) {
+                gutterDiv = window.document.createElement("div");
+                gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+                gutterDiv.style.position = 'absolute';
+                const codeCell = window.document.getElementById(targetCell);
+                const gutter = codeCell.querySelector('.code-annotation-gutter');
+                gutter.appendChild(gutterDiv);
+              }
+              gutterDiv.style.top = top - 2 + "px";
+              gutterDiv.style.height = height + 4 + "px";
+            }
+            selectedAnnoteEl = annoteEl;
+          }
+        };
+        const unselectCodeLines = () => {
+          const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+          elementsIds.forEach((elId) => {
+            const div = window.document.getElementById(elId);
+            if (div) {
+              div.remove();
+            }
+          });
+          selectedAnnoteEl = undefined;
+        };
+          // Handle positioning of the toggle
+      window.addEventListener(
+        "resize",
+        throttle(() => {
+          elRect = undefined;
+          if (selectedAnnoteEl) {
+            selectCodeLines(selectedAnnoteEl);
+          }
+        }, 10)
+      );
+      function throttle(fn, ms) {
+      let throttle = false;
+      let timer;
+        return (...args) => {
+          if(!throttle) { // first call gets through
+              fn.apply(this, args);
+              throttle = true;
+          } else { // all the others get throttled
+              if(timer) clearTimeout(timer); // cancel #2
+              timer = setTimeout(() => {
+                fn.apply(this, args);
+                timer = throttle = false;
+              }, ms);
+          }
+        };
+      }
+        // Attach click handler to the DT
+        const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+        for (const annoteDlNode of annoteDls) {
+          annoteDlNode.addEventListener('click', (event) => {
+            const clickedEl = event.target;
+            if (clickedEl !== selectedAnnoteEl) {
+              unselectCodeLines();
+              const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+              if (activeEl) {
+                activeEl.classList.remove('code-annotation-active');
+              }
+              selectCodeLines(clickedEl);
+              clickedEl.classList.add('code-annotation-active');
+            } else {
+              // Unselect the line
+              unselectCodeLines();
+              clickedEl.classList.remove('code-annotation-active');
+            }
+          });
+        }
+    const findCites = (el) => {
+      const parentEl = el.parentElement;
+      if (parentEl) {
+        const cites = parentEl.dataset.cites;
+        if (cites) {
+          return {
+            el,
+            cites: cites.split(' ')
+          };
+        } else {
+          return findCites(el.parentElement)
+        }
+      } else {
+        return undefined;
+      }
+    };
+    var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+    for (var i=0; i<bibliorefs.length; i++) {
+      const ref = bibliorefs[i];
+      const citeInfo = findCites(ref);
+      if (citeInfo) {
+        tippyHover(citeInfo.el, function() {
+          var popup = window.document.createElement('div');
+          citeInfo.cites.forEach(function(cite) {
+            var citeDiv = window.document.createElement('div');
+            citeDiv.classList.add('hanging-indent');
+            citeDiv.classList.add('csl-entry');
+            var biblioDiv = window.document.getElementById('ref-' + cite);
+            if (biblioDiv) {
+              citeDiv.innerHTML = biblioDiv.innerHTML;
+            }
+            popup.appendChild(citeDiv);
+          });
+          return popup.innerHTML;
+        });
+      }
+    }
+  });
+  </script>
+</div> <!-- /content -->
+
+
+
+
+</body></html>
