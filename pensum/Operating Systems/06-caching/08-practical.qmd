@@ -5,25 +5,8 @@ toc-depth: 3
 
 ## From Theory to Practical Exercises
 
-I `01–07` lærte vi hvordan `caches`, `memory hierarchy`, `replacement policies` og `demand-paged virtual memory` fungerer. Her skal vi **bruke mekanismene**, undersøke dem på Linux og løse tilsvarende oppgaver som på tidligere IDATT2202-eksamener.
+Tre Linux-øvinger fra caching-øvingsarket, etterfulgt av eksamenstrening fra 2023–2025. Forutsi resultatet, gjennomfør forsøket eller beregningen, og åpne deretter løsningsforslaget. Timing og RSS kan variere mellom maskiner.
 
-Vi følger tre øvinger fra *In-class exercises: caching and virtual memory* (Chapter 9), før vi går videre til utvalgte eksamensoppgaver fra 2023–2025:
-
-```text
-Observe System Configuration
-             ↓
-First Touch / Resident Memory
-             ↓
-mmap() vs. Traditional File I/O
-             ↓
-FIFO / LRU / MIN Calculations
-             ↓
-Exam Practice and Self-Assessment
-```
-
-**Arbeidsmetode:** Les oppgaven, skriv ned hva du *forventer* skal skje, gjennomfør forsøket eller beregningen, og sammenlign deretter med løsningsforslaget. Det viktigste er å kunne **begrunne resultatet**, ikke bare gjengi et tall.
-
-De praktiske Linux-kommandoene er ment for **Linux-VM-en** din. Noen målinger, særlig timing, vil variere mellom maskiner og kjøringer.
 
 ### Inspecting Cache and Page Configuration
 
@@ -63,9 +46,10 @@ En `cache line` lagrer vanligvis en forholdsvis liten gruppe bytes (ofte 64 B), 
 
 ## Exercise 1 — First Touch and Resident Memory {.semantic-exercise}
 
-*Øvingsark: Oppgave 1 · Kobling: `07-virtual-memory.qmd` — First Touch / Zero-on-Reference.*
+*Øvingsark: Oppgave 1 · `07-virtual-memory.qmd`.*
 
-Vi vil undersøke hvorfor en prosess kan ha **et stort virtual address space uten at alle sidene allerede ligger i RAM**, og hvorfor første tilgang til en side ofte koster mer enn senere tilganger.
+Undersøk sammenhengen mellom virtual memory, fysisk allokering og VmRSS ved første og andre gjennomgang av et stort buffer.
+
 
 ### Compiling and Running First Touch
 
@@ -116,13 +100,11 @@ Svar med egne ord:
 ::: {.callout-note .semantic-solution collapse="true"}
 ## Løsningsforslag — First Touch
 
-`buffer` er en del av prosessens virtuelle adresserom, men Linux trenger ikke gi alle sidene separate fysiske frames med en gang. En tilgang til en gyldig, ikke-resident eller ennå ikke fysisk allokert anonymous page kan utløse en `page fault`.
+Bufferet er virtuelt reservert, men kernel trenger ikke allokere alle frames på forhånd. Første write til en ennå ikke allokert anonymous page kan utløse en fault. Kernel skaffer en skrivbar, nullinitialisert frame og oppdaterer mappingen. Én write per 4 KiB page kan dermed øke RSS med omtrent 256 MiB. Andre pass slipper normalt førstegangsallokeringen.
 
-Ved første **write** må kernel vanligvis skaffe en skrivbar physical page, sørge for at den har nullinitialisert innhold, og oppdatere mappingen. Én byte per page er nok til å gjøre en hel fysisk page nødvendig. Derfor kan `VmRSS` øke med omtrent 256 MiB. Den andre gjennomgangen skriver normalt til sider som allerede er resident og writable, slik at førstegangs fault-/allokeringskostnaden uteblir.
+En lovlig fault trenger ikke disk-I/O. En delt read-only zero page kan brukes ved enkelte lesninger, men er ikke nødvendigvis fysisk mappet ved programstart.
 
-En lovlig `page fault` trenger **ikke** innebære disk-I/O. Nye anonymous pages kan opprettes i RAM uten å leses fra en fil. En read-only zero page kan også brukes i enkelte tilfeller; det betyr ikke at alle 256 MiB fysisk må allokeres ved programstart.
 
-**Teknisk presisering:** Øvingsarket beskriver en forenklet zero-page-modell ved programstart. På et konkret Linux-system kan virtuelle sider i stedet være umappet fysisk helt fram til første tilgang, og en delt zero page kan brukes ved enkelte lesninger. Observerbarheten ved første write og økning i RSS er hovedpoenget.
 :::
 
 ### Challenge — Page Allocation vs. Memory Bandwidth
@@ -149,9 +131,10 @@ Første pass kan inneholde både **page faults / allokering / zeroing** og fakti
 
 ## Exercise 2 — mmap() vs. Traditional File I/O {.semantic-exercise}
 
-*Øvingsark: Oppgave 2 · Kobling: `06-memory-mapped-files.qmd` — Page Cache og `mmap()`.*
+*Øvingsark: Oppgave 2 · `06-memory-mapped-files.qmd`.*
 
-Her sammenligner vi to måter å lese fra en fil på: **eksplisitte filoperasjoner** og **memory-mapped access**. I øvingsprogrammet brukes `fread()` og `fseek()` i den tradisjonelle varianten; disse bibliotekfunksjonene bruker fil-I/O under overflaten.
+Sammenlign `mmap()` med `fread()`/`fseek()`, som bruker fil-I/O under overflaten.
+
 
 ### Preparing the Test Environment
 
@@ -229,20 +212,21 @@ De fire kjøringene deler kernelens `page cache`. Når én kjøring har lest fil
 ::: {.callout-note .semantic-solution collapse="true"}
 ## Løsningsforslag — mmap vs. File I/O
 
-Ved `read()`/`fread()` kopieres bytes typisk fra kernelens page cache til programmets eget buffer. Med `mmap()` kan programmet bruke vanlige `load`-instructions på en mapping av filens pages. Dermed kan det slippe kopieringen til et separat user-buffer og mange eksplisitte I/O-kall, men betaler blant annet for mapping og eventuelle `page faults`.
+`read()`/`fread()` kopierer normalt bytes fra page cache til et user buffer. `mmap()` lar programmet bruke vanlige loads på file pages og kan unngå denne kopieringen og flere eksplisitte I/O-kall. Til gjengjeld kan mapping og page faults koste tid.
 
-Ved sekvensiell lesing kan begge metodene utnytte `readahead`. Ved mange små, tilfeldige aksesser kan tradisjonell fil-I/O få høyere overhead fra filposisjonering og fil-I/O-kall. **Hvilken metode som faktisk er raskest, må måles**: Filstørrelse, caching, buffering, storage og access pattern påvirker resultatet.
+Begge kan utnytte readahead ved sequential access. Ved små random accesses kan filposisjonering og system calls gi mer overhead. Mål resultatet; `mmap()` er ikke alltid raskere. Sammenlign under tilsvarende warm/cold cache-forhold, ellers kan endringer i page cache forklare forskjellen.
 
-`Page Cache` kan gjøre en senere måling raskere uten at kildekoden er endret. Derfor er det ikke tilstrekkelig å sammenligne én `cold` kjøring av den ene varianten med én `warm` kjøring av den andre.
+
 :::
 
 ---
 
 ## Exercise 3 — Replacement Policies {.semantic-exercise}
 
-*Øvingsark: Oppgave 3 · Kobling: `05-replacement-policies.qmd`.*
+*Øvingsark: Oppgave 3 · `05-replacement-policies.qmd`.*
 
-Vi simulerer et system med **3 physical page frames**, som starter tomme. Hver bokstav eller hvert tall representerer én page, og en `reference string` forteller i hvilken rekkefølge programmet aksesserer dem.
+Tre tomme physical frames; hver bokstav eller hvert tall er én page.
+
 
 ### Simulating Page References
 
@@ -256,10 +240,10 @@ Ved hver reference gjør vi følgende:
 
 | Reference | Frames after access | Result | Victim |
 |:---:|---|---|:---:|
-| `1` | `[1 | – | –]` | Fault | – |
-| `2` | `[1 | 2 | –]` | Fault | – |
-| `3` | `[1 | 2 | 3]` | Fault | – |
-| `4` | `[4 | 2 | 3]` | Fault | `1` |
+| `1` | `[1 \| – \| –]` | Fault | – |
+| `2` | `[1 \| 2 \| –]` | Fault | – |
+| `3` | `[1 \| 2 \| 3]` | Fault | – |
+| `4` | `[4 \| 2 \| 3]` | Fault | `1` |
 
 En ny page kan utløse fault **også når det finnes en ledig frame**. Replacement policyen brukes først når en eksisterende page faktisk må fjernes.
 
@@ -290,29 +274,29 @@ Bruk disse reglene:
 
 | Steg | Ref. | FIFO — frames / status | LRU — frames / status | MIN — frames / status |
 |---:|:---:|---|---|---|
-| 1 | `7` | [7 | – | –] **F** | [7 | – | –] **F** | [7 | – | –] **F** |
-| 2 | `0` | [7 | 0 | –] **F** | [7 | 0 | –] **F** | [7 | 0 | –] **F** |
-| 3 | `1` | [7 | 0 | 1] **F** | [7 | 0 | 1] **F** | [7 | 0 | 1] **F** |
-| 4 | `2` | [2 | 0 | 1] **F** | [2 | 0 | 1] **F** | [2 | 0 | 1] **F** |
-| 5 | `0` | [2 | 0 | 1] H | [2 | 0 | 1] H | [2 | 0 | 1] H |
-| 6 | `3` | [2 | 3 | 1] **F** | [2 | 0 | 3] **F** | [2 | 0 | 3] **F** |
-| 7 | `0` | [2 | 3 | 0] **F** | [2 | 0 | 3] H | [2 | 0 | 3] H |
-| 8 | `4` | [4 | 3 | 0] **F** | [4 | 0 | 3] **F** | [2 | 4 | 3] **F** |
-| 9 | `2` | [4 | 2 | 0] **F** | [4 | 0 | 2] **F** | [2 | 4 | 3] H |
-| 10 | `3` | [4 | 2 | 3] **F** | [4 | 3 | 2] **F** | [2 | 4 | 3] H |
-| 11 | `0` | [0 | 2 | 3] **F** | [0 | 3 | 2] **F** | [2 | 0 | 3] **F** |
-| 12 | `3` | [0 | 2 | 3] H | [0 | 3 | 2] H | [2 | 0 | 3] H |
-| 13 | `2` | [0 | 2 | 3] H | [0 | 3 | 2] H | [2 | 0 | 3] H |
-| 14 | `1` | [0 | 1 | 3] **F** | [1 | 3 | 2] **F** | [2 | 0 | 1] **F** |
-| 15 | `2` | [0 | 1 | 2] **F** | [1 | 3 | 2] H | [2 | 0 | 1] H |
-| 16 | `0` | [0 | 1 | 2] H | [1 | 0 | 2] **F** | [2 | 0 | 1] H |
-| 17 | `1` | [0 | 1 | 2] H | [1 | 0 | 2] H | [2 | 0 | 1] H |
-| 18 | `7` | [7 | 1 | 2] **F** | [1 | 0 | 7] **F** | [7 | 0 | 1] **F** |
-| 19 | `0` | [7 | 0 | 2] **F** | [1 | 0 | 7] H | [7 | 0 | 1] H |
-| 20 | `1` | [7 | 0 | 1] **F** | [1 | 0 | 7] H | [7 | 0 | 1] H |
+| 1 | `7` | [7 \| – \| –] **F** | [7 \| – \| –] **F** | [7 \| – \| –] **F** |
+| 2 | `0` | [7 \| 0 \| –] **F** | [7 \| 0 \| –] **F** | [7 \| 0 \| –] **F** |
+| 3 | `1` | [7 \| 0 \| 1] **F** | [7 \| 0 \| 1] **F** | [7 \| 0 \| 1] **F** |
+| 4 | `2` | [2 \| 0 \| 1] **F** | [2 \| 0 \| 1] **F** | [2 \| 0 \| 1] **F** |
+| 5 | `0` | [2 \| 0 \| 1] H | [2 \| 0 \| 1] H | [2 \| 0 \| 1] H |
+| 6 | `3` | [2 \| 3 \| 1] **F** | [2 \| 0 \| 3] **F** | [2 \| 0 \| 3] **F** |
+| 7 | `0` | [2 \| 3 \| 0] **F** | [2 \| 0 \| 3] H | [2 \| 0 \| 3] H |
+| 8 | `4` | [4 \| 3 \| 0] **F** | [4 \| 0 \| 3] **F** | [2 \| 4 \| 3] **F** |
+| 9 | `2` | [4 \| 2 \| 0] **F** | [4 \| 0 \| 2] **F** | [2 \| 4 \| 3] H |
+| 10 | `3` | [4 \| 2 \| 3] **F** | [4 \| 3 \| 2] **F** | [2 \| 4 \| 3] H |
+| 11 | `0` | [0 \| 2 \| 3] **F** | [0 \| 3 \| 2] **F** | [2 \| 0 \| 3] **F** |
+| 12 | `3` | [0 \| 2 \| 3] H | [0 \| 3 \| 2] H | [2 \| 0 \| 3] H |
+| 13 | `2` | [0 \| 2 \| 3] H | [0 \| 3 \| 2] H | [2 \| 0 \| 3] H |
+| 14 | `1` | [0 \| 1 \| 3] **F** | [1 \| 3 \| 2] **F** | [2 \| 0 \| 1] **F** |
+| 15 | `2` | [0 \| 1 \| 2] **F** | [1 \| 3 \| 2] H | [2 \| 0 \| 1] H |
+| 16 | `0` | [0 \| 1 \| 2] H | [1 \| 0 \| 2] **F** | [2 \| 0 \| 1] H |
+| 17 | `1` | [0 \| 1 \| 2] H | [1 \| 0 \| 2] H | [2 \| 0 \| 1] H |
+| 18 | `7` | [7 \| 1 \| 2] **F** | [1 \| 0 \| 7] **F** | [7 \| 0 \| 1] **F** |
+| 19 | `0` | [7 \| 0 \| 2] **F** | [1 \| 0 \| 7] H | [7 \| 0 \| 1] H |
+| 20 | `1` | [7 \| 0 \| 1] **F** | [1 \| 0 \| 7] H | [7 \| 0 \| 1] H |
 | **Totalt** | | **15 faults** | **12 faults** | **9 faults** |
 
-**Hvorfor MIN gjør det best:** MIN kjenner neste framtidige referanse til alle resident pages og kan velge den som er minst nyttig framover. LRU bruker bare informasjon om fortiden, mens FIFO bare bruker innlastingstidspunktet. MIN er derfor et **teoretisk sammenligningsgrunnlag**, ikke en praktisk runtime-policy med faktisk framtidskunnskap.
+MIN ser framover i reference string; FIFO og LRU bruker henholdsvis innlastingsrekkefølge og siste bruk.
 :::
 
 ### Belady's Anomaly
@@ -332,18 +316,18 @@ Begge simuleringene starter tomme. Hvor mange page faults oppstår i hvert tilfe
 
 | Ref. | FIFO — 3 frames | FIFO — 4 frames |
 |:---:|---|---|
-| `3` | [3 | – | –] **F** | [3 | – | – | –] **F** |
-| `2` | [3 | 2 | –] **F** | [3 | 2 | – | –] **F** |
-| `1` | [3 | 2 | 1] **F** | [3 | 2 | 1 | –] **F** |
-| `0` | [0 | 2 | 1] **F** | [3 | 2 | 1 | 0] **F** |
-| `3` | [0 | 3 | 1] **F** | [3 | 2 | 1 | 0] H |
-| `2` | [0 | 3 | 2] **F** | [3 | 2 | 1 | 0] H |
-| `4` | [4 | 3 | 2] **F** | [4 | 2 | 1 | 0] **F** |
-| `3` | [4 | 3 | 2] H | [4 | 3 | 1 | 0] **F** |
-| `2` | [4 | 3 | 2] H | [4 | 3 | 2 | 0] **F** |
-| `1` | [4 | 1 | 2] **F** | [4 | 3 | 2 | 1] **F** |
-| `0` | [4 | 1 | 0] **F** | [0 | 3 | 2 | 1] **F** |
-| `4` | [4 | 1 | 0] H | [0 | 4 | 2 | 1] **F** |
+| `3` | [3 \| – \| –] **F** | [3 \| – \| – \| –] **F** |
+| `2` | [3 \| 2 \| –] **F** | [3 \| 2 \| – \| –] **F** |
+| `1` | [3 \| 2 \| 1] **F** | [3 \| 2 \| 1 \| –] **F** |
+| `0` | [0 \| 2 \| 1] **F** | [3 \| 2 \| 1 \| 0] **F** |
+| `3` | [0 \| 3 \| 1] **F** | [3 \| 2 \| 1 \| 0] H |
+| `2` | [0 \| 3 \| 2] **F** | [3 \| 2 \| 1 \| 0] H |
+| `4` | [4 \| 3 \| 2] **F** | [4 \| 2 \| 1 \| 0] **F** |
+| `3` | [4 \| 3 \| 2] H | [4 \| 3 \| 1 \| 0] **F** |
+| `2` | [4 \| 3 \| 2] H | [4 \| 3 \| 2 \| 0] **F** |
+| `1` | [4 \| 1 \| 2] **F** | [4 \| 3 \| 2 \| 1] **F** |
+| `0` | [4 \| 1 \| 0] **F** | [0 \| 3 \| 2 \| 1] **F** |
+| `4` | [4 \| 1 \| 0] H | [0 \| 4 \| 2 \| 1] **F** |
 | **Totalt** | **9 faults** | **10 faults** |
 
 **Belady's Anomaly:** FIFO kan få flere faults med flere frames, fordi innlastingsrekkefølgen endrer hvilke pages som blir beholdt. Med 3 frames blir det **9 faults**, mens 4 frames gir **10 faults** i denne sekvensen.
@@ -355,7 +339,8 @@ Begge simuleringene starter tomme. Hvor mange page faults oppstår i hvert tilfe
 
 ## Exam Practice — Caching and Virtual Memory
 
-De følgende oppgavene bygger på tidligere IDATT2202-eksamener. Målet er å løse dem **uten å se løsningsforslaget først**. Oppgavene er organisert etter mekanisme, ikke etter årstall.
+Oppgavene bygger på tidligere eksamener. Løs dem før du åpner fasiten.
+
 
 ### Page Replacement — Exam 2023 and 2025
 
@@ -380,23 +365,23 @@ Resultat: **MIN = 7, FIFO = 9, LRU = 9**. Tabellen gir et mulig korrekt valg av 
 
 | Steg | Ref. | FIFO — frames / status | LRU — frames / status | MIN — frames / status |
 |---:|:---:|---|---|---|
-| 1 | `A` | [A | – | –] **F** | [A | – | –] **F** | [A | – | –] **F** |
-| 2 | `B` | [A | B | –] **F** | [A | B | –] **F** | [A | B | –] **F** |
-| 3 | `A` | [A | B | –] H | [A | B | –] H | [A | B | –] H |
-| 4 | `B` | [A | B | –] H | [A | B | –] H | [A | B | –] H |
-| 5 | `C` | [A | B | C] **F** | [A | B | C] **F** | [A | B | C] **F** |
-| 6 | `B` | [A | B | C] H | [A | B | C] H | [A | B | C] H |
-| 7 | `D` | [D | B | C] **F** | [D | B | C] **F** | [A | B | D] **F** |
-| 8 | `D` | [D | B | C] H | [D | B | C] H | [A | B | D] H |
-| 9 | `D` | [D | B | C] H | [D | B | C] H | [A | B | D] H |
-| 10 | `A` | [D | A | C] **F** | [D | B | A] **F** | [A | B | D] H |
-| 11 | `E` | [D | A | E] **F** | [D | E | A] **F** | [A | B | E] **F** |
-| 12 | `A` | [D | A | E] H | [D | E | A] H | [A | B | E] H |
-| 13 | `E` | [D | A | E] H | [D | E | A] H | [A | B | E] H |
-| 14 | `F` | [F | A | E] **F** | [F | E | A] **F** | [A | B | F] **F** |
-| 15 | `A` | [F | A | E] H | [F | E | A] H | [A | B | F] H |
-| 16 | `B` | [F | B | E] **F** | [F | B | A] **F** | [A | B | F] H |
-| 17 | `C` | [F | B | C] **F** | [C | B | A] **F** | [C | B | F] **F** |
+| 1 | `A` | [A \| – \| –] **F** | [A \| – \| –] **F** | [A \| – \| –] **F** |
+| 2 | `B` | [A \| B \| –] **F** | [A \| B \| –] **F** | [A \| B \| –] **F** |
+| 3 | `A` | [A \| B \| –] H | [A \| B \| –] H | [A \| B \| –] H |
+| 4 | `B` | [A \| B \| –] H | [A \| B \| –] H | [A \| B \| –] H |
+| 5 | `C` | [A \| B \| C] **F** | [A \| B \| C] **F** | [A \| B \| C] **F** |
+| 6 | `B` | [A \| B \| C] H | [A \| B \| C] H | [A \| B \| C] H |
+| 7 | `D` | [D \| B \| C] **F** | [D \| B \| C] **F** | [A \| B \| D] **F** |
+| 8 | `D` | [D \| B \| C] H | [D \| B \| C] H | [A \| B \| D] H |
+| 9 | `D` | [D \| B \| C] H | [D \| B \| C] H | [A \| B \| D] H |
+| 10 | `A` | [D \| A \| C] **F** | [D \| B \| A] **F** | [A \| B \| D] H |
+| 11 | `E` | [D \| A \| E] **F** | [D \| E \| A] **F** | [A \| B \| E] **F** |
+| 12 | `A` | [D \| A \| E] H | [D \| E \| A] H | [A \| B \| E] H |
+| 13 | `E` | [D \| A \| E] H | [D \| E \| A] H | [A \| B \| E] H |
+| 14 | `F` | [F \| A \| E] **F** | [F \| E \| A] **F** | [A \| B \| F] **F** |
+| 15 | `A` | [F \| A \| E] H | [F \| E \| A] H | [A \| B \| F] H |
+| 16 | `B` | [F \| B \| E] **F** | [F \| B \| A] **F** | [A \| B \| F] H |
+| 17 | `C` | [F \| B \| C] **F** | [C \| B \| A] **F** | [C \| B \| F] **F** |
 | **Totalt** | | **9 faults** | **9 faults** | **7 faults** |
 
 **Legg merke til:** FIFO og LRU får her like mange faults, men de kan likevel beholde forskjellige pages underveis. Det er ikke nok å bare sammenligne sluttallet hvis oppgaven ber deg vise framgangsmåten.
@@ -432,21 +417,10 @@ Ved den fjerde referansen (`A`) får alle policyene en hit. Denne hit-en endrer 
 
 *Eksamen 2023, oppgave 15; 2024, oppgave 15; 2025, oppgave 26.*
 
-`False Sharing` — Når to eller flere threads på forskjellige CPU cores **endrer forskjellige memory locations som ligger i samme cache line**, slik at hardware likevel må koordinere hele linjen mellom cores.
+To threads på forskjellige cores oppdaterer hver sin counter i samme cache line. Selv om de ikke deler variabler, kan cache coherence føre til gjentatte invalidations og ownership transfers av hele linjen.
 
-Tenk deg to uavhengige counters som tilfeldigvis ligger innenfor samme 64-byte cache line:
+Forklar hva dette fenomenet heter, hvorfor det oppstår og konsekvensen for ytelsen. Bruk eksempelet under.
 
-```text
-One Cache Line (illustrative, 64 bytes)
-┌─────────────────────────────┐
-│ Counter A   |   Counter B   │
-└─────────────────────────────┘
-      ↑               ↑
-   Core 0          Core 1
-   writes A        writes B
-```
-
-Selv om `A` og `B` er **to forskjellige variabler**, jobber cache-coherence-mekanismen med hele cache lines. Når Core 0 skriver til `A`, må andre cores' relevante kopier av linjen invalideres eller overføre eierskap. Når Core 1 etterpå skriver til `B`, kan linjen måtte flyttes tilbake. Dette gir unødvendig coherence traffic og dårligere scalability.
 
 **C-eksempel — Delte counters:**
 
@@ -490,26 +464,8 @@ Den justerte strukturen illustrerer `padding/alignment`. Eksemplet forutsetter a
 
 **Del B — Copy-on-Write after `fork()`:** Forklar hvorfor kernel ikke trenger å kopiere alle prosessens fysiske pages umiddelbart når `fork()` oppretter en child process.
 
-```text
-                Before fork()
-         Parent → Physical Page X
-                       │
-                     fork()
-                       │
-              ┌────────┴────────┐
-              ▼                 ▼
-            Parent            Child
-              │                 │
-              └──── Shared ─────┘
-                 read-only COW
-                       │
-                Child writes
-                       │
-                       ▼
-              Private Page Copy
-                       │
-             Parent unchanged
-```
+Parent og child deler i utgangspunktet frames for private mappings. Forutsi hva som skjer når child skriver til en slik page.
+
 
 Et lite C-eksempel:
 
@@ -570,7 +526,7 @@ gcc -Wall -Wextra -std=c11 cow_fork.c -o cow_fork
 
 **Zero-on-Reference:** Kernel trenger ikke på forhånd allokere og nullstille alle pages i et stort virtuelt minneområde. Ved første relevante access kan kernel skaffe en physical frame, gi den nullinitialisert innhold og oppdatere mappingen. Ubrukte pages tar dermed ikke unødvendig fysisk minne, og prosessoppstart/allokering kan bli billigere.
 
-**Copy-on-Write ved `fork()`:** Parent og child kan i starten peke til de samme fysiske sidene med beskyttelse som hindrer direkte skriving. Når én prosess skriver til en slik page, utløses en fault som kernel bruker til å opprette en **privat kopi** og oppdatere den skrivende prosessens mapping. Den andre prosessens innhold forblir uendret. Dette sparer kopieringsarbeid og RAM når sider aldri endres, spesielt når child snart kaller `exec()`.
+**Copy-on-Write ved `fork()`:** Parent og child kan i starten peke til de samme fysiske sidene med beskyttelse som hindrer direkte skriving. Når én prosess skriver til en slik page, utløses en fault som kernel bruker til å opprette en **privat kopi** og oppdatere den skrivende prosessens mapping. Den andre prosessens innhold forblir uendret. Kopiering trengs bare dersom framen fortsatt deles. Dette sparer arbeid og RAM, spesielt ved `fork()` etterfulgt av `exec()`.
 
 **Viktig skille:** `Zero-on-Reference` utsetter opprettelse av nye memory pages; `Copy-on-Write` utsetter **kopiering av allerede eksisterende** pages.
 :::
@@ -579,18 +535,8 @@ gcc -Wall -Wextra -std=c11 cow_fork.c -o cow_fork
 
 ## Practical Exercises — The Big Picture
 
-Denne arbeidsboka binder sammen tre typer ferdigheter:
+Bruk sjekklisten til å kontrollere at du kan både forklare mekanismene og anvende dem i kode og regneoppgaver.
 
-```text
-System Observation                OS Mechanism                     Exam Skill
-        │                              │                                │
-        ▼                              ▼                                ▼
-  First Touch / VmRSS         Demand Paging / Zero Fill        Explain Page Faults
-  mmap / strace / time        Page Cache / File Access        Interpret Measurements
-  Reference Strings          Replacement Policy             Calculate FIFO/LRU/MIN
-  Multicore Counters         Cache Line Coherence           Explain False Sharing
-  fork()                     Copy-on-Write                  Explain Memory Sharing
-```
 
 ### Practical and Exam Checklist
 

@@ -4,511 +4,85 @@ title: "Address Translation — Practical"
 
 ## Exercise 1 — Two Views of Memory {.semantic-exercise}
 
-Et running program arbeider normalt med `Virtual Addresses`.
-
-Programmet bruker altså ikke physical location direkte.
-
-For en memory operation kan vi tenke:
-
-```text
-CPU executes LOAD / STORE
-          │
-          │ Virtual Address
-          ▼
-         MMU
-          │
-          │ Address Translation
-          ▼
-    Physical Address
-          │
-          ▼
-    Physical Memory
-```
-
 ::: {.callout-note .semantic-definition title="Definisjon"}
-`MMU` — Memory Management Unit. Hardware-enheten som utfører address translation mens programmet kjører.
+`MMU` (Memory Management Unit) — Hardware-enheten som utfører address translation og kontrollerer memory permissions under kjøring.
 :::
 
-Kernel bestemmer derimot **translation state**:
+Programmet bruker virtual addresses. Kernel oppretter mappings og bestemmer permissions, mens MMU bruker denne translation state ved instruction fetch, load og store.
 
 ```text
-Kernel
-  ├── creates mappings
-  ├── sets permissions
-  └── changes mappings
-         │
-         ▼
-        MMU
-         │
-         ▼
-performs translation
+CPU → Virtual Address → MMU → Physical Address → Memory
+                         ↑
+                   Kernel configures
 ```
 
-Dette er det grunnleggende skillet fra `01-address-translation-concept.qmd`:
-
-```text
-Process View → Virtual Addresses
-
-Machine Memory → Physical Addresses
-
-Address Translation → connects the two views
-```
-
----
+**Oppgave:** Forklar hva kernel må endre ved en process context switch med base and bounds, sammenlignet med paging.
 
 ### Base and Bounds vs. Paging
 
-Med `Base and Bounds` har processen conceptually en Base og en Bound og translation er:
+| | Base and Bounds | Paging |
+|---|---|---|
+| Fysisk allokering | Én sammenhengende region | Fixed-size frames |
+| Translation | $PA=Base+VA$ hvis $0\leq VA<Bound$ | $PA=PFN\cdot P+Offset$ |
+| Context switch | Last ny base og bound | Bytt page table pointer og eventuell length |
 
-```text
-if (VA < Bound):
-    PA = Base + VA
-else:
-    Exception
-```
-
-Ved en context switch må operating system derfor bytte processens:
-
-```text
-Base Register
-Bound Register
-```
-
-Forenklet:
-
-```text
-Process A running
-
-Base  = A_base
-Bound = A_bound
-
-        ↓ context switch
-
-Process B running
-
-Base  = B_base
-Bound = B_bound
-```
-
-Med `Paging` er translation state i stedet knyttet til processens page table.
-
-Page table ligger i RAM, mens hardware holder information som gjør at den kan finne riktig table:
-
-```text
-Page Table Pointer
-Page Table Length
-```
-
-Ved context switch:
-
-```text
-Process A
-   └── Page Table A
-        ↓ context switch
-Process B
-   └── Page Table B
-```
-
-Kernel må altså bytte hvilken translation structure hardware skal bruke.
-
-Det finnes også et ekstra problem med `TLB`. TLB kan inneholde cached translations fra den gamle processen:
-
-```text
-Process A
-VPN 5 → PFN 20
-```
-
-Når Process B starter kan samme:
-
-```text
-VPN 5
-```
-
-ha en helt annen mapping.
-
-Derfor må systemet enten:
-
-```text
-Flush old TLB entries
-```
-
-eller bruke:
-
-```text
-Tagged TLB / Process ID
-```
-
-slik vi så i `06-efficient-address-translation.qmd`.
-
----
+Ved paging må systemet også håndtere cached translations: enten invalidere gamle relevante TLB entries eller bruke address-space tags som skiller mappings fra ulike address spaces. Ellers kan den nye processen få en translation som tilhører den forrige.
 
 ## Exercise 2 — Translating Addresses by Hand {.semantic-exercise}
 
-Nå bruker vi paging til å oversette addresses manuelt.
+Gitt en byte-addressable maskin med 16-bit virtual addresses og page size på 4096 bytes (4 KiB):
 
-Maskinen har:
-
-```text
-Virtual Address = 16 bits
-Page Size = 4096 bytes = 2^12 bytes
-```
-
-Dermed trenger vi 12 Offset Bits, fordi offset må kunne identifisere alle byte-locations inne i én page.
-
-Virtual address består derfor av:
+- Offset bits: $\log_2(4096)=12$.
+- VPN bits: $16-12=4$.
+- Virtual address space: $2^{16}$ bytes (64 KiB), fordelt på 16 mulige virtual pages.
 
 ```text
-16 bits total
-
-┌────────┬────────────────────────┐
-│ VPN    │ Offset                 │
-│ 4 bits │ 12 bits                │
-└────────┴────────────────────────┘
+16-bit VA: [ VPN: 4 bits | Offset: 12 bits ]
 ```
 
-Altså:
-
-```text
-VPN    = upper 4 bits
-Offset = lower 12 bits
-```
-
-Siden én hex digit representerer:
-
-```text
-4 bits
-```
-
-blir splitting spesielt enkel:
-
-```text
-0x3500
-
-3 | 500
-│    │
-│    └── Offset
-│
-└─────── VPN
-```
-
----
+Én hex digit tilsvarer 4 bits. Derfor er første hex digit VPN, og de siste tre er offset i dette eksemplet.
 
 ### Physical Memory
 
-Physical memory er:
+Physical memory er 64 KiB. Antall frames er $2^{16}/2^{12}=16$. PFN trenger dermed 4 bits, og fysisk adresse har totalt 16 bits.
 
 ```text
-64 KiB = 2^16 bytes
+16-bit PA: [ PFN: 4 bits | Offset: 12 bits ]
 ```
-
-med pages på:
-
-```text
-4 KB = 2^12 bytes
-```
-
-Antall physical frames blir:
-
-```text
-2^16 / 2^12 = 2^4= 16 frames
-```
-
-Dermed trenger `PFN` 4 bits og physical address blir:
-
-```text
-┌────────┬────────────────────────┐
-│ PFN    │ Offset                 │
-│ 4 bits │ 12 bits                │
-└────────┴────────────────────────┘
-```
-
----
 
 ### The Page Table
 
-Page table for processen er:
+| VPN (hex) | PFN (hex) |
+|---|---|
+| `0` | `7` |
+| `1` | `2` |
+| `3` | `5` |
+| `4` | Not resident |
+| `8` | `0` |
+| `C` | `1` |
 
-```text
-VPN       PFN
-----------------
-0         7
-1         2
-3         5
-4         not resident
-8         0
-C         1
-```
-
-Husk:
-
-```text
-VPN -> Page Table -> Page Table
-```
-
-mens:
-
-```text
-Offset → unchanged
-```
-
----
+Anta at oppgitte resident mappings har nødvendige permissions. VPN-er som ikke har en brukbar mapping, kan ikke oversettes direkte i oppgaven.
 
 ### Translation Method
 
-For hver virtual address bruker vi samme fire steg:
-
-```text
-1. Split VA into VPN + Offset
-
-2. Look up VPN in Page Table
-
-3. If mapping is usable:
-      VPN → PFN
-
-   Otherwise:
-      Page Fault
-
-4. Build physical address:
-
-      [ PFN | Offset ]
-```
-
-Dette er hele mekanismen fra `04-paging.qmd`.
-
----
+1. Del VA i VPN og offset: $VPN=\lfloor VA/P\rfloor$, $Offset=VA\bmod P$.
+2. Slå opp VPN i page table og kontroller at mappingen er brukbar.
+3. Hvis den ikke er brukbar, oppstår en fault i modellen. Hvis den er brukbar, hent PFN.
+4. Beregn $PA=PFN\cdot P+Offset$, eller sett sammen PFN og uendret offset i binær/hex.
 
 ### Worked Example — `0x3500`
 
-Virtual address:
-
 ```text
-0x3500
+VA: 0x3500 = [ 3 | 500 ]
+VPN 3 maps to PFN 5
+PA:          [ 5 | 500 ] = 0x5500
 ```
 
-splittes:
+Vi får samme resultat ved å regne: $5\cdot4096+1280=21760=\text{0x5500}$.
 
-```text
-VPN    = 0x3
-Offset = 0x500
-```
+### Translate These Addresses
 
-Page table:
-
-```text
-VPN 3 → PFN 5
-```
-
-Offseten endres ikke:
-
-```text
-Virtual Address
-
-[ 3 | 500 ]
-
-      ↓
-
-Page Table
-
-3 → 5
-
-      ↓
-
-Physical Address
-
-[ 5 | 500 ]
-```
-
-Dermed:
-
-```text
-PA = 0x5500
-```
-
----
-
-### Translate `0x0000`
-
-Split:
-
-```text
-0x0000
-
-VPN    = 0
-Offset = 0x000
-```
-
-Page table:
-
-```text
-VPN 0 → PFN 7
-```
-
-Dermed:
-
-```text
-[ 0 | 000 ]
-
-      ↓
-
-[ 7 | 000 ]
-```
-
-Svar:
-
-```text
-0x7000
-```
-
----
-
-### Translate `0x0100`
-
-Split:
-
-```text
-0x0100
-
-VPN    = 0
-Offset = 0x100
-```
-
-Page table:
-
-```text
-VPN 0 → PFN 7
-```
-
-Dermed:
-
-```text
-[ 0 | 100 ]
-
-      ↓
-
-[ 7 | 100 ]
-```
-
-Svar:
-
-```text
-0x7100
-```
-
-Legg merke til at:
-
-```text
-0x0000
-0x0100
-```
-
-ligger i **samme virtual page**, fordi begge har:
-
-```text
-VPN = 0
-```
-
-Bare offset er forskjellig.
-
----
-
-### Translate `0x1000`
-
-Split:
-
-```text
-VPN    = 1
-Offset = 0x000
-```
-
-Page table:
-
-```text
-VPN 1 → PFN 2
-```
-
-Dermed:
-
-```text
-[ 1 | 000 ]
-
-      ↓
-
-[ 2 | 000 ]
-```
-
-Svar:
-
-```text
-0x2000
-```
-
----
-
-### Translate `0x3000`
-
-Split:
-
-```text
-VPN    = 3
-Offset = 0x000
-```
-
-Page table:
-
-```text
-VPN 3 → PFN 5
-```
-
-Dermed:
-
-```text
-[ 3 | 000 ]
-
-      ↓
-
-[ 5 | 000 ]
-```
-
-Svar:
-
-```text
-0x5000
-```
-
----
-
-### Translate `0xFFFF`
-
-Split:
-
-```text
-VPN    = F
-Offset = 0xFFF
-```
-
-Det finnes ingen usable mapping for:
-
-```text
-VPN F
-```
-
-Dermed kan translation ikke fullføres:
-
-```text
-VPN F
-  ↓
-No Resident Mapping
-  ↓
-Page Fault
-```
-
-Svar:
-
-```text
-Page Fault
-```
-
----
+Bruk tabellen til å oversette `0x0000`, `0x0100`, `0x1000`, `0x3000` og `0xFFFF`. Prøv selv før du kontrollerer svarene.
 
 ### Answer Table
 
@@ -518,142 +92,40 @@ Page Fault
 | `0x0100` | `0` | `0x100` | `7` | `0x7100` |
 | `0x1000` | `1` | `0x000` | `2` | `0x2000` |
 | `0x3000` | `3` | `0x000` | `5` | `0x5000` |
-| `0xFFFF` | `F` | `0xFFF` | — | `Page Fault` |
+| `0xFFFF` | `F` | `0xFFF` | — | Page fault / no usable mapping |
 
----
+`0x0000` og `0x0100` ligger i samme page fordi de har samme VPN. Det er bare offset som er forskjellig. En tilgang til VPN `4` vil også kreve fault handling, fordi den ikke er resident.
+
+Kernel må i en reell maskin skille mellom en gyldig ikke-resident page og en ulovlig adresse. Oppgaven gir ikke nok informasjon til å avgjøre om en utelatt VPN kan lastes inn eller skal avvises.
 
 ### What If Physical Memory Is Only 32 KiB?
 
-Virtual memory er fortsatt:
+Hvis fysisk memory reduseres til 32 KiB, mens VA og page size beholdes:
 
-```text
-16-bit Virtual Address
-```
+| | Før | Etter |
+|---|---:|---:|
+| Virtual address bits | 16 | 16 |
+| Offset bits | 12 | 12 |
+| VPN bits | 4 | 4 |
+| Antall frames | 16 | 8 |
+| PFN bits | 4 | 3 |
+| Physical address bits | 16 | 15 |
 
-og page size er fortsatt:
-
-```text
-4 KiB = 2^12
-```
-
-Derfor endres **ikke** virtual address format:
-
-```text
-┌────────┬────────────────────────┐
-│ VPN    │ Offset                 │
-│ 4 bits │ 12 bits                │
-└────────┴────────────────────────┘
-```
-
-Men physical memory blir:
-
-```text
-32 KiB
-= 2^15 bytes
-```
-
-Antall frames:
-
-```text
-2^15 / 2^12
-=
-2^3
-=
-8 frames
-```
-
-Dermed trenger PFN bare:
-
-```text
-3 bits
-```
-
-Physical address trenger totalt:
-
-```text
-3 PFN bits
-+
-12 Offset bits
-=
-15 bits
-```
-
-Altså:
-
-```text
-Virtual Address
-→ still 16 bits
-
-
-Physical Address
-→ now 15 bits
-```
-
-Dette illustrerer et viktig poeng:
-
-> **Virtual address space og physical address space trenger ikke ha samme størrelse.**
-
-Processen kan fortsatt ha et 16-bit virtual address space selv om maskinen bare har 15 bits worth of physical memory.
-
----
+Virtual og physical address space trenger ikke være like store. Endret fysisk memory-størrelse endrer ikke VPN eller offset så lenge VA width og page size er uendret.
 
 ::: {.callout-important .semantic-exam}
 ## Exam Strategy — Address Translation
 
-Ved en paging-oppgave:
+Finn offset bits fra page size, VPN bits fra virtual address width og PFN bits fra fysisk memory eller physical address width. Bruk deretter VPN som index i page table, kontroller mappingen og behold offset.
 
-```text
-Page Size = 2^k
-      ↓
-Offset = k bits
-
-Virtual Address Bits - Offset Bits
-      ↓
-VPN Bits
-```
-
-Deretter:
-
-```text
-Virtual Address
-
-[ VPN | Offset ]
-
-       ↓
-
-Page Table[VPN]
-
-       ↓
-
-PFN
-
-       ↓
-
-Physical Address
-
-[ PFN | Offset ]
-```
-
-**Offset endres aldri under vanlig page translation.**
-
-Hvis page-table entry ikke gir en usable mapping:
-
-```text
-Page Fault / Invalid
-```
-
-avhengig av hva oppgaven spør etter.
+Ikke forveksle antall pages med antall frames, og ikke bytt ut offset under translation.
 :::
-
----
 
 ## Exercise 3 — Looking at `/proc/self/maps` {.semantic-exercise}
 
-Paging er ikke bare noe vi kan regne på.
+Linux viser processens virtual memory mappings i `/proc/PID/maps`. Vi kan bruke adressene til code og variabler i et C-program til å finne hvilke regions de tilhører.
 
-Linux lar oss faktisk undersøke processens virtual address space.
-
-Vi bruker programmet:
+Lagre som `proc_maps.c`:
 
 ```c
 #include <stdio.h>
@@ -664,499 +136,96 @@ int global = 0;
 int main(void) {
     int local = 0;
 
-    printf("pid: %d\n", getpid());
+    printf("pid: %d\n", (int)getpid());
     printf("main:   %p\n", (void *)main);
     printf("global: %p\n", (void *)&global);
     printf("local:  %p\n", (void *)&local);
 
     sleep(30);
-
     return 0;
 }
 ```
 
-Her har vi tre forskjellige typer addresses:
-
-```text
-main → program code
-global → global variable
-local → local stack variable
-```
-
-Alle addresses som skrives ut er:
-
-```text
-Virtual Addresses
-```
-
-ikke physical addresses.
-
-Dette kobler direkte til C:
-
-```c
-&global
-```
-
-og:
-
-```c
-&local
-```
-
-gir pointers som inneholder virtual addresses i processens address space.
-
----
+`&global` og `&local` gir virtual addresses. Funksjonspekeren `main` brukes her for å vise code-adressen på en vanlig Linux/GCC-plattform; konvertering av function pointer til `void *` er ikke generelt portabel ISO C.
 
 ### Compile and Run
 
-Compile:
-
 ```bash
 gcc -Wall -Wextra -o proc_maps proc_maps.c
-```
-
-Start programmet i background:
-
-```bash
 ./proc_maps &
+pid=$!
+cat /proc/$pid/maps
 ```
 
-Shell lagrer PID-en til den siste background-processen i:
-
-```bash
-$!
-```
-
-Vi kan derfor undersøke processens memory mappings:
-
-```bash
-cat /proc/$!/maps
-```
-
-Programmet sover i 30 sekunder slik at vi rekker å undersøke mappings.
-
----
+`$!` gir PID-en til siste background job. Programmet sover i 30 sekunder slik at du rekker å undersøke mappings.
 
 ### Understanding `/proc/PID/maps`
 
-Output kan conceptually ligne:
+Forenklet eksempel på hvilke mappings du kan finne:
 
 ```text
 address-range       permissions   mapping
-
 ...                 r-xp          executable
 ...                 r--p          executable
 ...                 rw-p          executable
 ...                 rw-p          [heap]
-...
 ...                 rw-p          [stack]
 ```
 
-Permissions følger samme grunnidé som page protection:
+`r`, `w` og `x` angir read, write og execute. `p` angir private mapping, mens `s` angir shared mapping. Adresseintervallet er start inclusive og end exclusive.
 
-```text
-r = Read
-w = Write
-x = Execute
-```
+### Finding `main`, `global` and `local`
 
-Eksempel:
+Finn intervallet som inneholder hver av adressene programmet skrev ut:
 
-```text
-r-x
-```
+| Symbol | Forventet region | Typiske permissions |
+|---|---|---|
+| `main` | Executable code mapping | `r-xp` |
+| `global` | Global/static data, normalt BSS for denne variabelen | `rw-p` |
+| `local` | Stack for en vanlig local automatic variable | `rw-p` |
 
-passer naturlig for:
-
-```text
-Code
-```
-
-mens:
-
-```text
-rw-
-```
-
-passer naturlig for:
-
-```text
-Data
-Heap
-Stack
-```
-
-Dette kobler direkte til protection fra:
-
-```text
-03-segmentation.qmd
-
-and
-
-04-paging.qmd
-```
-
----
-
-### Finding `main`
-
-Programmet skrev:
-
-```text
-main: 0x...
-```
-
-Finn memory region i `/proc/PID/maps` som inneholder denne addressen.
-
-Den bør ligge i executable sin code mapping:
-
-```text
-Executable Code
-
-Permissions:
-r-x
-```
-
-Conceptually:
-
-```text
-Virtual Address of main
-        │
-        ▼
-Executable Code Mapping
-        │
-        ▼
-Read + Execute
-```
-
----
-
-### Finding `global`
-
-`global` er deklarert utenfor `main()`:
-
-```c
-int global = 0;
-```
-
-Den ligger derfor i processens global/static data region.
-
-Addressen bør finnes i en writable mapping knyttet til executable:
-
-```text
-Global Variable
-      │
-      ▼
-Data / BSS
-      │
-      ▼
-Read + Write
-```
-
----
-
-### Finding `local`
-
-`local` er:
-
-```c
-int local = 0;
-```
-
-inne i `main()`.
-
-Den er derfor en local automatic variable og ligger normalt på:
-
-```text
-Stack
-```
-
-Finn addressen i mapping:
-
-```text
-[stack]
-```
-
-Conceptually:
-
-```text
-&local
-   │
-   ▼
-Virtual Address
-   │
-   ▼
-[stack] Mapping
-```
-
----
+Oppgaven er å sammenligne de faktiske utskrevne adressene med intervallene, ikke å memorisere adresser. De kan variere mellom kjøringer.
 
 ### The Process View
 
-Programmet kan conceptually se:
-
-```text
-Virtual Address Space
-
-High Addresses
-
-┌─────────────────────┐
-│ Stack               │ ← local
-├─────────────────────┤
-│                     │
-│ large unused gaps   │
-│                     │
-├─────────────────────┤
-│ Shared Libraries    │
-├─────────────────────┤
-│                     │
-│ unused regions      │
-│                     │
-├─────────────────────┤
-│ Heap                │
-├─────────────────────┤
-│ Data / BSS          │ ← global
-├─────────────────────┤
-│ Code                │ ← main
-└─────────────────────┘
-
-Low Addresses
-```
-
-Det viktige er at dette er:
-
-```text
-Virtual Layout
-```
-
-Det forteller **ikke** at regions ligger ved siden av hverandre i physical memory.
-
----
+Mappings er virtuelle områder. Selv om to regions ligger ved siden av hverandre i `/proc/PID/maps`, betyr det ikke at de er plassert ved siden av hverandre i RAM. `maps` viser heller ikke PFN for hver page.
 
 ### Why Are Only About 47–48 Address Bits Used?
 
-En x86-64 CPU har:
-
-```text
-64-bit registers
-```
-
-men det betyr ikke nødvendigvis at alle 64 bits brukes til implementerte virtual addresses.
-
-På systemet øvingen tar utgangspunkt i vil de høyeste addresses typisk kreve omtrent:
-
-```text
-47–48 significant address bits
-```
-
-ikke 64.
-
-Det viktige prinsippet er:
-
-```text
-Register Width
-≠ necessarily
-Implemented Virtual Address Width
-```
-
-Dette er også grunnen til at enorme 64-bit theoretical address spaces ikke nødvendigvis representeres direkte av hardware.
-
----
+En x86-64 CPU har 64-bit registers, men trenger ikke implementere alle 64 bits som uavhengige virtual address bits. I øvingens typiske x86-64-oppsett brukes en 48-bit address model, hvor det ordinære nedre user address-området kan beskrives med 47 bits. Andre oppsett kan bruke flere bits.
 
 ### Why Do Addresses Change Between Runs?
 
-Kjør programmet flere ganger:
-
-```bash
-./proc_maps
-./proc_maps
-./proc_maps
-```
-
-Du vil normalt observere at addresses kan endres.
-
-Dette skyldes:
-
-`ASLR` — Address Space Layout Randomization.
-
-Conceptually:
-
-```text
-Run 1
-
-Code  → VA A
-Stack → VA B
-
-        ↓ restart
-
-Run 2
-
-Code  → VA C
-Stack → VA D
-```
-
-Operating system varierer placement av memory regions.
-
-Dette gjør memory layout mindre predictable.
-
----
+Kjør programmet på nytt og sammenlign adressene. **ASLR (Address Space Layout Randomization)** varierer plasseringen av memory regions mellom kjøringer for å gjøre adresser mindre forutsigbare. Nøyaktig hvilke områder som endres, avhenger av program og systemkonfigurasjon.
 
 ### Sparse Address Spaces
 
-Se på `/proc/PID/maps`.
-
-Mappings er ikke nødvendigvis plassert tett etter hverandre.
-
-Vi får:
-
-```text
-Used Region
-
-Huge Gap
-
-Used Region
-
-Huge Gap
-
-Used Region
-```
-
-Dette er et:
-
-`Sparse Address Space`.
-
-Det kobler direkte til hvorfor vi gikk fra:
-
-```text
-Single-Level Page Table
-```
-
-til:
-
-```text
-Multi-Level Translation
-```
-
----
+Legg merke til de store hullene mellom mappings, for eksempel mellom executable, heap, shared libraries og stack. Dette er et sparse address space. Hullene trenger ikke fysiske dataframes.
 
 ### Why a Flat Page Table Becomes Huge
 
-Anta omtrent:
+Med 48-bit VA og 4 KiB pages:
 
-```text
-48-bit Virtual Address
+- Offset: 12 bits.
+- VPN: $48-12=36$ bits.
+- Flat page table: $2^{36}$ mulige entries dersom alle 48 adressebits dekkes.
+- Med 8 bytes per entry ville tabellen kreve $2^{39}$ bytes = 512 GiB.
 
-Page Size = 4 KiB = 2^12
-```
-
-Offset:
-
-```text
-12 bits
-```
-
-Dermed:
-
-```text
-VPN Bits
-=
-48 - 12
-=
-36 bits
-```
-
-Antall possible virtual pages:
-
-```text
-2^36
-```
-
-En flat page table ville dermed trenge:
-
-```text
-2^36 Page Table Entries
-```
-
-selv om processen kanskje bare bruker noen få små regions.
-
-Det er problemet vi løste i:
-
-`05-multi-level-translation.qmd`.
-
-```text
-Sparse Virtual Address Space
-          ↓
-Multi-Level Page Tables
-          ↓
-Allocate Lower-Level Tables
-Only for Used Regions
-```
-
-Dette er et veldig konkret eksempel på **hvorfor multi-level translation finnes**.
-
----
+Selv en process med bare noen få mapped regions ville trenge en enorm flat table i denne modellen. Multi-level paging gjør at tabeller for ubrukte regions kan utelates.
 
 ::: {.callout-important .semantic-information}
 ## What `/proc/self/maps` Shows Us
 
-```text
-C Pointer
-    ↓
-Virtual Address
-    ↓
-Virtual Memory Region
-    ↓
-Page Tables
-    ↓
-Physical Page Frames
-```
-
-`/proc/PID/maps` viser hovedsakelig processens:
-
-```text
-Virtual Memory Mappings
-```
-
-ikke den direkte physical placementen av hver page.
-
-Det gjør tool-et nyttig for å koble:
-
-```text
-Code
-Data
-Heap
-Stack
-Shared Libraries
-```
-
-til det virtual address space programmet faktisk ser.
+`/proc/PID/maps` viser virtual address ranges, permissions og hvilken type mapping eller fil som er knyttet til området. Det viser ikke den direkte fysiske plasseringen av sidene.
 :::
-
----
 
 ## Exercise 4 — Copy-on-Write {.semantic-exercise}
 
-Den siste øvingen undersøker:
-
-`Copy-on-Write (CoW)`.
-
-Dette kobler:
-
-```text
-fork()
-+
-Page Tables
-+
-Read-Only Protection
-+
-Page Faults
-+
-Physical Page Sharing
-```
-
----
+Målet er å observere hvordan `fork()` kan gi parent og child separate virtual address spaces uten å kopiere hele physical memory med en gang.
 
 ### The Program
+
+Lagre som `cow.c`. Programmet fyller en 64 MiB buffer og leser shared/private memory-statistikk fra `/proc/self/smaps` før og etter `fork()` og write.
 
 ```c
 #include <stdio.h>
@@ -1167,852 +236,149 @@ Physical Page Sharing
 
 void print_smaps(const char *stage) {
     FILE *f = fopen("/proc/self/smaps", "r");
+    if (f == NULL) {
+        perror("fopen");
+        exit(EXIT_FAILURE);
+    }
 
     char line[256];
-
-    long shared = 0;
-    long priv = 0;
+    long shared = 0, priv = 0, kb;
 
     while (fgets(line, sizeof(line), f)) {
-        if (strncmp(line, "Shared", 6) == 0)
-            shared += atol(line + 14);
-
-        else if (strncmp(line, "Private", 7) == 0)
-            priv += atol(line + 15);
+        if (sscanf(line, "Shared_Clean: %ld kB", &kb) == 1 ||
+            sscanf(line, "Shared_Dirty: %ld kB", &kb) == 1)
+            shared += kb;
+        else if (sscanf(line, "Private_Clean: %ld kB", &kb) == 1 ||
+                 sscanf(line, "Private_Dirty: %ld kB", &kb) == 1)
+            priv += kb;
     }
 
     fclose(f);
-
     printf("%s: pid %d, shared %ld kB, private %ld kB\n",
-           stage, getpid(), shared, priv);
+           stage, (int)getpid(), shared, priv);
 }
 
 int main(void) {
     size_t size = 64 * 1024 * 1024;
-
     char *buf = malloc(size);
-
-    memset(buf, 'A', size);
-
-    print_smaps("before fork");
-
-    if (fork() == 0) {
-
-        print_smaps("after fork, before write");
-
-        memset(buf, 'B', size);
-
-        print_smaps("child after write");
-
-    } else {
-
-        wait(NULL);
+    if (buf == NULL) {
+        perror("malloc");
+        return EXIT_FAILURE;
     }
 
+    memset(buf, 'A', size);
+    print_smaps("before fork");
+    fflush(stdout);
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        perror("fork");
+        free(buf);
+        return EXIT_FAILURE;
+    }
+    if (pid == 0) {
+        print_smaps("after fork, before write");
+        memset(buf, 'B', size);
+        print_smaps("child after write");
+    } else {
+        if (waitpid(pid, NULL, 0) == -1) {
+            perror("waitpid");
+            free(buf);
+            return EXIT_FAILURE;
+        }
+    }
+
+    free(buf);
     return 0;
 }
 ```
-
-Compile og kjør:
 
 ```bash
 gcc -Wall -Wextra -O0 -o cow cow.c
 ./cow
 ```
 
-De eksakte `shared` og `private`-verdiene kan variere mellom Linux-systemer.
-
-Det viktige er **utviklingen**.
-
----
+Bruk Linux. `/proc` finnes normalt ikke på macOS. `-O0` brukes i denne øvingen for å unngå at compiler optimaliserer bort writes til bufferen som ikke ellers brukes.
 
 ### Stage 1 — Before `fork()`
 
-Programmet allocerer:
-
-```c
-size_t size = 64 * 1024 * 1024;
-
-char *buf = malloc(size);
-```
-
-Dette representerer:
-
-```text
-64 MiB
-```
-
-Deretter:
-
-```c
-memset(buf, 'A', size);
-```
-
-skriver programmet til memory-en.
-
-Dermed blir pages faktisk brukt/touched.
-
-Conceptually:
-
-```text
-Parent
-
-Virtual Pages
-    │
-    ▼
-Page Table
-    │
-    ▼
-Physical Frames
-
-[ A ][ A ][ A ][ A ][ ... ]
-```
-
-På dette tidspunktet finnes bare parent.
-
-Memory-en er derfor i hovedsak private til parent.
-
----
+`malloc()` reserverer 64 MiB dynamisk memory, men det betyr ikke nødvendigvis at alle fysiske pages er allokert. `memset(buf, 'A', size)` skriver til hele området og gjør at sidene tas i bruk. På dette tidspunktet er bufferen privat til parent.
 
 ### Stage 2 — `fork()`
 
-Så gjør processen:
-
-```c
-fork();
-```
-
-Den naive implementationen kunne vært:
-
-```text
-Parent Memory
-     │
-     │ copy everything
-     ▼
-Child Memory
-```
-
-Hvis processen bruker 64 MiB måtte kernel da kopiere:
-
-```text
-64 MiB
-```
-
-umiddelbart.
-
-Men dette er ofte wasteful.
-
-I stedet brukes:
-
-`Copy-on-Write`.
-
----
+Kernel oppretter child sitt address space, men parent og child kan i starten dele de fysiske sidene. Dette sparer både memory og tid sammenlignet med å kopiere hele bufferen med en gang.
 
 ### Page Tables After `fork()`
 
-Kernel oppretter child sin address-space state.
-
-Conceptually:
-
 ```text
-Parent Page Table
-      │
-      │ copied
-      ▼
-Child Page Table
+Parent PTE (R/COW) ──┐
+                      ├── Shared physical frame
+Child  PTE (R/COW) ──┘
 ```
 
-men de to page tables peker i starten på **samme physical frames**:
-
-```text
-Parent                      Child
-
-Virtual Page 0              Virtual Page 0
-      │                           │
-      └──────────┐   ┌────────────┘
-                 ▼   ▼
-             Physical Frame A
-
-
-Virtual Page 1              Virtual Page 1
-      │                           │
-      └──────────┐   ┌────────────┘
-                 ▼   ▼
-             Physical Frame B
-```
-
-Dermed har vi:
-
-```text
-Separate Virtual Address Spaces
-
-but
-
-Shared Physical Frames
-```
-
-De writable private mappings behandles conceptually som read-only/COW mappings:
-
-```text
-Parent PTE
-→ Read-Only / COW
-
-Child PTE
-→ Read-Only / COW
-```
-
-Dette er avgjørende.
-
-Hvis ingen skriver:
-
-```text
-No Copy Needed
-```
-
----
+Private mappings som opprinnelig er writable, blir behandlet som read-only/COW. Kernel må også håndtere gamle writable TLB entries. Mappings som er genuint shared-writable følger andre regler.
 
 ### Why Read-Only?
 
-Anta at parent og child fortsatt fikk skrive direkte til samme frame.
-
-Da ville:
-
-```c
-buf[0] = 'B';
-```
-
-i child også endret memory parent ser.
-
-Men semantics til `fork()` krever conceptually:
-
-```text
-Parent Address Space
-≠
-Child Address Space
-```
-
-etter en write.
-
-Read-only protection brukes derfor som en mechanism for å oppdage:
-
-```text
-First Write
-```
-
----
+Hvis begge fikk skrive direkte til samme frame, ville en write fra child endret dataene parent ser. `fork()` skal derimot gi child en separat logisk kopi av private memory. Read-only protection gjør at en write utløser en exception slik at kernel får mulighet til å skille sidene.
 
 ### Stage 3 — Child Writes
 
-Child gjør:
-
-```c
-memset(buf, 'B', size);
-```
-
-CPU prøver da conceptually:
-
-```text
-STORE
-  │
-  ▼
-Page marked Read-Only
-  │
-  ▼
-Protection Fault
-  │
-  ▼
-Kernel
-```
-
-Kernel ser at dette ikke er en vanlig illegal write.
-
-Page-en er:
-
-```text
-Copy-on-Write
-```
-
-Kernel kan derfor:
-
-```text
-1. Allocate New Physical Frame
-
-2. Copy Old Page
-
-3. Update Child PTE
-
-4. Make Child Mapping Writable
-
-5. Resume Instruction
-```
-
-Conceptually:
-
-```text
-Before Write
-
-Parent ──────┐
-             ▼
-         Frame A
-             ▲
-Child ───────┘
-```
-
-etter child skriver:
-
-```text
-After Write
-
-Parent ─────────→ Frame A
-                  [ A ]
-
-Child  ─────────→ Frame B
-                  [ B ]
-```
-
-De to processene har nå:
-
-```text
-Different Physical Frames
-```
-
-for den siden som ble modified.
-
----
+1. Child forsøker å skrive til en delt CoW-page.
+2. Hardware oppdager at mappingen ikke er writable og utløser en exception.
+3. Kernel kjenner igjen en gyldig CoW-mapping, allokerer en privat frame dersom siden fortsatt er delt, og kopierer innholdet.
+4. Kernel oppdaterer child sin PTE og nødvendig TLB-state.
+5. Child fortsetter og utfører write til sin private frame. Parent beholder sine data.
 
 ### Copying Happens Per Page
 
-Det er viktig å forstå at moderne paging gjør CoW på page-level.
-
-Child skriver ikke nødvendigvis:
-
-```text
-one byte
-→ copy entire process
-```
-
-I stedet:
-
-```text
-Write to Page X
-      ↓
-Copy Page X
-```
-
-Hvis child senere skriver til Page Y:
-
-```text
-Write to Page Y
-      ↓
-Copy Page Y
-```
-
-I dette eksemplet gjør:
-
-```c
-memset(buf, 'B', size);
-```
-
-en write gjennom hele 64 MiB-regionen.
-
-Dermed touches praktisk talt alle pages i regionen:
-
-```text
-Page 0 → COW
-Page 1 → COW
-Page 2 → COW
-...
-```
-
-og child ender derfor med mange private copies.
-
----
+En write til én page krever ikke at hele 64 MiB-bufferen kopieres. Men `memset(buf, 'B', size)` skriver til alle sidene i området, så child får i praksis private copies av hele bufferen i dette eksemplet.
 
 ### What `/proc/self/smaps` Should Show
 
-Før `fork()`:
+| Stage | Forventet utvikling |
+|---|---|
+| Before fork | Bufferens resident pages er i hovedsak private. |
+| After fork, before write | Mange av bufferens pages regnes som shared. |
+| Child after write | Shared memory synker og private memory øker for bufferen. |
 
-```text
-Parent owns memory
-        ↓
-mostly private
-```
-
-Etter `fork()`, før child skriver:
-
-```text
-Parent + Child
-      ↓
-same physical pages
-      ↓
-more shared memory
-```
-
-Etter child skriver gjennom buffer:
-
-```text
-Child Writes
-      ↓
-COW Faults
-      ↓
-Private Copies
-      ↓
-private memory increases
-```
-
-Den viktigste observasjonen er altså:
-
-```text
-Before Write
-→ physical pages can be shared
-
-After Write
-→ written pages become private
-```
-
-Ikke memoriser de nøyaktige kB-tallene.
-
-`/proc/self/smaps` inneholder også mange andre mappings fra processen, så totalsummene kan variere.
-
----
+De eksakte kB-tallene varierer fordi programmet summerer alle processens mappings, ikke bare bufferen. Det viktige er utviklingen. `smaps` rapporterer memory-statistikk, ikke direkte en liste over hver CoW-page.
 
 ### Why `fork()` + `exec()` Needs Copy-on-Write
 
-En svært vanlig UNIX-flow er:
-
-```c
-fork();
-exec(...);
-```
-
-Conceptually:
-
-```text
-Parent
-  │
-  └── fork()
-       │
-       ▼
-      Child
-       │
-       └── exec()
-             │
-             ▼
-       Completely New Program
-```
-
-Uten CoW måtte `fork()` først kopiere hele parent sitt memory:
-
-```text
-Copy Parent Memory
-       ↓
-Potentially Hundreds of MB / GB
-       ↓
-exec()
-       ↓
-Throw Copied Memory Away
-```
-
-Det er wasteful.
-
-Med CoW:
-
-```text
-fork()
-  ↓
-Copy Page Tables / Mappings
-  ↓
-Share Physical Pages
-  ↓
-exec()
-  ↓
-Replace Address Space
-```
-
-Hvis child nesten umiddelbart gjør `exec()`:
-
-```text
-Very Few Pages Need Actual Copying
-```
-
-Dermed blir:
-
-```text
-fork() + exec()
-```
-
-mye billigere.
-
----
+En vanlig shell oppretter en child med `fork()` og kjører et nytt program med `exec()`. Hvis kernel først kopierte hele parent sitt memory, ville mye av kopien straks blitt erstattet. CoW utsetter kopieringen og reduserer derfor overhead betydelig.
 
 ### Connection to Segmentation and Paging
 
-Vi møtte Copy-on-Write først conceptually under:
-
-`03-segmentation.qmd`.
-
-Der kunne modellen være:
-
-```text
-Shared Segment
-      ↓
-Write
-      ↓
-Copy Segment
-```
-
-Med paging kan samme idea implementeres mer fine-grained:
-
-```text
-Shared Page
-    ↓
-Write
-    ↓
-Copy Page
-```
-
-Dermed:
-
-```text
-Segmentation
-→ introduced the CoW idea
-
-
-Paging
-→ enables page-granularity CoW
-
-
-fork()
-→ practical UNIX use case
-```
-
----
+Pensum viser CoW både i segmentation og paging. Prinsippet er det samme, men granularity er forskjellig: segmentation kan kreve kopiering av et helt segment, mens paging kan kopiere den enkelte page som blir endret.
 
 ::: {.callout-important .semantic-exam}
 ## Copy-on-Write — Viktig til eksamen
 
-Ved `fork()`:
-
-```text
-Parent
-  │
-  └── Child
-```
-
-får processene separate virtual address spaces, men kan initialt dele de samme physical pages.
-
-Conceptually:
-
-```text
-Parent PTE ──┐
-             ├──→ Shared Physical Frame
-Child PTE  ──┘
-```
-
-Mappings gjøres read-only / COW.
-
-Ved write:
-
-```text
-Write
-  ↓
-Protection Fault
-  ↓
-Kernel
-  ↓
-Allocate New Frame
-  ↓
-Copy Page
-  ↓
-Update PTE
-  ↓
-Resume
-```
-
-Det viktigste skillet:
-
-```text
-Before Write
-→ shared physical page
-
-
-After Write
-→ private physical copy
-```
-
-Dette gjør `fork()` effektivt, særlig når child snart gjør `exec()`.
+Parent og child har separate logiske address spaces etter `fork()`, men private pages kan initialt dele fysiske frames. Read-only/COW mappings fanger writes. Kernel gir writeren en privat writable mapping når det er nødvendig, uten å endre den andre processens data.
 :::
-
----
 
 ## Putting the Practical Model Together
 
-De fire øvingene viser egentlig forskjellige deler av **samme system**.
-
-### C Program
-
-```c
-int x = 42;
-
-int *p = &x;
-```
-
-Processen ser:
-
-```text
-Virtual Address
-```
-
----
-
-### Hardware
-
-Når CPU bruker `p`:
-
-```text
-CPU
- │
- │ Virtual Address
- ▼
-TLB
- │
- ├── Hit
- │     ↓
- │    PFN
- │
- └── Miss
-       ↓
-   Page Table Walk
-       ↓
-      PFN
-```
-
-Deretter:
-
-```text
-[ PFN | Offset ]
-        ↓
-Physical Address
-```
-
----
-
-### Kernel
-
-Kernel bestemmer:
-
-```text
-Page Tables
-Permissions
-Shared Pages
-COW State
-```
-
-og ved en exception:
-
-```text
-Page Fault / Protection Fault
-             ↓
-           Kernel
-             ↓
-   decide what should happen
-```
-
-Kernel kan for eksempel:
-
-```text
-Reject Access
-```
-
-eller:
-
-```text
-Allocate Page
-```
-
-eller:
-
-```text
-Perform Copy-on-Write
-```
-
----
-
-### Linux Tools
-
-Vi kan observere deler av modellen med:
-
-```bash
-/proc/PID/maps
-```
-
-som viser:
-
-```text
-Virtual Address Space Mappings
-```
-
-og:
-
-```bash
-/proc/PID/smaps
-```
-
-som gir mer information om memory usage og shared/private mappings.
-
-Dermed får vi forbindelsen:
-
-```text
-C Pointer
-    ↓
-Virtual Address
-    ↓
-Virtual Memory Mapping
-    ↓
-TLB / Page Table
-    ↓
-Physical Frame
-    ↓
-Cache / RAM
-```
-
-og ved `fork()`:
-
-```text
-Two Virtual Address Spaces
-        ↓
-Can Share Physical Frames
-        ↓
-Copy only when written
-```
-
----
+| Del | Ansvar / observasjon |
+|---|---|
+| C program | Bruker virtual addresses gjennom pointers, for eksempel `&x`. |
+| Hardware | MMU oversetter adresser og kontrollerer permissions. |
+| Kernel | Oppretter mappings, håndterer faults og administrerer CoW. |
+| `/proc/PID/maps` | Viser virtual memory regions og permissions. |
+| `/proc/PID/smaps` | Gir statistikk om resident, shared og private memory. |
 
 ## Exam Checklist
 
-Før eksamen bør du kunne løse følgende uten å se på notatene:
-
-```text
-Virtual Address
-→ split into VPN + Offset
-```
-
-```text
-Page Size = 2^k
-→ Offset = k bits
-```
-
-```text
-VPN
-→ Page Table
-→ PFN
-```
-
-```text
-Physical Address
-= PFN + unchanged Offset
-```
-
-og kunne forklare:
-
-```text
-Invalid / non-resident mapping
-→ Page Fault
-```
-
-```text
-Context Switch
-→ switch process-specific translation state
-```
-
-```text
-Sparse Address Space
-→ flat page table wastes entries
-→ multi-level page tables
-```
-
-```text
-TLB Hit
-→ avoid page-table walk
-```
-
-```text
-fork()
-→ share physical pages
-→ Copy-on-Write on first write
-```
-
-samt kunne koble en faktisk Linux-process:
-
-```text
-main()
-→ code mapping
-
-global variable
-→ data mapping
-
-local variable
-→ stack mapping
-```
-
-til processens virtual address space.
+- Kunne beregne VPN, PFN, offset og PA fra en gitt page table.
+- Kunne beregne adressebredder, antall pages/frames og page table-størrelse.
+- Skille TLB miss fra page fault og forklare hva kernel gjør ved en gyldig fault.
+- Forklare hva som endres ved context switching med base and bounds og paging.
+- Finne code, data og stack i et virtual address space, og forklare ASLR og sparse mappings.
+- Forklare hele CoW-forløpet og hvorfor `fork()` etterfulgt av `exec()` blir effektivt.
 
 ::: {.callout-important .semantic-information}
 ## The Core Mental Model
 
-Hvis du bare skal sitte igjen med én praktisk model fra hele Address Translation-kapittelet:
-
-```text
-Program / C Pointer
-        │
-        │ Virtual Address
-        ▼
-       CPU
-        │
-        ▼
-       TLB
-     /     \
-   HIT     MISS
-    │        │
-    │        ▼
-    │    Page Tables
-    │        │
-    └────┬───┘
-         ▼
-        PFN
-         +
-       Offset
-         │
-         ▼
- Physical Address
-         │
-         ▼
-   Cache / RAM
-```
-
-Mens kernel er ansvarlig for å opprette og vedlikeholde systemet rundt dette:
-
-```text
-Kernel
-├── Page Tables
-├── Permissions
-├── Context-Switch Translation State
-├── Shared Pages
-├── Page-Fault Handling
-└── Copy-on-Write
-```
-
-Det er forbindelsen mellom:
-
-```text
-program
-CPU
-MMU
-kernel
-page tables
-TLB
-physical memory
-```
-
-som Chapter 8 egentlig prøver å lære bort.
+Programmet bruker virtual addresses, MMU utfører translation og kernel administrerer mappings og protection. Praktiske verktøy som `maps` og `smaps` gjør det mulig å observere deler av denne modellen uten at programmet trenger tilgang til de fysiske adressene.
 :::

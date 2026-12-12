@@ -14,9 +14,7 @@ Dette gir to viktige fordeler: Filesystemet kan samle flere endringer i større,
 
 ### Update-in-Place vs. Copy-on-Write
 
-Ved `Update-in-Place` overskriver filesystemet eksisterende data blocks når filinnholdet endres. Hvis filens metadata også må oppdateres, kan det kreve separate writes til forskjellige steder på storage.
-
-Ved `Copy-on-Write` skrives den nye versjonen til en ledig block. Den gamle blocken beholdes uendret, mens filesystemet oppdaterer metadata slik at den gjeldende filversjonen peker til den nye blocken.
+**Update-in-place:** Oppdater eksisterende data block. **Copy-on-Write (CoW):** Skriv ny versjon i en ledig block og oppdater referansen. Den gamle blocken beholdes så lenge den er del av en gyldig versjon.
 
 ```text
 UPDATE-IN-PLACE
@@ -39,9 +37,7 @@ Pointer ──► Block A          Pointer ──► Block B
                              Block A remains unchanged
 ```
 
-COW betyr ikke at hele filen må kopieres hver gang noen bytes endres. Filesystemet trenger bare å skrive nye versjoner av **de berørte data blocks og metadata-strukturene som leder til dem**.
-
-Den gamle versjonen kan frigjøres senere hvis ingen snapshots eller andre gyldige referanser trenger den.
+CoW i et filesystem gjelder persistent data og metadata. Det bygger på samme grunnidé som memory CoW, men har andre formål, blant annet crash consistency og snapshots.
 
 ---
 
@@ -49,7 +45,7 @@ Den gamle versjonen kan frigjøres senere hvis ingen snapshots eller andre gyldi
 
 ### Small Random Writes vs. Sequential Writes
 
-En tradisjonell filesystem-update kan kreve endringer flere steder på disken. Hvis programmet for eksempel legger til en ny data block i en fil, kan filesystemet måtte oppdatere både free-space map, inode, indirect block og selve data blocken.
+Update-in-place kan kreve små writes til separate storage-locations: data block, inode, index og free-space map. På HDD kan seek og rotation gjøre dette dyrt.
 
 ```text
 Update-in-Place:
@@ -62,9 +58,7 @@ Data Block     ──► Write
 Updates at separate storage locations
 ```
 
-På en HDD kan slike små, spredte writes være dyre fordi diskarmen må flyttes mellom forskjellige tracks. Hver fysisk operasjon kan kreve både seek time og rotational latency.
-
-Et COW-filesystem kan i stedet allokere nye blocks i et sammenhengende ledig område og skrive de oppdaterte strukturene etter hverandre.
+CoW kan plassere nye data og metadata i sammenhengende ledige områder og utføre større writes.
 
 ```text
 Copy-on-Write:
@@ -78,19 +72,13 @@ Allocate Free Region
     Sequential Write
 ```
 
-**COW kan dermed gjøre flere små random writes om til større sequential writes.** Dette kan forbedre performance på HDD-er fordi filesystemet reduserer behovet for mange separate seeks.
-
-COW skriver riktignok ofte mer metadata enn update-in-place. Fordelen kommer når de ekstra writes kan utføres mer effektivt ved å samle dem i større, sammenhengende overføringer.
+Gevinsten avhenger av allocation og batching; CoW alene garanterer ikke sequential I/O.
 
 ### Batching Multiple Updates
 
 ::: {.callout-note .semantic-definition title="Definisjon"}
 `Batching` — At filesystemet samler flere oppdateringer før de skrives til storage som en større operasjon.
 :::
-
-Anta at et program oppdaterer tre forskjellige data blocks i samme fil. Uten batching kan filesystemet måtte oppdatere metadata for hver enkelt write.
-
-Med batching kan det først samle endringene i RAM. Deretter skriver det de nye data blocks og de nødvendige metadata-versjonene samlet.
 
 ```text
 Application Writes:
@@ -108,38 +96,11 @@ Write C ──┘           │
                 Commit Update
 ```
 
-Hvis flere writes påvirker samme indirect block, trenger filesystemet normalt bare å skrive én ny versjon av denne indirect blocken for den samlede oppdateringen.
-
-**Batching reduserer antallet metadata-oppdateringer som må skrives**, samtidig som filesystemet får bedre muligheter til å bruke contiguous storage.
-
-En konsekvens er at endringer kan vente i RAM før de blir durable. Derfor må filesystemet håndtere synkronisering og riktig write ordering når dataene skal lagres varig.
+Flere dataoppdateringer kan dele kostnaden ved å kopiere felles metadata-nivåer. Batching kan dermed amortisere metadata writes, men en liten synkron write kan fremdeles kreve en kostbar commit.
 
 ### Copy-on-Write and SSDs
 
-COW-prinsippet brukes også i SSD-er, men på et annet nivå.
-
-En SSD bruker `Flash Translation Layer (FTL)` for å oversette logical block addresses til physical flash pages. Når en logical block oppdateres, kan FTL skrive den nye versjonen til en annen physical page og endre mappingen.
-
-Et COW-filesystem gjør noe lignende **på filesystem-nivå**, ved å allokere nye filesystem blocks og oppdatere sine egne pointers.
-
-```text
-Application
-    │
-    ▼
-COW File System
-    │
-    │ New logical storage blocks
-    ▼
-SSD Controller / FTL
-    │
-    │ Map to physical flash pages
-    ▼
-NAND Flash
-```
-
-Dette er to forskjellige mekanismer. Et vanlig update-in-place-filesystem kan fortsatt brukes på en SSD med FTL, og et COW-filesystem kan brukes på både HDD og SSD.
-
-COW på filesystem-nivå garanterer heller ikke bedre SSD-performance for alle workloads. Ekstra data- og metadata-writes kan øke mengden fysisk arbeid som SSD-en må utføre.
+CoW-filesystems velger nye logical storage blocks, mens SSD-ens FTL mapper disse til physical flash pages. Begge bruker out-of-place updates, men på ulike nivåer. SSD slipper mekanisk seek; CoW kan likevel endre request-mønsteret og påvirke write amplification.
 
 ---
 
@@ -147,15 +108,7 @@ COW på filesystem-nivå garanterer heller ikke bedre SSD-performance for alle w
 
 ### Why Metadata Must Also Be Copied
 
-Et filesystem bruker index structures til å finne data blocks. I FFS kan en inode for eksempel peke til en indirect block, som igjen peker til filens data.
-
-Hvis et COW-filesystem skriver en ny versjon av en data block, må pointeren som refererer til blocken oppdateres.
-
-Men hvis pointeren ligger i en indirect block, kan heller ikke denne overskrives direkte. Filesystemet må derfor lage en ny versjon av indirect blocken med den oppdaterte pointeren.
-
-Dette fortsetter oppover gjennom index structure helt til filesystemets root.
-
-**COW må altså kopiere både den endrede data blocken og metadata-strukturene på veien opp til root.**
+Hvis en oppdatert data block får ny adresse, må pointeren som peker til den, også endres. Å overskrive en eksisterende indirect block ville endret den gamle versjonen. CoW kopierer derfor nødvendige metadata blocks oppover mot root, slik at den gamle og den nye versjonen kan eksistere samtidig. Uendrede data og metadata kan deles.
 
 ### Example: Updating a Data Block
 
@@ -214,10 +167,6 @@ Block B0 er uendret og trenger derfor ikke kopieres. Begge versjonene kan refere
 
 ### Root Pointer and Atomic Updates
 
-Når alle nye data- og metadata-blockene er skrevet, må filesystemet gjøre den nye versjonen aktiv.
-
-Det kan gjøres ved å publisere en ny root som peker til de oppdaterte strukturene.
-
 ```text
 Old Root R0
      │
@@ -237,13 +186,7 @@ Commit New Root
 New File System State
 ```
 
-Før den nye root-versjonen er committed, peker den gjeldende root fortsatt til den gamle, konsistente strukturen.
-
-Hvis systemet krasjer før oppdateringen er fullført, kan filesystemet bruke den gamle root-versjonen. Hvis den nye root-versjonen er skrevet og validert, kan filesystemet bruke den oppdaterte strukturen.
-
-Dette gjør COW nyttig for `crash consistency`, fordi filesystemet unngår å overskrive den eneste eksisterende kopien av viktig metadata under en oppdatering.
-
-**En COW-update krever fortsatt riktig write ordering.** Nye data og metadata må være lagret på en måte som gjør det trygt å bruke den nye root. COW alene betyr derfor ikke at alle writes fra et program automatisk er durable.
+Ny data og metadata må være gjort durable før filesystemet committer en ny root som refererer til dem. Fram til commit kan den gamle rooten fortsatt brukes. Root-oppdateringen må håndteres crash-sikkert (for eksempel flere root-versjoner, checksums og riktig write ordering). CoW alene gjør ikke en vilkårlig root write atomisk.
 
 ---
 
@@ -314,18 +257,10 @@ Når en fil oppdateres, kan ZFS skrive nye data blocks og deretter kopiere nødv
 
 ### Uberblocks and Crash Recovery
 
-ZFS beholder flere uberblock-versjoner i kjente storage-locations, i stedet for å overskrive den eneste eksisterende root-versjonen ved hver oppdatering.
-
-Hver uberblock-versjon inneholder blant annet informasjon som gjør det mulig å kontrollere hvilken versjon den representerer, og om den er gyldig.
-
-To sentrale mekanismer er:
-
 | Mekanisme | Formål |
 |---|---|
 | **Version / Transaction Number** | Identifiserer hvilken root-versjon som er nyest |
 | **Checksum** | Bidrar til å oppdage om metadataene er korrupte |
-
-Ved oppstart kan ZFS undersøke tilgjengelige uberblocks og velge den nyeste gyldige versjonen.
 
 ```text
 Available Uberblocks:
@@ -339,11 +274,7 @@ Uberblock C → Version 20 → Invalid
          Select Version 19
 ```
 
-Hvis den nyeste uberblocken er ufullstendig eller korrupt etter et crash, kan ZFS bruke en eldre gyldig versjon.
-
-Dette betyr at filesystemet kan gå tilbake til en tidligere committed state, i stedet for å være avhengig av metadata som ble delvis overskrevet under krasjet.
-
-**COW beskytter de eldre strukturene ved å la dem stå uendret, mens checksums og versjonsinformasjon hjelper ZFS å finne en gyldig root etter et crash.**
+Ved recovery kan ZFS velge den nyeste gyldige, committed uberblocken. Hvis nyeste versjon er ufullstendig eller korrupt, kan en eldre gyldig root brukes. Dette forutsetter at tilhørende data og metadata er lagret i riktig rekkefølge, og at gyldige referanser ikke er gjenbrukt.
 
 ---
 
@@ -384,9 +315,7 @@ Blocks som ikke er endret, kan fortsatt deles mellom snapshotet og den gjeldende
 
 ### Storage Usage and Reclaiming Blocks
 
-Et snapshot trenger normalt lite ekstra storage når det først opprettes, fordi det hovedsakelig bevarer referanser til allerede eksisterende blocks.
-
-Etter hvert som filer endres, øker imidlertid storage usage. Nye versjoner trenger nye blocks, samtidig som gamle blocks må beholdes så lenge snapshotet refererer til dem.
+Et snapshot trenger normalt lite ekstra plass ved opprettelse fordi det deler eksisterende blocks. Når filer oppdateres, allokeres nye blocks; gamle versjoner må beholdes så lenge snapshots eller andre gyldige referanser bruker dem.
 
 ```text
 File A:
@@ -396,11 +325,7 @@ Snapshot S1 ──► Old Block A0
 Current     ──► New Block A1
 ```
 
-Hvis snapshotet slettes og ingen andre referanser trenger A0, kan filesystemet frigjøre den gamle blocken.
-
-**COW betyr derfor ikke at alle gamle versjoner bevares permanent.** Gamle blocks kan gjenbrukes når de ikke lenger er tilgjengelige gjennom en gjeldende filesystem-versjon eller et snapshot.
-
-Dette er også forskjellig fra vanlig backup. Et snapshot gir tilgang til en tidligere filesystem-state, men beskytter ikke nødvendigvis data mot feil på selve storage-enheten hvis snapshotet ligger på samme enhet.
+Når siste referanse forsvinner, kan blocken frigjøres. Snapshots er ikke fullverdige backups: de kan ligge på samme storage og rammes av samme enhetsfeil.
 
 ---
 
@@ -422,34 +347,7 @@ Endringer i space maps kan også registreres som loggede oppdateringer, slik at 
 
 ### Sequential and Batched Writes
 
-Selv om COW krever at flere metadata blocks skrives på nytt, kan ZFS redusere kostnaden ved å samle oppdateringer.
-
-I stedet for å skrive hver oppdaterte data block, indirect block og dnode separat, kan ZFS samle flere endringer og plassere dem i større sammenhengende storage-områder.
-
-```text
-Multiple File Updates
-          │
-          ▼
-      Batch Updates
-          │
-          ▼
-  Allocate Free Extents
-          │
-          ▼
-Write New Data + Metadata
-          │
-          ▼
-    Commit New Root
-```
-
-Dette gir to viktige effekter:
-
-- **Sequential Writes:** Nye data og metadata kan skrives samlet, noe som kan redusere random I/O og seek-kostnader.
-- **Amortized Metadata Updates:** Flere data writes kan dele kostnaden ved å oppdatere dnodes, indirect blocks og root metadata.
-
-Det er denne kombinasjonen som gjør at COW kan gi god write performance, selv om teknikken skriver mer metadata enn update-in-place.
-
-Samtidig avhenger resultatet av workload. Små, synkrone writes kan ha større overhead, og nye block-versjoner kan etter hvert føre til fragmentation som påvirker sequential reads.
+Ved å samle flere updates kan ZFS skrive data og metadata i større områder. Det gir potensielt mer sequential I/O og lar flere writes dele kostnaden ved metadata-oppdatering. Små synkrone writes kan være dyrere; gjentatte oppdateringer kan også spre filens blocks og redusere read-locality.
 
 ---
 
@@ -468,57 +366,14 @@ Samtidig avhenger resultatet av workload. Små, synkrone writes kan ha større o
 
 ### Advantages
 
-**Write Performance:** COW kan samle flere små oppdateringer og skrive dem som større sequential writes. Dette kan redusere kostnaden ved random I/O, spesielt på HDD-er.
-
-**Crash Consistency:** Siden gamle metadata ikke overskrives direkte, kan filesystemet beholde en tidligere gyldig root mens nye strukturer skrives. Etter et crash kan det velge en gyldig committed versjon.
-
-**Snapshots:** Tidligere versjoner kan beholdes ved å bevare referanser til gamle blocks. Uendrede blocks kan deles mellom flere versjoner, slik at et snapshot ikke krever en full kopi av filene.
+CoW sine hovedfordeler er batching, crash recovery gjennom gyldige root-versjoner og snapshots uten full datakopiering. Gevinsten forutsetter korrekt commit-mekanisme og en egnet allocation policy.
 
 ### Limitations
 
-**Extra Writes:** En liten data-update kan kreve at flere indirect blocks og root metadata kopieres. Dette kan øke mengden data som faktisk skrives til storage.
-
-**Storage Usage:** Gamle blocks kan ikke frigjøres så lenge snapshots eller andre gyldige referanser fortsatt bruker dem. Storage usage kan derfor øke over tid.
-
-**Fragmentation:** Nye block-versjoner kan bli plassert på andre storage-områder enn den opprinnelige filen. Dette kan redusere spatial locality, særlig hvis filen oppdateres mange ganger.
-
-**Complexity:** Filesystemet må håndtere flere versjoner av metadata, root updates, snapshots og free-space tracking. Dette gjør implementasjonen mer komplisert enn et enkelt update-in-place-filesystem.
+Kostnadene er ekstra data- og metadata-writes (write amplification), økt plassbruk når gamle blocks fortsatt refereres, mulig fragmentation og mer kompleks free-space management. Dette gjør små synkrone writes til en viktig utfordring.
 
 ---
 
 ## Copy-on-Write vs. Update-in-Place {.semantic-numbered}
 
-Den viktigste forskjellen ligger i hvordan filesystemet håndterer eksisterende data når noe endres.
-
-```text
-UPDATE-IN-PLACE
-
-Existing Block
-      │
-      ▼
-Overwrite Data
-      │
-      ▼
-Update Existing Metadata
-
-
-COPY-ON-WRITE
-
-Existing Block
-      │
-      ▼
-Allocate New Block
-      │
-      ▼
-Write Updated Data
-      │
-      ▼
-Copy Affected Metadata
-      │
-      ▼
-Commit New Root
-```
-
-Update-in-place endrer eksisterende blocks og kan derfor kreve flere separate writes til forskjellige metadata- og dataområder. COW beholder de gamle blocks og skriver i stedet nye versjoner som gjøres aktive gjennom en ny root.
-
-**COW flytter dermed kostnaden fra å overskrive eksisterende storage-locations til å allokere nye blocks og oppdatere pointer-strukturen.** Dette gir mulighet for batching, sequential writes, snapshots og bedre crash consistency, men krever samtidig ekstra metadata og mer avansert free-space management.
+Update-in-place overskriver gamle blocks; CoW allokerer nye blocks og bytter referanser. Avveiningen er ekstra allocation og metadata-arbeid mot muligheten for batching, tidligere versjoner og crash-safe commit. CoW er ikke automatisk raskere for alle workloads.

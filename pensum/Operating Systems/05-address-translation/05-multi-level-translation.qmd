@@ -4,1392 +4,276 @@ title: "Multi-Level Translation"
 
 ## From Single-Level Paging to Multi-Level Translation {.semantic-numbered}
 
-I `Paging` delte vi virtual memory inn i fixed-size pages og brukte en `page table` til å mappe:
+En flat page table har én PTE for hver mulig virtual page, også for områder som ikke brukes. Når en process har et stort, sparse address space, kan store deler av tabellen derfor bestå av invalid entries.
 
-```text
-VPN -> Page Table -> PFN
-```
-
-Dette `løste et viktig problem` fra segmentation:
-
-```text
-Segmentation
-→ variable-sized physical regions
-→ external fragmentation
-
-Paging
-→ fixed-size page frames
-→ simple physical allocation
-```
-
-Men `single-level paging` introduserte et nytt problem. En page table trenger `én entry` for hver possible virtual page:
-
-```text
-Huge Virtual Address Space
-        │
-        ▼
-Many Virtual Pages
-        │
-        ▼
-One PTE per Virtual Page
-        │
-        ▼
-Huge Page Table
-```
-
-Dette blir spesielt ineffektivt når address space er `sparse`, altså fordelt spredt over address spacen, med store gap.
-
-En flat page table må fortsatt representere **alle de unused virtual pages**.
-
-```text
-Page Table
-
-VPN 0       → valid
-VPN 1       → invalid
-VPN 2       → invalid
-VPN 3       → invalid
-...
-VPN 1000000 → invalid
-...
-VPN N       → valid
-```
-
-Det naturlige spørsmålet blir derfor:
-
-> **Hvorfor bruke én enorm array når bare små deler av virtual address space faktisk brukes?**
-
-En mer passende structure for et `sparse` address space er en `tree`.
-
-Dette leder til:
+I stedet for å representere hele address space med én array, kan vi organisere translation-information som et tre.
 
 ::: {.callout-note .semantic-definition title="Definisjon"}
-[Multi-Level Translation]{.term} — Address translation hvor translation information organiseres i flere levels i stedet for én stor flat table.
+[Multi-Level Translation]{.term} — Address translation hvor mappings organiseres i flere levels med translation tables i stedet for én flat table.
 :::
-
----
 
 ## The Multi-Level Translation Idea {.semantic-numbered}
 
-I stedet for:
-
-```text
-Virtual Page Number
-        │
-        ▼
-One Huge Page Table
-        │
-        ▼
-Physical Page Frame
-```
-
-kan vi organisere translation som:
-
-```text
-Virtual Address
-      │
-      ▼
-Translation Level 1
-      │
-      ▼
-Translation Level 2
-      │
-      ▼
-...
-      │
-      ▼
-Page Table Entry
-      │
-      ▼
-Physical Page Frame
-```
-
-Der hvor hvert `level` reduserer søke området videre.
-
----
-
 ### Translation as a Tree
 
-Konseptuelt kan translation structure se slik ut:
+En entry på et høyere level kan peke til en tabell på neste level. Hvis en hel region av virtual address space er ubrukt, trenger kernel ikke å allokere tabellene under den aktuelle entry-en.
 
 ![Process Abstraction](images/MultiLayerTranslation.png){#fig-process-abstraction width=95% fig-align="center"}
 
-Den viktige ideen er:
-
-> `Lower-level translation tables trenger bare eksistere for deler av virtual address space som faktisk brukes.`
-
-Anta at processen bruker memory i bare `to` regions:
-
 ```text
-Virtual Address Space
-
-Region A → used
-Region B → unused
-Region C → unused
-Region D → used
+Top-Level Table
+├── A → Lower-Level Table (used region)
+├── B → Invalid (no lower-level table)
+├── C → Invalid (no lower-level table)
+└── D → Lower-Level Table (used region)
 ```
 
-Da kan `translation tree` være:
-
-```text
-Top-Level Table (L1)
-
-Entry A ─────→ Lower-Level Table (L2)
-Entry B ─────→ Invalid
-Entry C ─────→ Invalid
-Entry D ─────→ Lower-Level Table (L2)
-```
-
-Vi trenger altså ikke allokere translation tables for:
-
-```text
-unused regions
-```
-
-Dette gjør multi-level translation spesielt egnet for: `Large and Sparse - Virtual Address Spaces`
-
----
+En flat page table må ha entries også for region B og C. Med multi-level translation er det nok å markere dem som invalid på et høyere level.
 
 ### Why Paging Remains in the Lowest Level
 
-De fleste multi-level translation systems ender fortsatt med `pages` som nederste allocation unit.
+Multi-level translation endrer hvordan vi finner en mapping, ikke nødvendigvis hvordan memory allokeres. Nederste level bruker fortsatt vanligvis fixed-size pages. Vi beholder dermed fordelene fra paging:
 
-```text
-Translation Tree
-       │
-       ▼
-Lowest Level
-       │
-       ▼
-Fixed-Size Page
-       │
-       ▼
-Physical Page Frame
-```
-
-`Dette beholder fordelene vi allerede har sett med paging`:
-
-```text
-Fixed-Size Pages
-├── Efficient physical memory allocation
-├── Efficient disk transfers
-├── Compact translation entries
-├── Efficient reverse lookup
-└── Page-level protection and sharing
-```
-
-Så multi-level translation erstatter ikke paging. 
-
-Det endrer først og fremst: `how we locate the final page mapping`, fra `One Flat Table` til `Tree of Translation Tables`:
-
----
+- Enkel allokering av individuelle fysiske frames og disk transfers i faste blokker.
+- Kompakte mappings og effektiv reverse mapping.
+- Protection og sharing per page.
 
 ## Paged Segmentation {.semantic-numbered}
 
-`Paged Segmentation` - Den første multi-level modellen kombinerer: `Segmentation` + `Paging`.
-
-I vanlig segmentation peker en segment-table entry mot en `contiguous physical region`:
-
-```text
-Segment Number
-      │
-      ▼
-Segment Table
-      │
-      ▼
-Physical Segment
-```
-
-Med paged segmentation peker `segment-table entry` i stedet mot `Page Table`, som igjen peker til `physical page frames`.
-
-```text
-Segment Number
-      │
-      ▼
-Segment Table
-      │
-      ▼
-Page Table
-      │
-      ▼
-Physical Page Frame
-```
-
-Dermed beholder vi logical segments, men segmentet trenger ikke lenger ligge contiguous i physical memory.
-
----
+Paged segmentation kombinerer logiske segments med paging. I stedet for at en segment table entry peker til én sammenhengende fysisk region, peker den til en page table for segmentet. Segmentets pages kan dermed ligge spredt i RAM.
 
 ### The Virtual Address Format
 
-En virtual address deles nå i tre deler:
-
 ```text
-Virtual Address
-
-┌────────────────┬────────────────┬────────────────┐
-│ Segment Number │ Page Number    │ Page Offset    │
-└────────────────┴────────────────┴────────────────┘
+Virtual address: [ Segment Number | Page Number | Page Offset ]
 ```
 
-De brukes da for å:
-
-```text
-Segment Number → selects Segment Table Entry
-Page Number → selects Page Table Entry inside that segment
-Page Offset → selects byte inside the physical page frame
-```
-
-Full flyt:
+- Segment number velger en entry i segment table.
+- Page number velger en PTE i segmentets page table.
+- Offset velger en byte innenfor den fysiske framen og endres ikke under translation.
 
 ![Process Abstraction](images/VirtualAddressFormatMultiLayerSegmentation.png){#fig-virtual-address-format-multi-layer-segmentation width=95% fig-align="center"}
 
-Offset forblir altså `uendret` akkurat som ved vanlig paging.
-
----
-
 ### Segment Table to Page Table
 
-En segment-table entry inneholder nå conceptually:
+| Structure | Innhold |
+|---|---|
+| Segment table entry | Pointer til segmentets page table, length og permissions. |
+| Page table entry | PFN, valid/present state og permissions. |
 
-```text
-Segment Table Entry
-├── Pointer to Page Table
-├── Page Table Length
-└── Access Permissions
-```
-
-I vanlig segmentation hadde vi:
-
-```text
-Bound → segment length in bytes
-```
-
-I paged segmentation brukes segmentets length til å begrense `hvor mange pages` segmentet inneholder:
-
-```text
-Segment Length
-→ Number of Pages
-→ Page Table Length
-```
-
-Deretter inneholder segment en Page table for segmentet:
-
-```text
-Page Table Entry
-├── Page Frame Number
-└── Access Permissions
-```
-
-Dermed:
-
-```text
-Segment Table
-→ finds the correct Page Table
-
-Page Table
-→ finds the correct Physical Page Frame
-```
-
----
+I denne modellen begrenser segmentets page table length hvor mange pages som tilhører segmentet. Et page number utenfor den tillatte lengden er ugyldig. Hvis segmentets lengde også uttrykkes i bytes, må en eventuell delvis siste page håndteres i henhold til modellen.
 
 ### Protection at Segment and Page Level
 
-Paged segmentation gir `protection på to levels`.
+Permissions kan kontrolleres både på segment-level og page-level. En code region kan for eksempel være read/execute, mens heap er read/write. Enkelte pages i heap kan likevel være read-only, for eksempel ved Copy-on-Write.
 
-På segment level kan vi for eksempel si:
-
-```text
-Code Segment
-→ Read + Execute
-→ no writes
-```
-
-Dette gjelder `hele` segmentet.
-
-Men individuelle pages kan også ha permissions.
-
-For eksempel:
-
-```text
-Heap Segment→ Read + Write
-[
-Page 0 → RW
-Page 1 → RW
-Page 2 → Read-Only
-]
-```
-
-Dette kan brukes til mechanisms som:
-
-```text
-Copy-on-Write
-```
-
-Dermed får vi:
-
-```text
-Segment-Level Protection
-→ coarse-grained (omfangende)
-
-
-Page-Level Protection
-→ fine-grained (spesifikk)
-```
-
----
+En operasjon må være tillatt på begge levels. Page permissions kan ikke gi en write-tilgang som segmentet selv forbyr.
 
 ### Address Translation Example
 
-Anta en 32-bit virtual address med:
+Anta en 32-bit VA med 10 bits til segment number, 10 bits til page number og 12 bits til offset:
 
 ```text
-10 bits → Segment Number
-10 bits → Page Number
-12 bits → Page Offset
+[ Segment: 10 bits | Page: 10 bits | Offset: 12 bits ]
 ```
 
-Da:
+1. Page size: $2^{12}=4096$ bytes (4 KiB).
+2. Hvert segment kan ha opptil $2^{10}=1024$ pages.
+3. Med en PTE på 4 bytes trenger en full page table $1024\cdot4=4096$ bytes.
 
-```text
-┌──────────────┬──────────────┬──────────────┐
-│ Segment      │ Page         │ Offset       │
-│ 10 bits      │ 10 bits      │ 12 bits      │
-└──────────────┴──────────────┴──────────────┘
-```
-
-Siden:
-
-```text
-Offset = 12 bits
-```
-
-er page size:
-
-```text
-2¹² bytes = 4096 bytes = 4 KB
-```
-
-Hvis hver PTE er:
-
-```text
-4 bytes
-```
-
-kan én page table inneholde:
-
-```text
-4 KB / 4 B = 4096 / 4 = 1024 entries = 2¹⁰ entries
-```
-
-Dermed passer page table for segmentet akkurat i én:
-
-```text
-4 KB Physical Page Frame
-```
-
-Dette forklarer hvorfor `10 page-number bits` passer naturlig sammen med `4 KB pages + 4 byte PTEs`
-
----
+Page table for ett fullt segment passer dermed akkurat i én frame. Segmentet kan dekke opptil $1024\cdot4096=4$ MiB virtual memory i denne modellen.
 
 ## Multi-Level Paging {.semantic-numbered}
 
-En annen modell er å `droppe segment level` og i stedet bruke `flere levels med page tables`.
-
-I vanlig paging hadde vi:
-
-```text
-Virtual Address
-
-[ VPN | Offset ]
-```
-
-I multi-level paging deles `VPN` selv opp:
-
-```text
-Virtual Address
-
-┌────────────┬────────────┬────────────┐
-│ L1 Index   │ L2 Index   │ Offset     │
-└────────────┴────────────┴────────────┘
-```
-
-For flere levels:
-
-```text
-[ L1 | L2 | L3 | ... | Offset ]
-```
-
-Hvert index-felt brukes på ett level i tree-et.
-
----
-
 ### Splitting the Virtual Page Number
 
-Tenk på:
+Multi-level paging trenger ikke et separat segment-felt. I stedet deles VPN i flere index-felt, ett for hvert level i page table tree.
 
 ```text
-VPN = all bits above the page offset
+Single-level: [       VPN        | Offset ]
+Two-level:    [ L1 Index | L2 Index | Offset ]
 ```
 
-I single-level paging bruker vi hele VPN som én index:
-
-```text
-VPN
- │
- ▼
-Page Table
-```
-
-I two-level paging deler vi VPN:
-
-```text
-VPN
-
-┌────────────┬────────────┐
-│ L1 Index   │ L2 Index   │
-└────────────┴────────────┘
-```
-
-slik at:
-
-```text
-L1 Index → selects a second-level page table
-
-L2 Index → selects the final PTE
-```
-
-Offseten brukes fortsatt ikke til å velge translation entry.
-
-Den sendes videre `uendret`.
-
----
+Alle bits over offset tilhører fortsatt VPN. De brukes bare på forskjellige levels. Offset brukes ikke til å velge en PTE og forblir uendret.
 
 ### Walking a Two-Level Page Table
 
-En translation skjer nå i flere steg.
-
 ![Process Abstraction](images/PageTableWalk.png){#fig-page-table-walk width=95% fig-align="center"}
 
-Stegvis:
+1. CPU genererer VA, og translation starter i roten til gjeldende page table.
+2. L1 index velger en entry i top-level table. Denne peker til en lower-level table.
+3. L2 index velger den endelige PTE-en i lower-level table.
+4. Hardware kontrollerer at alle nødvendige entries er gyldige og at permissions tillater tilgangen.
+5. PFN fra siste entry kombineres med uendret offset for å danne PA.
 
-```text
-1. CPU generates Virtual Address
-
-2. Extract L1 Index
-
-3. Use L1 Index in Top-Level Page Table
-
-4. Entry points to a Second-Level Page Table
-
-5. Extract L2 Index
-
-6. Use L2 Index in Second-Level Page Table
-
-7. Entry yields PFN
-
-8. Combine PFN with unchanged Offset
-   
-9. = Physical Address
-```
-
-Dette kalles ofte en:
-
-`Page Table Walk`.
-
----
+Dette kalles en **page table walk**. En invalid entry på et hvilket som helst nødvendig level gjør at oppslaget ikke kan fortsette normalt. Hardware utløser en exception, og kernel undersøker om det er en gyldig tilgang som kan håndteres.
 
 ### Allocating Page Tables Only When Needed
 
-Dette er hovedgrunnen til multi-level paging. Anta at processen kun bruker to små områder:
+Kernel oppretter lower-level tables etter behov. En invalid top-level entry kan representere et helt ubrukt område uten at det finnes en tabell under den.
 
-```text
-Virtual Address Space
-
-[ Used ]
-
-[ Huge unused region ]
-
-[ Huge unused region ]
-
-[ Used ]
-```
-
-Med `single-level paging` må hele table må eksistere.:
-
-```text
-One Huge Page Table
-
-[valid]
-[invalid]
-[invalid]
-[invalid]
-[invalid]
-...
-[valid]
-```
-
-Med multi-level paging de `invalid top-level entries` trenger ingen lower-level table:
-
-```text
-Top-Level Page Table
-
-Entry 0 ─────→ Second-Level Table
-Entry 1 ─────→ Invalid
-Entry 2 ─────→ Invalid
-Entry 3 ─────→ Invalid
-Entry 4 ─────→ Second-Level Table
-```
-
-Dermed:
-
-```text
-Unused Virtual Region
-        ↓
-Invalid Higher-Level Entry
-        ↓
-No Lower-Level Page Table Needed
-```
-
-Mens:
-
-```text
-Used Virtual Region
-        ↓
-Valid Higher-Level Entry
-        ↓
-Allocate Lower-Level Page Table
-```
-
-Dette gjør `translation metadata` proportional til de `delene av address space som faktisk brukes`, i stedet for at hele sparse address space må representeres med én stor flat table.
-
----
+Dette sparer mye memory ved sparse address spaces. Kostnaden avhenger av hvor mange grener som faktisk må allokeres, og hvordan mappings er fordelt. Det er ikke nødvendigvis én liten tabell per brukte page; hver allokerte tabell har også plass til ubrukte entries.
 
 ### Two-Level Address Translation Example
 
-Anta følgende virtual address-format:
+Gitt en 32-bit VA med 8 L1 bits, 8 L2 bits og 16 offset bits:
 
 ```text
-32-bit Virtual Address
-
-┌──────────────┬──────────────┬──────────────────┐
-│ L1 Index     │ L2 Index     │ Offset           │
-│ 8 bits       │ 8 bits       │ 16 bits          │
-└──────────────┴──────────────┴──────────────────┘
+VA = 0x03008080
+     [ 03 | 00 | 8080 ]
+       L1   L2   Offset
 ```
 
-Anta at CPU genererer:
+Anta at `L1[0x03]` peker til Page Table B, og `B[0x00]` har `PFN = 0xBEEF`. Alle entries og permissions er gyldige.
 
-```text
-0x03008080
-```
-
-Addressen deles i:
-
-```text
-L1    |  L2   |    Offset
-
-0x03    0x00      0x8080
-```
-
-Anta:
-
-```text
-Top-Level Page Table
-
-Index 0x03 → Page Table B
-```
-
-og:
-
-```text
-Page Table B
-
-Index 0x00 → PFN 0xBEEF
-```
-
-Translationen blir:
+| Steg | Resultat |
+|---|---|
+| L1 index `0x03` | Velg Page Table B. |
+| L2 index `0x00` | Hent PFN `0xBEEF`. |
+| Offset `0x8080` | Beholdes uendret. |
+| Physical address | `0xBEEF8080` |
 
 ![Process Abstraction](images/MutliLayerTranslation.png){#fig-multi-layer-translation width=95% fig-align="center"}
 
-Hvis en entry på et top-level er `invalid` (`peker ikke til en page table`):
-
-```text
-Top-Level[L1]
-      │
-      ▼
-   Invalid
-```
-
-kan translation ikke fortsette:
-
-```text
-Invalid Translation
-→ Hardware Exception
-→ Kernel
-```
-
-Det samme gjelder hvis:
-
-```text
-Second-Level[L2]
-→ Invalid
-```
-
----
+Page size er her $2^{16}$ bytes. Merk at vi ikke multipliserer L1 index med page size for å finne physical address: L1 velger en tabell, ikke den endelige dataframen.
 
 ### Calculating Table Sizes and Index Bits
 
-På eksamen må vi kunne finne hvordan address bits fordeles mellom levels.
+For en byte-addressable maskin med $v$ virtuelle adressebits og page size $P=2^k$ bytes:
 
-Den grunnleggende sammenhengen er:
+- Offset bruker $k=\log_2(P)$ bits.
+- VPN bruker $v-k$ bits.
+- Summen av index-bitene på alle levels må være $v-k$.
 
-```text
-Virtual Address Bits = L1 Bits + L2 Bits + ... + Offset Bits
-```
-Først finner vi offset:
-
-```text
-Page Size = 2^k bytes
-
-→ Offset = k bits
-```
-
-Deretter:
-
-```text
-VPN Bits = Virtual Address Bits - Offset Bits
-```
-
-VPN-bitene fordeles mellom translation levels.
-
----
+Hvis en table skal passe i én page, og entry size er $E$ bytes, kan den inneholde $P/E$ entries når divisjonen går opp. Dersom dette er en power of two, gir $\log_2(P/E)$ antall index bits for en full table.
 
 #### Example — Page Table Fits in One Page
 
-Anta:
+Anta 32-bit VA, 4 KiB pages og 4-byte entries på begge levels.
+
+1. Offset: $\log_2(4096)=12$ bits.
+2. VPN: $32-12=20$ bits.
+3. Entries per table: $4096/4=1024=2^{10}$.
+4. To levels med 10 index bits hver dekker hele VPN.
 
 ```text
-Page Size = 4 KB
-PTE Size  = 4 B
+[ L1: 10 bits | L2: 10 bits | Offset: 12 bits ]
 ```
 
-Antall entries i én page table blir:
-
-```text
-4096 B / 4 B = 1024 entries
-```
-
-Siden:
-
-```text
-1024 = 2¹⁰
-```
-
-trenger vi:
-
-```text
-10 index bits
-```
-
-for å velge én entry i table-en.
-
-Med en 32-bit virtual address:
-
-```text
-Offset = 12 bits
-
-Remaining VPN bits = 32 - 12 = 20 bits
-```
-
-Hvis vi bruker two-level paging:
-
-```text
-20 VPN bits = 10 bits + 10 bits
-```
-
-Dermed:
-
-```text
-32-bit Virtual Address
-
-┌──────────────┬──────────────┬──────────────┐
-│ L1           │ L2           │ Offset       │
-│ 10 bits      │ 10 bits      │ 12 bits      │
-└──────────────┴──────────────┴──────────────┘
-```
-
-og hver table har:
-
-```text
-2¹⁰ = 1024 entries
-```
-
----
+En lower-level table dekker $1024\cdot4$ KiB = 4 MiB virtual memory. Selve tabellen bruker bare 4 KiB fysisk memory. Hvis bare to slike regioner har mappings, trenger vi én root table og to lower-level tables, altså 12 KiB tabellminne i denne modellen (uten dataframes).
 
 #### Example — 36-bit Address and 16 KB Pages
 
-Anta:
+Anta 36-bit VA og 16 KiB pages. Oppgaven sier at en two-level design deler VPN-bitene likt.
+
+| Beregning | Resultat |
+|---|---|
+| Offset | $\log_2(16384)=14$ bits |
+| VPN | $36-14=22$ bits |
+| L1 og L2 | $22/2=11$ bits hver |
+| Entries per full table | $2^{11}=2048$ |
 
 ```text
-Virtual Address = 36 bits
-Page Size       = 16 KB
+[ L1: 11 bits | L2: 11 bits | Offset: 14 bits ]
 ```
 
-Først:
-
-```text
-16 KB = 16384 B = 2¹⁴ B
-```
-
-så:
-
-```text
-Offset = 14 bits
-```
-
-VPN blir:
-
-```text
-VPN Bits = 36 - 14 = 22 bits
-```
-
-Hvis en two-level design deler VPN likt mellom levels:
-
-```text
-22 bits = 11 bits + 11 bits
-```
-
-Da kan hvert level ha:
-
-```text
-2¹¹ = 2048 entries
-```
-
-Virtual address-formatet blir:
-
-```text
-┌──────────────┬──────────────┬──────────────┐
-│ L1           │ L2           │ Offset       │
-│ 11 bits      │ 11 bits      │ 14 bits      │
-└──────────────┴──────────────┴──────────────┘
-```
+Hvis entries er 8 bytes, passer en full table i én 16 KiB page. Hvis entry size er en annen, må faktisk tabellstørrelse regnes ut separat. VPN deles ikke automatisk likt i alle systemer.
 
 ::: {.callout-important .semantic-exam}
 ## Viktig til eksamen
 
-Hvert level bruker sine bits som index:
+Skill mellom antall bits i en adresse, antall entries i en table og antall bytes tabellen bruker. Ved en konkret oppgave:
 
-```text
-L1
- ↓
-Top-Level Table
- ↓
-L2
- ↓
-Lower-Level Table
- ↓
-PFN
-```
+1. Finn offset bits fra page size.
+2. Finn VPN bits fra virtual address width.
+3. Bruk oppgitt table/entry size eller index-fordeling til å finne levels.
+4. Følg indexene gjennom tabellene til endelig PFN, og behold offset.
 
-Hvis `Page Size = 2^k`, så `Offset = k bits`.
-
-Og `VPN Bits = Virtual Address Bits - Offset Bits`
-
-For en table som skal passe i én page:
-
-```text
-Entries per Table = Page Size / PTE Size
-```
-
-og:
-
-```text
-Index Bits = log₂(Entries per Table)
-```
+En flat table må representere alle mulige VPN-er. Ved multi-level paging må du i tillegg vite hvor mange tabeller som faktisk er allokert for å beregne total overhead.
 :::
-
----
 
 ## Multi-Level Paged Segmentation {.semantic-numbered}
 
-I en annen model kan vi også kombinere:
-
-```text
-Segmentation + Multi-Level Paging
-```
-
-Dette gir:
-
-`Multi-Level Paged Segmentation`.
-
-Konseptuelt:
-
-```text
-Segment Number
-      │
-      ▼
-Segment Table
-      │
-      ▼
-Multi-Level Page Table
-      │
-      ▼
-Physical Page Frame
-```
-
-Her brukes segmentation til å representere `logical memory regions`:
-
-```text
-Code
-Data
-Heap
-Stack
-Shared Libraries
-...
-```
-
-mens `hver` region kan bruke et `multi-level page table` for å mappe sine pages.
-
-Dermed får vi: `Logical Segments` + `Efficient Sparse Page Tables` + `Fixed-Size Physical Allocation`
-
----
-
 ### Combining Segmentation and Multi-Level Paging
 
-Translation kan conceptually se slik ut:
-
-```text
-Virtual Address
-
-Segment Number
-      │
-      ▼
-Segment Table
-      │
-      ▼
-Page Table Root
-      │
-      ▼
-   Level 1
-      │
-      ▼
-   Level 2
-      │
-      ▼
-     PFN
-      │
-  + Offset
-      ▼
-Physical Address
-```
-
-Permissions kan eksistere på flere levels:
-
-```text
-Segment Level → protection for entire logical region
-
-Page Table Levels → finer-grained protection
-
-Final Page → individual page permissions
-```
-
-Dette gir stor fleksibilitet for:
-
-```text
-Protection
-Sharing
-Sparse Address Spaces
-Physical Placement
-```
-
----
+Paged segmentation kan bruke flere page-table levels per segment. Segment table velger logisk region, og resten av translation tree finner den aktuelle page-framen. Dette kombinerer segment-level protection med fine-grained protection, sharing og fleksibel fysisk allokering per page.
 
 ### The x86 Example
 
-Boka bruker `x86` som et eksempel på multi-level paged segmentation.
+Pensum bruker x86 som eksempel på samspill mellom segmentation og multi-level paging. I klassisk x86 protected mode inneholder **Global Descriptor Table (GDT)** segment descriptors med blant annet base, limit og access permissions. `GDTR` holder tabellens base og limit.
 
-I bokas modell har x86 en: `Global Descriptor Table (GDT)` som tilsvarer en segment table.
-
-```text
-GDT Entry
-├── Segment Information
-├── Pointer to Page Table Structure
-├── Segment Length
-└── Access Permissions
-```
-
-GDT ligger i memory. Processor holder også et register - `Global Descriptor Table Register (GDTR)` som inneholder:
-
-```text
-GDTR
-├── Address of GDT
-└── Length of GDT
-```
-
-Konseptuelt:
-
-```text
-CPU
- │
- │ GDTR
- ▼
-GDT
- │
- │ Segment Entry
- ▼
-Multi-Level Page Table
- │
- ▼
-Physical Memory
-```
-
-Dette er samme grunnidé vi allerede har sett:
-
-> **Hardware trenger et process-specific starting point for address translation.**
-
----
+I den faktiske x86-arkitekturen gir segmentation først en linear address. Paging oversetter deretter denne via page tables, med roten angitt av `CR3`. GDT-entry-en peker altså ikke direkte til en egen page table slik den generelle modellen for paged segmentation kan gjøre.
 
 ### 32-bit x86 Translation
 
-I bokas 32-bit x86-eksempel har virtual address **innenfor et segment** en two-level page table.
-
-Addressen deles slik:
+Ved klassisk 32-bit x86-paging uten PAE, med 4 KiB pages og 4-byte entries, deles linear address slik:
 
 ```text
-32-bit Virtual Address
-
-┌────────────────┬────────────────┬────────────────┐
-│ Page Directory │ Page Table     │ Page Offset    │
-│ 10 bits        │ 10 bits        │ 12 bits        │
-└────────────────┴────────────────┴────────────────┘
+[ Page Directory: 10 | Page Table: 10 | Offset: 12 ]
 ```
 
-Top-level page table kalles: `Page Directory`, med translation:
-
-```text
-Virtual Address
-
-[ Directory | Page Table | Offset ]
-      │            │          │
-      ▼            │          │
-Page Directory     │          │
-      │            │          │
-      ▼            │          │
-Second-Level       │          │
-Page Table ◄───────┘          │
-      │                       │
-      ▼                       │
-     PFN                      │
-      │                       │
-      └───────────┬───────────┘
-                  ▼
-
-Physical Address
-
-[ PFN | Offset ]
-```
-
-Med:
-
-```text
-Page Size = 4 KB
-PTE Size  = 4 B
-```
-
-har hver page table:
-
-```text
-4096 / 4 = 1024 = 2¹⁰ entries
-```
-
-Derfor passer `10 bits`, perfekt som index på hvert level.
-
-> Lower-level page tables trenger bare å eksistere dersom den delen av virtual address space faktisk brukes.
-
----
+Page directory velger en second-level page table, og page-table index velger en PTE. Hver full table har $4096/4=1024$ entries. Bare lower-level tables for nødvendige regions må allokeres.
 
 ### 64-bit x86 Translation
 
-Når address spaces blir større trenger vi flere translation levels.
-
-I bokas x86-64-eksempel brukes `48 virtual-address bits`, med:
+I pensumets 48-bit x86-64-eksempel brukes fire page-table levels. Med 4 KiB pages og 8-byte entries har hvert level $4096/8=512=2^9$ entries:
 
 ```text
-4 levels of page tables
+[ L1: 9 | L2: 9 | L3: 9 | L4: 9 | Offset: 12 ]
 ```
 
-Konseptuelt:
-
-```text
-Virtual Address
-      │
-      ▼
-Level 1
-      │
-      ▼
-Level 2
-      │
-      ▼
-Level 3
-      │
-      ▼
-Level 4
-      │
-      ▼
-Physical Page Frame
-```
-
-Igjen gjelder:
-
-> **Lower levels opprettes bare for regions av virtual address space som faktisk brukes.**
-
-Dermed kan et enormt sparse address space representeres `uten at hele translation tree-et må eksistere`.
-
-Hovedideen er generell:
-
-```text
-Larger Virtual Address Space
-        │
-        ▼
-  More VPN Bits
-        │
-        ▼
-More Translation Levels
-```
-
-Den konkrete number of `levels` er architecture-specific.
-
----
+Det gir $4\cdot9+12=48$ adressebits. Vanlig segmentation er i stor grad deaktivert i 64-bit mode. Antall levels og antall implementerte adressebits er architecture-specific; ikke alle 64-bit CPU-er bruker samme layout.
 
 ## Comparing the Translation Structures {.semantic-numbered}
 
-Vi har nå sett flere forskjellige address translation mechanisms:
-
-| Mechanism | Translation Structure | Physical Allocation | Sparse Address Spaces |
+| Mechanism | Translation structure | Physical allocation | Sparse address spaces |
 |---|---|---|---|
-| `Base and Bounds` | One Base/Bound pair | One contiguous region | Poor |
-| `Segmentation` | Segment Table | Variable-sized contiguous segments | Better |
-| `Paging` | One flat Page Table | Fixed-size page frames | Poor page-table efficiency |
-| `Paged Segmentation` | Segment Table → Page Table | Fixed-size page frames | Good |
-| `Multi-Level Paging` | Page Table → Page Table → ... | Fixed-size page frames | Good |
-| `Multi-Level Paged Segmentation` | Segment Table → Multi-Level Page Tables | Fixed-size page frames | Good |
-
-Utviklingen kan oppsummeres slik:
-
-```text
-Base and Bounds -> one contiguous region
-Segmentation -> multiple logical regions
-Paging -> fixed-size physical allocation
-Multi-Level Translation -> efficient representation of large sparse address spaces
-```
-
----
+| Base and Bounds | Ett base/bound-par | Én sammenhengende region | Dårlig |
+| Segmentation | Segment table | Variable-sized contiguous segments | Bedre |
+| Paging | Flat page table | Fixed-size frames | Stor tabell ved sparse spaces |
+| Paged Segmentation | Segment table → Page table | Fixed-size frames | God |
+| Multi-Level Paging | Tre av page tables | Fixed-size frames | God |
+| Multi-Level Paged Segmentation | Segment table → Multi-level tables | Fixed-size frames | God |
 
 ## Portability and Software Translation Structures {.semantic-numbered}
 
-Forskjellige processor architectures kan implementere address translation på forskjellige måter.
-
-For eksempel kan hardware bruke:
-
-```text
-Segmentation
-
-Paged Segmentation
-
-Multi-Level Paging
-
-Multi-Level Paged Segmentation
-```
-
-Et portable operating system ønsker derfor ikke at hele memory-management designet skal være låst direkte til én bestemt hardware structure.
-
----
+Hardware trenger bare informasjonen som er nødvendig for translation og protection. Kernel må i tillegg administrere hva de virtuelle områdene betyr og hvordan de kan håndteres ved exceptions. Ved å skille disse to synene kan OS støtte ulike MMU-arkitekturer uten å endre hele memory-management-modellen.
 
 ### Hardware View vs. Operating System View
 
-Boka skiller mellom to views:
+| Hardware state | Mulig betydning i kernel |
+|---|---|
+| Invalid / not present | Ulovlig adresse, eller gyldig page som ennå ikke er lastet. |
+| Read-only | Permanent read-only, Copy-on-Write eller data breakpoint. |
 
-```text
-Hardware View
-```
-
-og:
-
-```text
-Operating System View
-```
-
-Hardware trenger nok `information` til å utføre Virtual Address -> Physical Address Translation, og `kontrollere permissions`.
-
-Operating system trenger derimot mer information. For eksempel må kernel vite forskjellen mellom:
-
-```text
-Invalid Page → actually illegal
-      og
-Invalid Page → valid memory object → not loaded yet
-```
-
-På samme måte kan `Read-Only Page`, bety:
-
-```text
-Actually Read-Only
-```
-
-eller brukes for:
-
-```text
-Copy-on-Write
-
-Data Breakpoint
-```
-
-Dermed:
-
-```text
-Hardware Translation Structures ≠ Operating System Memory Structures
-```
-
-Software structures kan inneholde mer information enn hardware tables.
-
----
+Hardware-tabellen alene er derfor ikke nok til å avgjøre hva kernel skal gjøre ved en exception.
 
 ### Memory Objects and Reverse Mapping
 
-Boka beskriver `software memory-management` information i `tre` hovedkategorier:
+Kernel administrerer blant annet:
 
-```text
-Operating System Memory State
-├── List of Memory Objects
-├── Virtual → Physical Mapping
-└── Physical → Virtual Mapping
-```
-
-`Memory Objects` representerer logical regions som (segments):
-
-```text
-Program Code
-Library Code
-Shared Memory
-Copy-on-Write Region
-Memory-Mapped File
-```
-
-Kernel trenger også mappings:
-
-```text
-Virtual Address -> Physical Address
-```
-
-for blant annet `exceptions` og `system calls`.
-
-Og motsatt:
-
-```text
-Physical Page Frame -> Which Virtual Pages Reference It?
-```
-
-Dette kjenner vi allerede som `Core Map`.
-
-```text
-Virtual → Physical
-→ address translation
-
-
-Physical → Virtual
-→ reverse mapping / Core Map
-```
-
----
+- **Memory objects:** Logiske regions som program code, shared memory, CoW-regions og memory-mapped files.
+- **Virtual → physical mappings:** Brukes blant annet ved system calls og exceptions.
+- **Physical → virtual mappings:** Reverse mapping (core map) viser hvilke virtuelle mappings som refererer til en fysisk frame.
 
 ### Inverted Page Tables
 
-Software translation structure trenger `ikke` å ha samme structure som hardware page tables.
-
-En alternativ software representation er en:
-
-`Inverted Page Table`.
-
-I stedet for en stor tree proportional til virtual address space kan systemet bruke `en hash table whose size is proportional to physical page frames`.
-
-Konseptuelt:
+En inverted page table organiserer informasjon rundt fysiske frames fremfor å reservere én entry for hver mulig virtual page. En software-representasjon kan bruke en hash table, med oppslag basert på process/address-space ID (eller memory-object ID) og VPN.
 
 ```text
-Virtual Page Number
-        │
-        ▼
-       Hash
-        │
-        ▼
-Software Hash Table
-        │
-        ▼
-Physical Page Frame
+(Address-space ID, VPN) → Hash lookup → Verify key → PFN / permissions
 ```
 
-En entry kan conceptually inneholde:
+Identiteten er nødvendig fordi samme VPN i to processes kan ha forskjellige mappings. Hash collisions må håndteres, og delte frames krever tilstrekkelig informasjon om flere mappings.
 
-```text
-Inverted Page Table Entry
-├── Process / Memory Object ID
-├── Virtual Page Number
-├── Physical Page Frame Number
-└── Access Permissions
-```
-
-Process ID eller Memory Object ID trengs fordi:
-
-```text
-Process A, VPN 5
-Process B, VPN 5
-```
-
-ikke nødvendigvis refererer til samme physical memory.
-
-Lookup blir derfor conceptually:
-
-```text
-Process ID + VPN
-       │
-       ▼
-      Hash
-       │
-       ▼
-Hash Table Entry
-       │
-       ├── correct Process?
-       ├── correct VPN?
-       └── permission allowed?
-              │
-              ▼
-             PFN
-```
-
-Hash tables kan få `collisions`:
-
-```text
-Different Virtual Pages -> Same Hash Position
-```
-
-som må håndteres med vanlige `hash-table techniques`.
-
-Hovedfordelen er:
-
-`Traditional Flat Page Table` - Size related to Virtual Address Space
-
-`Inverted Page Table` - Size related to Physical Page Frames
-
-Dette kan gjøre software memory structures mer portable mellom forskjellige hardware translation mechanisms.
-
----
+Fordelen er at tabellens grunnstruktur kan være proporsjonal med fysisk memory i stedet for hele virtual address space. Den kan brukes som en software translation structure uavhengig av hvordan hardware-tabellene er organisert.
 
 ### Software State as the Ground Truth
 
-Operating system kan behandle sine egne software memory structures som den fullstendige beskrivelsen av address space.
-
-Konseptuelt:
-
-```text
-Operating System Memory Structures
-        │
-        │ ground truth
-        ▼
-Hardware Translation Tables
-        │
-        │ mappings usable by CPU
-        ▼
-Address Translation
-```
-
-Hardware tables trenger altså ikke inneholde all information kernel har.
-
-De må bare representere mappings og permissions som CPU-en trygt kan bruke.
-
-Dette skiller:
-
-```text
-OS policy and memory state
-```
-
-fra:
-
-```text
-hardware translation mechanism
-```
-
-og gjør operating system mindre avhengig `av én bestemt processor architecture`.
-
----
+Kernel sine software structures beskriver det fullstendige address space. Hardware-tabellene trenger bare å inneholde mappings og permissions som CPU-en kan bruke. Dette gjør det lettere å skille OS policy fra hardware mechanism.
 
 ## From Flexible to Efficient Address Translation {.semantic-numbered}
 
-Multi-level translation løser mange av problemene vi startet med:
+Multi-level translation sparer metadata ved store, sparse address spaces, men kan kreve flere memory accesses for å finne én PTE. En two-level walk kan for eksempel kreve to tabelloppslag før selve memory access.
 
-```text
-✓ Flexible Physical Placement
-
-✓ Fixed-Size Physical Allocation
-
-✓ Large Sparse Address Spaces
-
-✓ Fine-Grained Protection
-
-✓ Memory Sharing
-
-✓ Compact Translation Structures
-```
-
-Men vi har introdusert et `nytt problem`. 
-
-Med single-level paging kunne translation conceptually kreve:
-
-```text
-Page Table Lookup -> Actual Memory Access
-```
-
-Med multi-level paging kan vi få:
-
-```text
-Virtual Address
-      │
-      ▼
-Level 1 Lookup
-      │
-      ▼
-Level 2 Lookup
-      │
-      ▼
-Level 3 Lookup
-      │
-      ▼
-Final PTE
-      │
-      ▼
-Actual Memory Access
-```
-
-Det betyr at én vanlig:
-
-```text
-Instruction Fetch
-Load
-Store
-```
-
-potensielt kan kreve `flere ekstra memory accesses bare for address translation`.
-
-Så vi har forbedret: `space efficiency`. Men risikerer dårlig: `runtime lookup performance`, atlså mye overhead
-
-Det neste spørsmålet blir derfor:
-
-> **Hvordan kan CPU oversette virtual addresses raskt uten å gå gjennom hele multi-level translation tree-et for hvert memory access?**
-
-Dette leder til:
-
-```text
-Efficient Address Translation
-        ↓
-Translation Lookaside Buffer
-        ↓
-       TLB
-```
-
----
+En **TLB** løser mye av performance-problemet ved å cache ferdige translations, slik at hardware slipper å gå gjennom hele treet hver gang samme page brukes.

@@ -5,7 +5,7 @@ toc-depth: 3
 
 ## How a Magnetic Disk Works {.semantic-numbered}
 
-En `Hard Disk Drive (HDD)` lagrer data magnetisk på roterende `platters`. Et `read/write head` leser eller skriver mens platene roterer. For å nå data på et annet `track`, må diskens arm flytte hodet. Dette er grunnen til at **hvor data ligger fysisk, påvirker hvor lang tid en HDD-request tar**.
+En **Hard Disk Drive (HDD)** lagrer data magnetisk på roterende platters. Read/write head flyttes mellom tracks, mens platene roterer. Den fysiske plasseringen påvirker derfor access time.
 
 | Del | Oppgave |
 |---|---|
@@ -17,23 +17,7 @@ En `Hard Disk Drive (HDD)` lagrer data magnetisk på roterende `platters`. Et `r
 | **Cylinder** | Tracks på forskjellige surfaces med samme omtrentlige radius |
 | **Controller** | Håndterer kommandoer, posisjonering og intern buffering |
 
-```text
-Platter sett ovenfra:
-
-       ┌──────────────────┐
-       │  Outer track     │
-       │ ┌──────────────┐ │
-       │ │ Middle track │ │
-       │ │ ┌──────────┐ │ │
-       │ │ │  Inner   │ │ │
-       │ │ └──────────┘ │ │
-       │ └──────────────┘ │
-       └──────────────────┘
-
-Hodet flyttes mellom tracks, mens platen roterer.
-```
-
-Filesystemet ber ikke vanligvis om «track 4, sector 3». Disken eksponerer `Logical Block Addresses (LBA)`, og controlleren oversetter disse til fysisk plassering. Dette gjør at samme block-device interface kan brukes uten at kernel må kjenne den eksakte diskgeometrien.
+Disken eksponerer logical block addresses (LBA). Controlleren oversetter dem til fysisk plassering; kernel trenger ikke kjenne eksakt geometri.
 
 ---
 
@@ -62,7 +46,7 @@ Seek time avhenger av hvor langt hodet må bevege seg. Korte seeks til et nabotr
 Hvis disken roterer med `7200 RPM`, er tiden for én omdreining:
 
 $$
-T_{\text{revolution}} = \frac{60}{7200} \approx 8.33\text{ ms}
+T_{\text{revolution}} = \frac{60}{7200}\,\text{s} \approx 8.33\text{ ms}
 $$
 
 Ved en tilfeldig sector-posisjon kan vi som enkel gjennomsnittsmodell anta en halv omdreining:
@@ -109,19 +93,15 @@ Processes → Block I/O queue → Scheduling → HDD controller
 
 ### FIFO and SSTF
 
-`FIFO (First In, First Out)` behandler requests i ankomstrekkefølge. Det er enkelt, men kan føre til lange bevegelser mellom ytterste og innerste track.
-
-`SSTF (Shortest Seek Time First)` velger requesten med kortest seek fra hodets nåværende posisjon. Det kan redusere armbevegelsen, men en request langt unna kan bli forbigått mange ganger.
-
 | | FIFO | SSTF |
 |---|---|---|
 | Velger neste request etter | Ankomst | Kortest seek |
 | Fordel | Forutsigbar rekkefølge | Kan redusere seek time |
 | Ulempe | Unødvendige lange seeks | Risiko for starvation |
 
-`Starvation` betyr at en request blir stående og vente svært lenge fordi nye, nærmere requests stadig prioriteres. Dette er ikke deadlock: disken utfører fortsatt annet arbeid.
+**SSTF** velger requesten med kortest seek fra nåværende head-position. En request langt unna kan bli forbigått gjentatte ganger (*starvation*). Dette er ikke deadlock: disken utfører fortsatt andre requests.
 
-**SSTF ser bare på seek.** En request med kort seek kan likevel kreve nesten en hel rotasjon. `SPTF (Shortest Positioning Time First)` tar også hensyn til rotational delay. Mer avanserte elevator-baserte strategier som SCAN og CSCAN prøver å kombinere effektivitet med mer forutsigbar betjening. Det er ikke nødvendig å memorere disse algoritmene i detalj for denne modulen; poenget er hvorfor request order påvirker performance og fairness.
+SSTF tar ikke direkte hensyn til rotational delay. **SPTF (Shortest Positioning Time First)** / **SATF (Shortest Access Time First)** tar også hensyn til tiden det tar å posisjonere seg eller fullføre accessen. SCAN og CSCAN bruker elevator-lignende strategier for å kombinere effektivitet og fairness.
 
 ---
 
@@ -140,17 +120,18 @@ Processes → Block I/O queue → Scheduling → HDD controller
 
 ### Read Block 18
 
-Block 18 ligger på middle track, så head må flyttes ett track innover: **seek = 40**. Hver block dekker `360/12 = 30` grader, og starten av block 18 ligger ved samme vinkel som starten av block 6 i simulatoren. Siden head starter halvveis gjennom block 6, gjenstår 345 grader til denne vinkelen kommer tilbake.
+Block 18 ligger på middle track, så seek tar 40 time units. Hver block dekker `360/12 = 30` grader. Ved null skew ligger starten av block 18 ved samme vinkel som starten av block 6. Head starter halvveis gjennom block 6, altså 15 grader forbi startvinkelen.
 
-Platen roterer 40 grader mens seek utføres. **Gjenværende rotational delay = 345 − 40 = 305**. Overføringen tar 30:
+1. Rotasjon til startvinkelen: `360 − 15 = 345` time units.
+2. Seek tar 40, og platen roterer samtidig 40 grader.
+3. Gjenværende rotational delay: `345 − 40 = 305`.
+4. Transfer tar 30.
 
 $$
 T_{\text{access}} = 40 + 305 + 30 = \boxed{375\text{ time units}}
 $$
 
-Det avgjørende er at seek-tiden allerede inngår i rotasjonen som skjer underveis; vi legger ikke til ventetiden dobbelt.
-
-For å forstå block 18-beregningen kan vi følge tiden i riktig rekkefølge: Når requesten starter, er det **345 time units** til sector-starten kommer under hodet. Seek bruker de første 40 enhetene av denne perioden mens platen fortsetter å rotere. Når head har nådd middle track, gjenstår derfor **305 enheter** med ren rotasjonsventing, før de 30 enhetene med overføring kan begynne. Vi legger ikke til 345 *etter* seek, for da ville rotasjonen under seek blitt telt to ganger.
+Seek skjer under rotasjonen. Ikke legg til hele 345 som rotational delay etter seek.
 
 ### FIFO vs. SSTF for `0,35,18`
 

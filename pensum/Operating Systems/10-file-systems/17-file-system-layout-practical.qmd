@@ -6,15 +6,7 @@ toc-depth: 3
 
 ## File System Layout Practical
 
-Denne praktiske delen undersøker hvordan **FAT og FFS plasserer files, directories, inodes og data blocks på storage**. Begge filesystemene skal håndtere de samme filoperasjonene, men bruker forskjellige datastrukturer og allocation policies.
-
-Vi bruker tre oppgaver fra filesystem-øvingen:
-
-- **File System Layout:** Undersøke hvordan FAT og FFS plasserer directories og files.
-- **Fragmentation and Allocation:** Se hvordan sletting etterlater ledige hull, og hvordan allocation policy påvirker plasseringen av nye filer.
-- **Random Access and Large Files:** Undersøke kostnaden ved FAT chain traversal og hvordan FFS håndterer store filer.
-
-Målet er å kunne **forutsi hvordan filesystemets layout endres etter hver operasjon**, og forklare hvorfor FAT og FFS gir forskjellige resultater.
+Denne practical-filen bruker FAT- og FFS-simulatorene til å undersøke layout, fragmentation, random access og store filer. Forutsi allocation maps før du bruker fasit (`-c`), og forklar forskjellene ut fra index structures og allocation policies.
 
 ---
 
@@ -187,45 +179,7 @@ FAT lagrer altså ikke en separat pointer til hver block i directory entryen. De
 
 ### Finding the Second Block of a File
 
-Oppgaven spør også hvordan de to filesystemene finner den andre data blocken i `/a/e`.
-
-I FAT har `/a/e` start block `7`. Tabellen inneholder:
-
-```text
-FAT[7] = 8
-FAT[8] = END
-```
-
-Når filesystemet ønsker logical file block 1, begynner det ved start block 7 og følger én FAT-link til block 8.
-
-I FFS bruker filesystemet derimot filens inode:
-
-```text
-FAT:
-
-Start Block 7
-      │
-      ▼
-FAT[7] = 8
-      │
-      ▼
-Storage Block 8
-
-
-FFS:
-
-Inode
-   │
-   ▼
-Direct[1]
-   │
-   ▼
-Second Data Block
-```
-
-**FFS kan finne en bestemt data block gjennom inode sine pointers, mens FAT må følge chain fra filens start block.**
-
-Denne forskjellen blir særlig viktig ved random access til store filer.
+FAT har start block 7 for `/a/e`. Logical block 1 er neste block og finnes med `FAT[7] = 8`. FFS bruker pointeren for logical block 1 direkte fra filens inode. Se den konkrete layouten i simulatoren.
 
 ### Checking the Layout
 
@@ -455,26 +409,7 @@ Den contiguous plasseringen `3,4,5,6` brukes her bare som sammenligning i `disk.
 
 ### Does Following a FAT Chain Require More Disk I/O?
 
-FAT-tabellen lagres persistent på storage, men kan også caches i RAM.
-
-Hvis hele FAT-tabellen finnes i RAM, kan filesystemet følge:
-
-```text
-FAT[3] → FAT[4] → FAT[7] → FAT[8]
-```
-
-uten å lese FAT entries fra disk for hvert steg.
-
-Da er det først og fremst **selve data blockene** som må hentes fysisk, dersom de ikke allerede er cached.
-
-Hvis FAT-tabellen ikke er cached, kan chain traversal kreve ekstra disk reads for å hente FAT entries.
-
-Dette gir to forskjellige performance-problemer:
-
-- **Index Lookup Cost:** Hvor mange FAT entries filesystemet må følge for å finne en bestemt logical block.
-- **Physical I/O Cost:** Hvor lang tid det tar å hente data blocks fra deres fysiske storage locations.
-
-**Caching kan redusere FAT lookup-kostnaden på disk, men den endrer ikke den fysiske plasseringen av data blocks.** Derfor kan en fragmented fil fortsatt ha dårlig sequential performance selv om hele FAT-tabellen finnes i RAM.
+FAT chain traversal krever table lookups, men ikke nødvendigvis fysisk I/O. Hvis FAT ligger i RAM, kan chain følges uten ekstra disk reads; hvis metadata mangler i cache, kan det kreves flere reads. Data blockenes plassering påvirker fortsatt seek og rotation. Caching fjerner ikke fragmentation.
 
 ---
 
@@ -520,28 +455,11 @@ Ved sequential access kan filesystemet huske hvilken block det nettopp leste og 
 
 ### FAT Table in RAM
 
-I `fat.py` behandles FAT-tabellen som tilgjengelig i RAM. Antallet FAT steps viser derfor **antallet table lookups**, ikke nødvendigvis antallet fysiske disk reads.
-
-I et virkelig filesystem blir dette viktig:
-
-| Situation | Resultat |
-|---|---|
-| **FAT Cached in RAM** | Chain traversal bruker memory accesses |
-| **FAT Not Cached** | Oppslagene kan kreve ekstra disk reads |
-| **Sequential Reading** | Filesystemet kan fortsette fra nåværende block |
-| **Random Reading** | Kan måtte følge en lang chain fra start |
-
-Caching gjør FAT-oppslag raskere, men krever RAM. Siden FAT har én entry per data block, øker tabellens størrelse med antallet blocks på volumet.
-
-**Dette viser en avveining mellom memory usage og filesystem performance.** En cached FAT-tabell reduserer disk I/O, men bruker plass som ellers kunne blitt brukt til annen caching.
+`fat.py` behandler FAT som tilgjengelig i RAM. FAT steps teller derfor table lookups, ikke fysiske reads. I et virkelig filesystem vokser tabellens plassbehov med antall clusters, så caching gir en avveining mellom RAM-bruk og I/O.
 
 ### FFS: Direct and Indirect Pointers
 
-FFS bruker inode pointers og trenger ikke følge alle foregående data blocks.
-
-Hvis en fil bruker de første 12 direct pointers, kan filesystemet finne logical file block `n` direkte gjennom `Direct[n]`.
-
-For større filer brukes single, double og triple indirect pointers.
+FFS finner logical blocks gjennom direct pointers eller indirect pointer blocks, uten å følge alle foregående blocks.
 
 ```text id="2awljk"
 FFS Inode
@@ -558,16 +476,7 @@ FFS Inode
     └── Triple Indirect
 ```
 
-Filesystemet kan beregne hvilke pointer entries som representerer ønsket logical block. Selv om filen inneholder svært mange blocks, trenger det bare å følge et begrenset antall pointer-nivåer.
-
-Dette gir en viktig forskjell:
-
-| File System | Random Access to Logical Block n |
-|---|---|
-| **FAT** | Følger normalt `n` links fra start block |
-| **FFS** | Beregner riktig pointer og følger få pointer-nivåer |
-
-**FFS er derfor bedre egnet til workloads som krever hyppig random access til store filer.**
+Beregn riktig pointer-indeks ved hjelp av block size og pointers per block. Lookup krever et begrenset antall nivåer, selv for store filer; dersom metadata ikke er cached, kan hvert nivå kreve en fysisk read.
 
 ### Large Files Across Cylinder Groups
 
@@ -753,20 +662,4 @@ Det er viktig å følge **rekkefølgen på operasjonene**. First-fit allocation 
 
 ## Understanding the Practical Results
 
-De tre øvingsoppgavene viser hvordan filesystemets datastrukturer og allocation policies påvirker både storage layout og performance.
-
-| Practical | Hva undersøker vi? | Viktigste sammenheng |
-|---|---|---|
-| **Same Workload** | FAT vs. FFS layout | FAT chains og FFS inodes organiserer file blocks forskjellig |
-| **Deletion** | Ledige hull etter sletting | Frigjorte blocks blir tilgjengelige for nye filer |
-| **First Fit** | Hvordan ledige blocks velges | Allocation policy påvirker fragmentation |
-| **Contiguous Allocation** | Krav om sammenhengende plass | Kan forbedre spatial locality |
-| **Disk Cost** | Fragmented vs. contiguous reads | Fysisk plassering påvirker I/O time |
-| **Random Access** | FAT chain vs. inode pointers | Index structure påvirker lookup cost |
-| **Large Files** | Filer på tvers av cylinder groups | Locality er en heuristic, ikke en garanti |
-
-**Hovedsammenhengen er at index structure og allocation policy løser to forskjellige problemer.** Index structure bestemmer hvordan filesystemet finner en bestemt data block, mens allocation policy bestemmer hvor data blocken skal plasseres.
-
-FAT bruker en linked list som gjør allocation enkel, men random access kan kreve mange FAT lookups. FFS bruker inodes med direct og indirect pointers som gjør block lookup mer effektivt, samtidig som cylinder groups og allocation policies forsøker å bevare spatial locality.
-
-Disse forskjellene blir synlige når vi oppretter filer, sletter dem, fyller ledige hull og måler kostnaden ved å lese fragmented data på en HDD.
+**Index structure** avgjør hvordan en logical block finnes; **allocation policy** avgjør hvor den ligger. FAT bruker linked-list traversal, mens FFS bruker direct/indirect pointers. Begge kan få fragmented filer. Oppgavene viser hvordan sletting, valg av ledige blocks og locality påvirker både layout og access time.

@@ -5,375 +5,142 @@ toc-depth: 3
 
 ## From Memory-Mapped Files to Virtual Memory {.semantic-numbered}
 
-I `Memory-Mapped Files` lærte vi at en file pages kan kobles til et område i prosessens `virtual address space`. Programmet bruker vanlige `load/store`-instructions, mens kernel henter inn manglende file pages når de faktisk trengs.
-
-Men en prosess bruker mer minne enn bare eksplisitt mappede filer: Den har også `code`, `data`, `heap` og `stack`.
-
-> **Kan OS bruke den samme demand-paging-mekanismen på hele prosessens memory, slik at flere programmer kan kjøre selv om alle deres pages ikke får plass i RAM samtidig?**
+Demand paging kan brukes på hele prosessens address space, ikke bare eksplisitt mappede filer. Kernel trenger ikke holde all code, data, heap og stack i RAM samtidig.
 
 ::: {.callout-note .semantic-definition title="Definisjon"}
-`Demand-Paged Virtual Memory` — Et system der prosessens virtuelle pages ikke trenger å være resident i `RAM` hele tiden. Kernel kan hente inn eller opprette en fysisk page når programmet bruker den, og frigjøre RAM ved å flytte eller forkaste mindre aktive pages når det er nødvendig.
+**Demand-paged virtual memory** — Virtuelle pages hentes inn eller opprettes i RAM når de trengs. Kernel kan frigjøre frames ved å forkaste eller lagre mindre aktive pages.
 :::
 
 ![Address Translation](images/DemandPaging.png){#fig-process-abstraction width=95% fig-align="center"}
 
-Dette er fortsatt `virtual memory` gjennom `address translation`, men med et nytt perspektiv:
-
-`Vi må ikke bare oversette adresser — vi må også fordele begrenset fysisk minne mellom mange prosesser.`
-
----
+Address translation gir prosessen et virtuelt adresserom. Demand paging lar kernel fordele begrenset fysisk minne mellom flere prosesser.
 
 ## Demand-Paged Virtual Memory {.semantic-numbered}
 
 ### Extending Memory Mapping to Process Segments
 
-En prosess får et `virtual address space` med forskjellige memory regions. Fra programmets perspektiv kan disse adressene brukes som vanlig memory. Under overflaten bestemmer kernel hvilke pages som faktisk er tilgjengelige i RAM.
-
-| Memory Region | Hvordan den kan håndteres |
+| Region | Backing og håndtering |
 |---|---|
-| `Code / Text` | Kan hentes fra executable file. Uendrede pages kan normalt forkastes og hentes inn på nytt. |
-| `Shared Libraries` | Code kan hentes fra bibliotekfilene; delbare, uendrede pages kan brukes av flere prosesser. |
-| `Initialized Data` | Starter med verdier fra executable; private endringer må bevares mens prosessen kjører. |
-| `Heap` | Vanligvis `anonymous memory`: Nye pages kan nullinitialiseres ved behov, og endrede pages kan senere trenge swap-backing. |
-| `Stack` | Vanligvis `anonymous memory` som kan utvides og få fysiske pages ved bruk. |
-| `Memory-Mapped Files` | Er koblet til en bestemt fil, slik vi så i forrige QMD. |
+| Code / text | Hentes fra executable; clean pages kan forkastes og hentes på nytt. |
+| Shared libraries | Code kan hentes fra bibliotekfilene og deles mellom prosesser. |
+| Initialized data | Starter med verdier fra executable; private endringer må bevares mens prosessen kjører. |
+| Heap / stack | Vanligvis anonymous memory. Pages kan nullinitialiseres ved bruk og senere lagres i swap. |
+| Memory-mapped files | Kobles til file offsets, som i forrige delkapittel. |
 
-**Det viktige er at et virtuelt område kan være gyldig uten at alle sidene allerede er allokert i RAM.** Kernel trenger ikke laste hele executable, hele heapen og hele stacken ved oppstart.
-
-For en `gyldig`, men `ikke-resident page` kan følgende skje:
+Et virtuelt område kan være gyldig uten at alle pages er resident. Ved tilgang til en gyldig, manglende page kan kernel finne backing storage eller opprette en ny page, oppdatere PTE og gjenoppta instruksjonen.
 
 ![Address Translation](images/PageFaultHandeling.png){#fig-page-fault-handling width=95% fig-align="center"}
 
-Det er den samme grunnmekanismen vi gjennomgikk i `06-memory-mapped-files.qmd`. **Her bruker vi den på hele prosessens address space**, ikke bare på en fil som er mappet med `mmap()`.
-
 ### Backing Storage and the Lifetime of Data
 
-`Backing Storage` — Stedet hvor innholdet til en memory page kan hentes fra, eller bevares når siden ikke lenger ligger i RAM.
+**Backing storage** er stedet innholdet til en page kan hentes fra eller bevares når den ikke ligger i RAM.
 
-To viktige kategorier er:
+- **File-backed memory:** Innholdet kommer fra en fil, for eksempel executable eller en `MAP_SHARED`-mapping. Clean pages kan normalt leses inn fra filen igjen; endrede shared pages kan kreve write-back.
+- **Anonymous memory:** Heap, stack og andre områder uten en bestemt backing file. Nye pages kan opprettes som zero-filled memory. Endret innhold kan lagres i swap dersom framen må frigjøres.
+- **Ephemeral memory:** Minne som normalt bare skal bevares mens prosessen lever. Kernel kan frigjøre frames og swap-plass når prosessen avsluttes.
 
-- **`File-Backed Memory`:** Pages har innhold knyttet til en eksisterende fil, for eksempel executable code eller en `MAP_SHARED`-fil. Uendrede pages kan vanligvis leses inn fra samme fil igjen.
-- **`Anonymous Memory`:** Pages som tilhører eksempelvis `heap` og `stack`, og ikke representerer bytes fra en bestemt brukerfil. Nye anonymous pages kan opprettes som nullinitialisert memory. Hvis de senere må fjernes fra RAM, kan endringene lagres i `swap space` slik at prosessen får dem tilbake.
-
-```text
-             Virtual Page
-                  │
-          ┌───────┴─────────┐
-          ▼                 ▼
-      File-Backed        Anonymous
-          │                 │
-     File on Disk      Initially Zeroed
-          │                 │
-          ▼                 ▼
-    Physical Frame     Physical Frame
-          │                 │
-    Can be reloaded    Modified contents
-    from the file      may need swap backing
-```
-
-Det betyr `ikke` at alle anonymous pages får skrevet en kopi til disk med én gang. Mange eksisterer bare i RAM gjennom hele levetiden til prosessen. En ny, ubrukt anonymous page kan dessuten representeres uten en egen fysisk frame inntil første relevante access.
-
-`Ephemeral Memory` — Prosessminne som normalt `ikke skal bevares som en permanent fil når prosessen avsluttes`. Kernel kan da frigjøre RAM og eventuell swap-plass som tilhørte prosessen.
-
-Forskjellen er viktig: En endret `MAP_SHARED`-file page kan måtte synkroniseres med sin opprinnelige fil. Endret `heap`- eller `stack`-memory trenger vanligvis bare å bevares `mens prosessen lever`.
+Anonymous pages trenger ikke en kopi på disk fra starten. Mange forblir i RAM gjennom hele levetiden. Private endringer i file mappings kan også få anonymous backing gjennom Copy-on-Write.
 
 ### Virtual Memory vs. Resident Memory
 
-Vi må skille mellom:
-- **hvor mye memory en prosess har adgang til å adressere**
-- **hvor mye fysisk RAM som brukes av pages som faktisk er resident**.
+[Virtual Address Space]{.term} — Prosessens virtuelle adresserom, med mappings og permissions som bestemmer hvilke adresser den faktisk kan bruke.
 
-[Virtual Address Space]{.term} — Mengden virtuelle adresser prosessen kan bruke innenfor gyldige mappings og permissions.
-
-[Resident Set]{.term} — Mengden memory pages fra prosessens virtuelle områder som `akkurat nå ligger i fysiske page frames i RAM`.
+[Resident Set]{.term} — De virtuelle pagene som akkurat nå er resident i fysiske frames.
 
 ![Address Translation](images/ProcessVirtualAddressSpace.png){#fig-process-virtual-address-space width=95% fig-align="center"}
 
-En prosess kan eksempelvis ha et stort `heap`-område, men bare ha berørt en liten del av dette området. Da kan dens virtuelle memory være mye større enn dens `resident set`.
-
-`Eksempel:` En prosess reserverer et område på `256 MiB`, men skriver bare til den første pagen. I en demand-paged modell trenger kernel ikke allokere 256 MiB med fysiske frames bare fordi området eksisterer. En page kan være nok til akkurat den skrivingen, i tillegg til prosessens øvrige resident memory.
-
-> `Et stort virtual address space betyr ikke automatisk høy RAM-bruk.` Det er hvilke pages som blir resident, og hvor lenge de må beholdes, som belaster fysisk minne.
-
----
+En prosess kan reservere 256 MiB og bare skrive til én page. Kernel trenger da normalt ikke allokere hele 256 MiB i RAM. Et stort address space betyr derfor ikke automatisk høy fysisk minnebruk.
 
 ## Sharing Physical Memory Between Processes {.semantic-numbered}
 
 ### Working Sets and Memory Pressure
 
-Når flere prosesser kjører, deler de den samme begrensede mengden `physical memory`. Hver prosess har sitt eget `virtual address space`, men alle trenger fysiske frames fra RAM.
-
-`Working Set` — De memory pages en prosess trenger å ha tilgjengelige for å kunne kjøre med en rimelig lav page-fault-rate i den aktuelle perioden.
-
-Fra `When Caches Work and When They Do Not` vet vi at et program typisk har høyest ytelse når det aktive working set får plass i raskere memory. Nå gjelder det **summen av de samtidige prosessenes working sets**:
+Working set er de pagene en prosess trenger aktivt i en bestemt periode for å kunne kjøre med få page faults. Når flere prosesser kjører, må de dele tilgjengelige frames.
 
 $$
-W_{\mathrm{total}} \approx \sum_{i=1}^{n} W_i
+W_{\mathrm{total}}\approx\sum_{i=1}^{n} W_i
 $$
 
-Der $W_i$ er antall fysiske frames prosess $i$ trenger for sitt aktive working set.
+$W_i$ er prosess $i$ sitt aktive working set målt i frames. Dette er et forenklet anslag; shared pages kan redusere samlet fysisk behov.
 
-```text
-Physical RAM Capacity = 12 Frames
-
-Process A Working Set = 4 Frames
-Process B Working Set = 3 Frames
-Process C Working Set = 2 Frames
-
-Combined = 9 Frames  →  Working sets can fit
-
-------------------------------------------------
-
-Process A Working Set = 6 Frames
-Process B Working Set = 5 Frames
-Process C Working Set = 4 Frames
-
-Combined = 15 Frames →  More active pages than 12 Frames
-```
-
-`Memory pressure`- Hvis aktive working sets ikke får plass, må kernel erstatte pages som prosessene fortsatt trenger. Dette gir flere `page faults`, mer I/O og redusert fremdrift. Dette kalles `memory pressure`, og i alvorlige tilfeller kan systemet begynne å `thrashe`.
-
-Men **selv når den samlede RAM-kapasiteten kunne vært tilstrekkelig**, oppstår et nytt problem: Hvordan hindrer vi at én prosess tar en urimelig stor andel på bekostning av andre?
+**Memory pressure** oppstår når etterspørselen etter frames nærmer seg eller overstiger tilgjengelig kapasitet. Hvis aktive pages må erstattes, øker fault rate og potensielt paging-I/O. Selv om det er nok RAM totalt, kan en aggressiv prosess også ta en urimelig stor andel.
 
 ### Global Page Replacement — The Pig Problem
 
-Med en `global replacement policy` kan kernel velge en `victim page` fra **en annen prosess** enn den som utløser page fault. Det kan gi god total utnyttelse, fordi lite brukte pages kan frigjøres på tvers av prosesser.
+Med **global replacement** kan kernel velge en victim fra en annen prosess enn den som utløste fault. Dette gir fleksibel utnyttelse av RAM, men gir ikke automatisk en rettferdig fordeling.
 
-Ulempen er at prosessene kan påvirke hverandre svært kraftig.
+**Pig problem:** En prosess kan ta stadig flere frames ved å utnytte en global replacement policy som Clock.
 
-`Pig Problem` — En prosess kan utnytte en global replacement policy, for eksempel `Clock`, ved å sørge for at dens egne pages stadig fremstår som nylig brukte. Da kan kernel ende opp med å erstatte pages som andre prosesser trenger.
+1. Pig berører nye pages og utløser page faults som krever frames.
+2. En refresh thread går gjennom pagene Pig allerede eier og holder used bits satt.
+3. Clock gir disse pagene nye sjanser og kan i stedet velge pages fra andre prosesser.
+4. Andre prosesser mister deler av working set, får flere faults og gjør mindre framgang. De får dermed færre muligheter til å markere sine egne pages som brukt.
 
-**Eksempel — To prosesser deler RAM:**
-
-- `Normal Process` har et moderat working set og trenger noen få frames for å arbeide effektivt.
-- `Pig Process` ønsker å samle stadig flere frames, selv om dette går ut over andre normale prosesser.
-
-`Pig` bruker to former for aktivitet samtidig:
-
-1. Den berører stadig **nye pages**, slik at den utløser page faults og trenger flere frames.
-2. En egen `refresh thread` går kontinuerlig gjennom pages som allerede er hentet inn, slik at deres `used bits` fremstår som nylig brukt.
-
-```text
-Pig Process
-   │
-   ├── Main Thread: Touch NEW Pages
-   │          │
-   │          ▼
-   │       Page Fault → Needs a New Frame
-   │
-   └── Refresh Thread: Revisit EXISTING Pages
-              │
-              ▼
-        Used Bits Become 1
-              │
-              ▼
-        Clock Tries to Keep These Pages
-              │
-              ▼
-   Other Process Pages Become Victim Candidates
-              │
-              ▼
-      Normal Process Loses Frames
-```
-
-**Hvorfor fungerer dette mot Clock?** Clock gir en page med `used bit = 1` en ny sjanse. Dersom `Pig` kontinuerlig berører sine pages, blir de vanskelige å velge som victims. En page fra den normale prosessen som akkurat da har `used bit = 0`, kan i stedet bli kastet ut.
-
-Resultatet kan bli en negativ spiral: Den normale prosessen får færre frames, opplever flere page faults og gjør mindre fremgang. Dermed får den også færre muligheter til å markere sine pages som nylig brukt, mens `Pig` fortsetter å beskytte sine egne.
-
-**Viktig:** Dette betyr ikke at `Clock` er en dårlig replacement algorithm generelt. Det viser at **en policy som prøver å velge gode victims ut fra aktivitet, ikke automatisk sørger for rettferdig fordeling mellom prosesser**.
+Dette er en negativ spiral. Problemet er ikke bare valg av victim, men at algoritmen mangler beskyttelse av hver prosess sin minneandel.
 
 ### Self-Paging — Fair Allocation of Page Frames
 
-`Self-Paging` — En strategi der kernel begrenser hvor mange physical page frames en prosess eller bruker kan disponere, slik at `en prosess som allerede har fått sin andel, i hovedsak må erstatte egne pages` ved nye page faults.
+**Self-paging** begrenser hvor mange frames en prosess eller bruker kan disponere. Når en prosess har fått sin andel, må den i hovedsak erstatte egne pages ved nye faults.
 
-`Max-min fairness` - Ressursene fordeles slik at ingen prosess kan øke sin andel på bekostning av en annen som har en mindre, beskyttet andel. Prosesser som ikke trenger hele sin andel, kan gi rom for andre.
+Med **max-min fairness** kan en prosess ikke øke sin andel på bekostning av en annen som allerede har en mindre, beskyttet andel. Ledig kapasitet kan fordeles videre til prosesser som trenger mer.
 
-I en enkel modell med konkurrerende prosesser kan kernel prioritere å frigjøre en page fra `prosessen som allerede har flest frames`, framfor å la den vokse ved å ta flere frames fra andre.
-
-**Eksempel — Tolv tilgjengelige physical frames:**
-
-```text
-WITHOUT PROTECTION — Global Replacement
-
-Pig Process:      [ P P P P P P P P P P ]  10 frames
-Normal Process:   [ N N ]                  2 frames
-
-Normal Working Set = 4 frames
-Result: Normal process suffers frequent faults
-
-------------------------------------------------
-
-WITH FAIR FRAME ALLOCATION — Simplified Quota
-
-Pig Process:      [ P P P P P P ]          6 frames
-Normal Process:   [ N N N N N N ]          6-frame limit
-
-Pig asks for another page after reaching its limit
-                         │
-                         ▼
-                Evict one of Pig's pages
-                         │
-                         ▼
-           Normal process keeps its protected frames
-```
-
-Dette er en **forenklet illustrasjon med like grenser**, ikke en regel om at hver prosess alltid skal få nøyaktig halvparten av RAM. En praktisk allocator kan tilpasse andelene etter antall aktive prosesser, faktiske behov og ledig kapasitet.
-
-**Hovedpoenget:** Med Self-Paging kan `Pig` fortsatt få page faults når den ønsker flere sider, men den får ikke uten videre ødelegge den andre prosessens working set ved å ta stadig flere frames fra den.
+Eksempel: To prosesser konkurrerer om 12 frames. I en enkel modell med seks frames hver kan Pig ikke fortsette å ta frames fra den andre etter å ha nådd sin grense. Den må da bruke replacement innenfor sin egen andel. En praktisk allocator kan justere grensene etter behov.
 
 ### Fairness vs. Memory Utilization
 
-Det finnes en ulempe ved å beskytte prosesser gjennom faste eller svært strenge frame-kvoter: **Rettferdig fordeling kan gi dårligere total RAM-utnyttelse.**
+Anta at A trenger åtte frames og B trenger fire. Med en rigid kvote på seks frames hver mangler A to frames, mens to frames hos B kan være lite brukt. En fleksibel fordeling på åtte og fire kunne gitt begge plass til working set.
 
-Anta igjen at maskinen har `12 physical frames`:
-
-```text
-                     Process A     Process B      Total
-
-Working Set              8             4             12
-Strict Frame Quota       6             6             12
-```
-
-Her trenger `Process A` egentlig 8 frames for å holde sitt working set resident, mens `Process B` trenger bare 4. Med en streng kvote på 6 frames hver kan vi få:
-
-```text
-Process A
-  Needs:     8 Frames
-  Allowed:   6 Frames
-  Result:    Repeated Page Faults (Thrashing)
-
-Process B
-  Needs:     4 Frames
-  Reserved:  6 Frames
-  Result:    2 Frames Not Needed by Its Working Set
-```
-
-De samme 12 frames kunne ellers vært fordelt som **8 til A og 4 til B**, slik at begge working sets fikk plass. Problemet er altså **ikke total kapasitet**, men en for rigid fordeling.
-
-Dette er spesielt relevant når kernel ikke kan vite et programs reelle working set nøyaktig på forhånd: To prosesser kan ha store virtual address spaces, selv om bare én av dem bruker store deler av minnet aktivt.
-
-| Fordelingsstrategi | Fordel | Mulig ulempe |
+| Strategi | Fordel | Begrensning |
 |---|---|---|
-| `Global Replacement` | Kan utnytte ledige og lite brukte frames på tvers av prosesser. | En aggressiv prosess kan presse andre prosesser ut av RAM. |
-| `Self-Paging` / Streng per-process-beskyttelse | Beskytter prosesser mot å miste hele sin minneandel. | For rigide kvoter kan gi unødvendige page faults og uutnyttede frames. |
+| Global replacement | Kan utnytte lite brukte frames på tvers av prosesser. | En aggressiv prosess kan presse andre ut. |
+| Self-paging / fast kvote | Beskytter prosessers minneandel. | For strenge grenser kan gi unødvendige faults. |
 
-> **Tradeoff:** Vi ønsker både `fairness` og høy `memory utilization`, men disse må balanseres. En policy som gir best beskyttelse mot en aggressiv prosess, gir ikke nødvendigvis best samlet performance for samarbeidsvillige prosesser.
-
----
+Kernel må balansere fairness og memory utilization, uten å kjenne framtidige working sets nøyaktig.
 
 ## Swapping and System Overload {.semantic-numbered}
 
 ### When Combined Working Sets Exceed RAM
 
-Selv en god og rettferdig fordeling kan ikke løse et problem der `flere aktive prosesser samlet trenger mer RAM enn maskinen har`.
-
-Anta at en maskin har `12 frames`, mens tre aktive prosesser hver trenger `5 frames`:
-
-```text
-RAM Capacity = 12 Frames
-
-Process A Working Set = 5
-Process B Working Set = 5
-Process C Working Set = 5
-
-Combined Working Set = 15 Frames
-
-15 Required > 12 Available
-```
-
-Så lenge alle tre prosessene prøver å kjøre samtidig og trenger disse pagene aktivt, vil noen av working-set-pagene mangle fra RAM. Kernel må erstatte pages som snart trengs igjen.
-
-Dette er en `overload condition`: Det er **for mange samtidige memory demands**, ikke nødvendigvis et problem med selve adresseoversettelsen eller et feil valg mellom FIFO og LRU.
+Anta at tre aktive prosesser trenger fem frames hver, men maskinen bare har 12. Samlet working set er 15 frames. Ingen replacement policy kan holde alle tre working sets resident samtidig. Dette er en **overload condition**, ikke bare et dårlig valg av replacement-algoritme.
 
 ### Thrashing and Throughput Collapse
 
-`Thrashing` — Når memory pressure fører til så mange page faults og utskiftninger av aktive pages at systemet bruker uforholdsmessig mye tid på paging i stedet for nyttig arbeid.
+**Thrashing** oppstår når systemet stadig erstatter aktive pages som snart må hentes tilbake. Det kan bruke mer tid på paging enn nyttig arbeid. Throughput er mengden nyttig arbeid som fullføres per tidsenhet.
 
-`Throughput` — Mengden nyttig arbeid systemet fullfører per tidsenhet.
+Flere prosesser kan først gi bedre utnyttelse av CPU og I/O. Når summen av working sets overstiger RAM, kan utviklingen snu:
 
-Når antallet aktive prosesser øker, kan systemets throughput først stige fordi CPU, I/O og RAM utnyttes bedre. Etter hvert kan summen av working sets bli større enn RAM. Da kan kostbare page faults dominere.
+1. Nye prosesser trenger frames, og kernel erstatter aktive pages.
+2. De andre prosessene får nye faults når de trenger sine tidligere pages.
+3. Gjentatte faults kan kreve disk-I/O, og flere prosesser blokkerer mens de venter.
+4. CPU får mindre nyttig arbeid å utføre; throughput faller.
 
-```text
-System Throughput
-     ▲
-     │                /──────\
-     │              /         \
-     │            /            \
-     │          /               \   ← Thrashing
-     │        /                  \
-     │      /                     \____
-     │____/_______________________________► Active Processes
-             More work         Too much memory pressure
-```
-
-**Hvorfor kan throughput falle når vi starter flere prosesser?**
-
-1. Nye prosesser trenger physical frames for sine aktive pages.
-2. Kernel velger flere victims fra pages som andre prosesser fortsatt bruker.
-3. Disse prosessene får nye page faults når de berører de erstattede pagene.
-4. Flere prosesser må vente på paging-I/O eller at kernel skal gjøre minne tilgjengelig.
-5. CPU får mindre nyttig arbeid å utføre, selv om systemet fortsatt har mange runnable eller ventende tasks.
-
-Dermed kan `flere aktive prosesser gi mindre arbeid fullført per sekund`.
-
-`Page Fault` betyr imidlertid ikke automatisk disk-I/O. Et fault som bare allokerer en nullinitialisert page eller finner en resident file-backed page, kan håndteres uten lesing fra storage. I dette overload-eksempelet er det særlig `gjentatte faults som krever kostbar paging-I/O` som kan ødelegge ytelsen.
-
-**Eksempel på feiltolkning:** Hvis `CPU utilization` er lav mens paging-disken nesten alltid er opptatt, er det ikke nødvendigvis CPU-kapasitet systemet mangler. Prosessene kan bruke tiden på å vente på memory pages. Å starte enda flere prosesser kan da gjøre situasjonen verre.
+Lav CPU utilization kombinert med høy paging-I/O kan derfor bety at RAM er flaskehalsen, ikke CPU. Å starte enda flere prosesser kan gjøre problemet verre. Ikke alle page faults innebærer disk-I/O; det er særlig de gjentatte, kostbare faults som gjør thrashing alvorlig.
 
 ### Swapping Out an Entire Process
 
-`Swapping` — I den klassiske modellen en strategi der OS `midlertidig flytter en prosess ut av RAM og suspenderer den`, slik at prosessens physical frames kan brukes av andre prosesser.
-
-I stedet for at alle prosessene kjører svært sakte på grunn av konstant paging, lar OS noen prosesser ha nok RAM til å gjøre framgang mens én prosess må vente.
+**Swapping** i den klassiske modellen betyr at kernel midlertidig suspenderer en hel prosess og frigjør dens physical frames, slik at andre prosesser får nok minne.
 
 ![Address Translation](images/SwappingUnderMemoryPressure.png){#fig-swapping-under-memory-pressure width=95% fig-align="center"}
 
-**Eksempel — Den samme maskinen med 12 frames:**
+I eksempelet med tre working sets på fem frames og 12 tilgjengelige frames kan kernel suspendere C. A og B trenger nå til sammen ti frames og kan gjøre framgang. Når C senere tas inn igjen, må systemet sørge for at den får nødvendige pages tilbake.
 
-```text
-Before Swapping:
-A needs 5 + B needs 5 + C needs 5 = 15 frames
-            → Cannot fit simultaneously
-
-Temporarily suspend C:
-A needs 5 + B needs 5 = 10 frames
-            → Both can fit in 12 frames
-
-Later:
-A or B finishes → C can resume when resources permit
-```
-
-Dette virker kanskje urettferdig mot `Process C`, men alternativet kan være at **alle tre prosessene gjør svært lite framgang**. Ved å begrense hvor mange prosesser som konkurrerer om RAM samtidig, kan OS øke samlet gjennomstrømning.
-
-`Overload control` - Noe arbeid må vente for at resten skal kunne fullføres effektivt.
-
-**Presisering:** Å flytte ut og suspendere en *hel prosess* er den klassiske swapping-modellen. Moderne OS bruker også betegnelsen `swap` om lagring og innhenting av *individuelle anonymous pages* uten at hele prosessen suspenderes. De to betydningene er beslektede, men ikke identiske.
+Dette er **overload control**: Noe arbeid må vente for at systemet samlet skal få høyere throughput. Moderne OS bruker også swap om lagring av enkelte anonymous pages uten å suspendere hele prosessen. Skill denne betydningen fra klassisk swapping.
 
 ### Paging vs. Swapping vs. Page Replacement
 
-| Concept | Hva betyr det? | Omfang |
-|---|---|---|
-| `Paging` | Memory deles inn i pages som kan mappes til physical frames. | Én page om gangen. |
-| `Demand Paging` | Pages gjøres resident når de faktisk trengs. | Ved access til manglende page. |
-| `Page Replacement` | En resident page velges som `victim`, slik at framen kan gjenbrukes. | Én page om gangen. |
-| `Self-Paging` | Beskytter prosessers andel av RAM ved å begrense hvem som kan miste frames til andre. | Fordeling mellom prosesser. |
-| `Swapping` (klassisk) | En hel prosess tas midlertidig ut av aktiv kjøring, og dens RAM frigjøres. | Prosessnivå. |
-
-**Viktig skille:** `Page Replacement` forsøker å velge *hvilken page* som er minst skadelig å fjerne. `Swapping` forsøker å løse et *systemproblem* ved å redusere hvor mange prosesser som trenger RAM samtidig.
-
----
+| Concept | Formål |
+|---|---|
+| Paging | Dele virtual memory i pages og mappe dem til frames. |
+| Demand paging | Gjøre pages resident ved behov. |
+| Page replacement | Velge en victim for å frigjøre en frame. |
+| Self-paging | Beskytte fordelingen av frames mellom prosesser. |
+| Swapping (klassisk) | Redusere antall aktive prosesser som konkurrerer om RAM. |
 
 ## Virtual Memory in C {.semantic-numbered}
 
 ### First Touch — Zero-on-Reference
 
-En av de viktigste konsekvensene av demand paging er at **det å reservere virtual memory ikke nødvendigvis fører til at hele området får physical frames med en gang**.
-
-`First Touch` — Den første faktiske memory accessen til en page. Dersom den mangler nødvendig fysisk backing eller permissions, kan tilgangen utløse en `page fault`, slik at kernel kan opprette eller finne den riktige siden.
-
-`Zero-on-Reference` — En mekanisme hvor nye anonymous pages kan gis nullinitialisert innhold ved første relevante bruk, uten at OS trenger å allokere alle sidene på forhånd.
-
-Anta at et program har en stor array:
+**First touch** er første faktiske tilgang til en page. **Zero-on-reference** lar kernel opprette nullinitialisert anonymous memory ved behov, fremfor å allokere og nullstille hele området på forhånd.
 
 ```c
 #define PAGE_SIZE 4096UL
@@ -382,15 +149,9 @@ Anta at et program har en stor array:
 static volatile unsigned char buffer[NUM_PAGES * PAGE_SIZE];
 ```
 
-Størrelsen er:
-
 $$
-65536 \cdot 4096\ \text{bytes} = 268435456\ \text{bytes} = 256\ \text{MiB}
+65536\cdot4096=268435456\ \text{bytes}=256\ \text{MiB}
 $$
-
-At arrayet eksisterer i prosessens `virtual address space`, betyr **ikke** at alle disse 256 MiB allerede er resident i RAM.
-
-Nå skriver vi én byte i starten av hver antatt 4 KB page:
 
 ```c
 for (size_t i = 0; i < sizeof(buffer); i += PAGE_SIZE) {
@@ -398,38 +159,13 @@ for (size_t i = 0; i < sizeof(buffer); i += PAGE_SIZE) {
 }
 ```
 
-På et typisk demand-paged Linux-system skjer omtrent dette for hver page som ikke tidligere er blitt allokert:
+Loopen skriver én byte per antatt 4 KiB page. Ved første write til en ennå ikke allokert page utløses normalt en fault. Kernel skaffer en frame, sørger for nullinitialisert innhold, oppdaterer mappingen og lar instruksjonen fullføres. Ved lesing kan kernel i enkelte tilfeller bruke en delt read-only zero page. Første write trenger derimot skrivbar fysisk backing.
 
-```text
-First Write to a New Virtual Page
-                 │
-                 ▼
-           Page Fault
-                 │
-                 ▼
-       Kernel Allocates Frame
-                 │
-                 ▼
-        Frame Is Zeroed
-                 │
-                 ▼
-       Page Table Updated
-                 │
-                 ▼
-     Original Write Completes
-```
-
-Kernel kan også bruke en delt, read-only `zero page` for enkelte lesninger av anonymous memory. Første skriving krever imidlertid en skrivbar fysisk page som kan lagre prosessens endringer.
-
-Etter første gjennomgang vil alle pagene vi har skrevet til normalt være resident og skrivbare. En andre tilsvarende gjennomgang kan derfor fullføres **uten de samme førstegangs page faults**.
+Andre pass slipper normalt førstegangsallokeringen hvis sidene fortsatt er resident.
 
 ### Measuring Resident Set Size (VmRSS)
 
-På Linux kan programmet lese `/proc/self/status` for å undersøke hvor mye av prosessens memory som er resident.
-
-`VmRSS` — *Resident Set Size*, et mål på hvor mye av prosessens mappede memory som akkurat nå er resident i RAM, rapportert i kB. Dette målet inkluderer også resident memory utover vårt eget buffer.
-
-Følgende C-program måler tiden for to gjennomganger av en `256 MiB` array og leser `VmRSS` underveis:
+På Linux viser `VmRSS` i `/proc/self/status` hvor mye av prosessens mappede minne som er resident. Det inkluderer også resident memory utenfor bufferet, og shared pages kan telles i flere prosessers RSS.
 
 ```c
 #define _POSIX_C_SOURCE 200809L
@@ -490,49 +226,23 @@ int main(void) {
 }
 ```
 
-**Kompilering og kjøring på Linux:**
-
 ```bash
 gcc -O2 -Wall -Wextra -std=c11 firsttouch.c -o firsttouch
 ./firsttouch
 ```
 
-**Forventet mønster (ikke faste måletall):**
-
-| Målepunkt | Forventet observasjon | Hvorfor? |
+| Målepunkt | Forventet observasjon | Forklaring |
 |---|---|---|
-| `Before` | Betydelig mindre RSS enn 256 MiB | Arrayet er virtuelt reservert, men de fleste pages er ikke fysisk allokert. |
-| `First pass` | RSS øker med omtrent 256 MiB, og kjøringen tar merkbar tid | Hver førstegangs skrivning kan føre til page allocation, zeroing og fault-handling. |
-| `Second pass` | RSS omtrent uendret; ofte raskere | Sidene er allerede resident og skrivbare. |
+| Before | RSS langt mindre enn 256 MiB | Mesteparten av bufferet er ikke fysisk allokert. |
+| First pass | RSS øker omtrent 256 MiB; ofte tregere | Page faults, frame allocation og zeroing. |
+| Second pass | RSS omtrent uendret; ofte raskere | Pages er allerede resident og skrivbare. |
 
-Verdiene kan avvike på grunn av page size, systembelastning, kompilator, virtualisering, allocator-/kernel-atferd og annen resident memory. Programmet demonstrerer mekanismen; det garanterer ikke en bestemt tid eller nøyaktig RSS-økning.
+Målingene varierer med page size, virtualisering, systembelastning og kernel. Én write per page gjør det lettere å isolere kostnaden ved førstegangsallokering. Ved å skrive hver byte vil begge pass også bruke mer tid på selve minnetrafikken.
 
-**Hvorfor skriver vi bare én byte per page?** Da får vi mange førstegangs page accesses med svært lite dataskriving per page. Forskjellen mellom første og andre gjennomgang blir derfor lettere å knytte til `page fault handling` og `physical page allocation`.
-
-Hvis vi i stedet skriver til **hver byte**, vil begge gjennomgangene bruke mer tid på faktisk memory traffic. Da må vi skille mellom kostnaden ved å skaffe fysiske pages og kostnaden ved å skrive store mengder data til RAM.
-
-**Viktig:** Denne øvingen demonstrerer `demand allocation` og `zero-on-reference`. Den demonstrerer **ikke Self-Paging mellom prosesser**, fordi eksempelet bare undersøker hvordan én prosess får fysiske pages ved behov.
-
----
+Øvingen viser demand allocation og zero-on-reference, ikke self-paging mellom prosesser.
 
 ## Virtual Memory — The Big Picture {.semantic-numbered}
 
-`Virtual Memory` gir hver prosess et stort og sammenhengende adresserom, mens OS bestemmer **hvilke av prosessens pages som faktisk skal ligge i den begrensede mengden fysisk RAM**.
-
 ![Address Translation](images/VirtualMemoryBigPicture.png){#fig-virtual-memory-big-picture width=95% fig-align="center"}
 
-**Viktig å huske:**
-
-- `Virtual Address Space` er ikke det samme som fysisk RAM. En page kan være gyldig i prosessens virtuelle minne selv om den ennå ikke er resident.
-- `Demand Paging` lar OS hente inn eller opprette pages når de trengs, fremfor å laste inn alt på forhånd.
-- `File-Backed Memory` kan hentes fra en fil; `Anonymous Memory` kan opprettes som nullinitialiserte pages og kan bruke swap-backing ved behov.
-- `Working Set` beskriver de aktive pagene en prosess trenger for å unngå mange faults. Summen av flere working sets avgjør hvor hardt RAM belastes.
-- `Pig Problem` viser at global page replacement kan la én prosess presse andre ut av memory.
-- `Self-Paging` beskytter fordelingen mellom prosesser, men for rigide rammer kan redusere memory utilization.
-- `Thrashing` oppstår når prosessene stadig mister pages de snart trenger igjen, slik at paging dominerer arbeidet.
-- `Swapping` i den klassiske modellen reduserer systembelastningen ved midlertidig å ta en hel prosess ut av aktiv kjøring.
-- `First Touch` viser forskjellen mellom å reservere virtual memory og å få fysiske page frames allokert.
-
-**Den viktigste sammenhengen:** `Address Translation` lar programmet bruke virtuelle adresser. `Demand Paging` bestemmer når data får plass i RAM. `Replacement Policies`, `Self-Paging` og `Swapping` hjelper OS å bestemme **hvordan begrenset RAM skal brukes mellom samtidige prosesser**.
-
-Dette avslutter gjennomgangen av `07-virtual-memory.qmd` og legger grunnlaget for **`08-caching-and-virtual-memory.qmd` — The Big Picture**, hvor vi samler hele caching- og virtual-memory-hierarkiet.
+Address translation skjuler fysisk plassering, demand paging bestemmer når pages får fysisk backing, og replacement, self-paging og swapping styrer hvordan begrenset RAM deles mellom prosesser.

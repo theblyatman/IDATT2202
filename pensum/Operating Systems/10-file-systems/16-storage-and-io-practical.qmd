@@ -6,14 +6,7 @@ toc-depth: 3
 
 ## Storage Systems Practical {.semantic-numbered}
 
-Denne praktiske delen kobler sammen hvordan en HDD utfører disk requests, og hvordan et C-program bruker system calls til å opprette, skrive til og slette filer.
-
-Vi bruker to oppgaver fra Storage Systems-øvingen:
-
-- **Disk Geometry and Scheduling:** Bruker OSTEP-simulatoren `disk.py` til å beregne seek time, rotational delay og transfer time, og undersøke hvordan rekkefølgen på requests påvirker total I/O time.
-- **File Operations and Timing:** Bruker C til å opprette en fil, skrive 100 KiB, synkronisere dataene med storage og slette filen. Vi måler hvor lang tid hver operasjon tar.
-
-Målet er å kunne **forutsi hva som skjer før programmet kjøres**, og deretter forklare resultatene ut fra hvordan kernel og storage hardware arbeider.
+Denne practical-filen kobler disk scheduling til filoperasjoner i C. Løs oppgavene for hånd før du bruker simulatoren eller kjører programmet, og forklar resultatene ut fra caching, hardware og system calls.
 
 ---
 
@@ -206,44 +199,13 @@ Legg merke til at SSTF bare reduserer seek time med 40 units. Resten av forbedri
 
 ### Why SSTF Is Not Always Optimal
 
-SSTF prioriterer requests som ligger fysisk nær head. Dette kan forbedre performance, men kan også føre til `starvation`.
-
-Hvis det stadig kommer nye requests nær head sin nåværende posisjon, kan requests på fjerne tracks bli utsatt gjentatte ganger.
-
-SSTF tar heller ikke direkte hensyn til rotational delay når den velger neste request. En request med kort seek kan derfor ha lang rotational waiting.
-
-**Hovedpoenget i pensum er at disk requests kan omorganiseres for å forbedre I/O-performance**, men at kortest seek distance ikke alltid betyr kortest total access time.
+SSTF kan føre til starvation dersom det stadig kommer nye requests nær head. Den tar heller ikke direkte hensyn til rotational delay. Kortest seek er derfor ikke nødvendigvis kortest total access time.
 
 ---
 
 ## File Operations: Measuring System Calls in C {.semantic-numbered}
 
-I den andre delen av øvingen skal vi lage et C-program som utfører fire filoperasjoner og måler hvor lang tid hver operasjon tar.
-
-Programmet skal:
-
-1. Opprette en ny fil med `open()`.
-2. Skrive 100 KiB med `write()`.
-3. Synkronisere filens data med `fsync()`.
-4. Slette filnavnet med `unlink()`.
-
-Mellom synkroniseringen og slettingen lukker vi filen med `close()`.
-
-```text
-C Program
-    │
-    ├── open()    → Create file
-    │
-    ├── write()   → Write 100 KiB
-    │
-    ├── fsync()   → Flush file changes to storage
-    │
-    ├── close()   → Close file descriptor
-    │
-    └── unlink()  → Remove filename
-```
-
-Alle operasjonene involverer kernel, men de utfører forskjellige typer arbeid. Spesielt er det viktig å skille mellom **at kernel har mottatt dataene**, og **at dataene er lagret på persistent storage**.
+Programmet skal måle fire operasjoner: `open()` for å opprette filen, `write()` for å skrive 100 KiB, `fsync()` for durability og `unlink()` for å fjerne navnet. Lukk descriptoren med `close()` før unlink. Sammenlign tidene og forklar hvilken operasjon som faktisk må vente på storage.
 
 ### Timing With `clock_gettime()`
 
@@ -453,85 +415,22 @@ Kommandoen skal normalt rapportere at filen ikke finnes, fordi programmet allere
 
 ### Why `write()` Can Be Faster Than `fsync()`
 
-Når et program kaller:
+Ved vanlig buffered `write()` kopierer kernel data til page cache og markerer dem dirty. Kallet kan returnere før fysisk lagring. `fsync()` må derimot fullføre nødvendig synkronisering med storage før det returnerer med suksess.
 
-```c
-write(fd, data, DATA_SIZE);
-```
-
-kopierer kernel normalt dataene inn i sin `page cache` og markerer relevante sider som dirty. `write()` kan derfor returnere før dataene faktisk er skrevet til persistent storage.
-
-```text
-write()
-   │
-   ▼
-Kernel Page Cache
-   │
-   │ Dirty Pages
-   ▼
-write() Returns
-```
-
-Når programmet deretter kaller:
-
-```c
-fsync(fd);
-```
-
-må kernel sørge for at nødvendige endringer blir skrevet til storage og fullført før `fsync()` returnerer med suksess.
-
-```text
-fsync()
-   │
-   ▼
-Kernel Flushes Dirty Data
-   │
-   ▼
-Storage Device Completes Writes
-   │
-   ▼
-fsync() Returns
-```
-
-**Dette forklarer hvorfor `write()` ofte kan være raskere enn `fsync()`.** `write()` kan nøye seg med å overføre data til RAM, mens `fsync()` kan måtte vente på tregere storage I/O.
-
-Det er likevel ingen garanti for at `fsync()` alltid blir den tregeste operasjonen. Resultatet avhenger blant annet av caching, filesystemet, andre aktive I/O-requests og om storage device er en HDD eller SSD.
+Dette forklarer hvorfor `write()` ofte er raskere. Tidene avhenger av cache-status, filesystem, workload og device; `fsync()` er ikke garantert å være den tregeste operasjonen i hver måling.
 
 ### `fflush()` vs. `fsync()`
-
-Det er viktig å skille mellom `fflush()` og `fsync()`.
 
 | Function | Hva gjør den? |
 |---|---|
 | `fflush(FILE *stream)` | Tømmer C-bibliotekets output buffer |
 | `fsync(int fd)` | Ber kernel om å synkronisere filendringer med persistent storage |
 
-`fflush()` brukes med buffered I/O gjennom `FILE *`, for eksempel ved `fwrite()`. Den sørger for at dataene sendes videre fra C-bibliotekets buffer, men garanterer ikke at de har nådd persistent storage.
-
-I oppgaven bruker vi `write()` og en file descriptor. Derfor bruker vi `fsync(fd)` for å undersøke kostnaden ved durability.
-
-`close()` lukker den åpne file descriptoren, men er heller ikke en generell erstatning for `fsync()` når programmet trenger en durability-garanti.
+`fflush()` sender data fra en `FILE *`-buffer til kernel, ikke nødvendigvis til storage. I denne oppgaven bruker vi file descriptors og `fsync(fd)`. `close()` er heller ikke en generell durability-garanti.
 
 ### What Does `unlink()` Actually Delete?
 
-`unlink(path)` fjerner **en directory entry**, altså et filename som refererer til en fil.
-
-Hvis filen har flere hard links, kan den fortsatt finnes gjennom andre filenames. Hvis en process fortsatt har filen åpen, kan den også fortsette å bruke filen gjennom sin file descriptor, selv om det siste navnet er fjernet.
-
-```text
-Before unlink():
-
-"testfile" ──► File Data ◄── Open FD
-
-
-After unlink():
-
-              File Data ◄── Open FD
-```
-
-Når den siste hard linken er fjernet og ingen åpne referanser gjenstår, kan filesystemet frigjøre data blocks og metadata.
-
-I vårt program lukker vi filen før `unlink()`. Dermed kan filesystemet frigjøre ressursene når filnavnet fjernes, forutsatt at det ikke finnes andre referanser til filen.
+`unlink()` fjerner en directory entry. Andre hard links eller åpne referanser kan holde filen i live. I programmet er descriptoren allerede lukket; dersom dette også er siste navn og ingen andre referanser finnes, kan filesystemet frigjøre data og metadata. Frigjøring betyr ikke sikker fysisk sletting.
 
 ---
 
@@ -561,12 +460,6 @@ Det kan også vises andre system calls som kommer fra C-biblioteket og oppstarte
 
 ## Interpreting the Practical Results {.semantic-numbered}
 
-De to øvingsoppgavene viser forskjellige sider ved storage performance.
-
-**Disk Simulator:** HDD-en bruker tid på seek, rotational delay og transfer. Request order påvirker hvor head må flyttes og hvor mye rotasjon som gjenstår før neste block kan leses. Scheduling kan derfor forbedre performance uten at selve disken blir raskere.
-
-**C File Operations:** Et program kan levere data til kernel gjennom `write()` uten at dataene umiddelbart blir durable. Kernel bruker caching og buffering for å redusere ventetiden, mens `fsync()` brukes når programmet trenger å synkronisere endringene med persistent storage.
-
 | Practical | Hva undersøker vi? | Viktigste sammenheng |
 |---|---|---|
 | **Disk Geometry** | Seek, rotation og transfer | Fysisk plassering påvirker access time |
@@ -575,4 +468,4 @@ De to øvingsoppgavene viser forskjellige sider ved storage performance.
 | **Timing** | `clock_gettime()` | Målt tid avhenger av cache, filesystem og storage |
 | **`strace`** | Observere system calls | Skiller programmets API fra kernel-operasjoner |
 
-**Sammenhengen er at filesystemet gir programmer et enkelt interface for persistent storage, mens kernel bruker caching, I/O scheduling og device drivers for å håndtere begrensningene i den fysiske lagringsenheten.** Den målte tiden for en filoperasjon avhenger derfor ikke bare av C-funksjonen som kalles, men også av hvor mye arbeid kernel og storage hardware faktisk må utføre.
+Sammenlign dine egne resultater med forventningene. Disk scheduling påvirker fysisk ventetid; file API-timing påvirkes også av caching, buffering, metadata og synkronisering.

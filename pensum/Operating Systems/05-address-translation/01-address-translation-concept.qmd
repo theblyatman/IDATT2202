@@ -4,729 +4,127 @@ title: "Address Translation Concept"
 
 ## From Address Space to Address Translation {.semantic-numbered}
 
-I `Process Abstraction` så vi at hver process får sitt eget **virtual address space**.
+Hver process har sitt eget **virtual address space** med blant annet code, data, heap og stack. Fra programmets perspektiv ser det ut som om det har sitt eget minne, selv om flere processes deler den samme fysiske RAM-en.
 
-Fra application sitt perspektiv ser memory derfor ut som en private resource:
-
-```text
-Application
-     │
-     ▼
-Virtual Address Space
-     │
-     ▼
-Operating System + Hardware
-     │
-     ▼
-Physical Memory 
-```
-
-Processen bruker memory til blant annet `Code`, `Data`, `Heap` og `Stack` og arbeider med addresses inne i sitt eget address space.
-
-> Dette gir processen en viktig illusion `"I have my own memory"`:
-
-Men den fysiske virkeligheten er annerledes fra illusjonen prosessene opplever. Mange processes eksisterer samtidig og deler den samme **physical memory**:
-
-```text
-Process A ─┐
-Process B ─┼── Operating System + Hardware ── Physical Memory
-Process C ─┘
-```
-
-Det betyr at processens egne addresses ikke direkte kan beskrive hvor data faktisk ligger i RAM. Fordi dette ville vært uforsvarlig med tanke på memory isolation.
-
-Vi får derfor et nytt problem:
-
-> **Hvordan kan en process bruke sitt eget private set med memory addresses når mange processes deler den samme physical memory?**
-
-Det er dette `address translation` løser.
+For at processes skal kunne bruke sine egne adresser uten å få ukontrollert tilgang til hverandres minne, trenger vi en mekanisme som kobler virtuelle adresser til fysiske adresser. Dette er **address translation**.
 
 ![Address Translation](images/AddressTranslation.png){#fig-process-abstraction width=95% fig-align="center"}
 
----
-
 ## Virtual and Physical Addresses {.semantic-numbered}
 
-For å forstå address translation må vi skille mellom to forskjellige views av memory:
-
-```text
- Process View               Physical Memory View
-     │                                │
-     ▼                                ▼
-Virtual Address               Physical Address
-```
-
 ::: {.callout-note .semantic-definition title="Definisjon"}
-[Virtual Address]{.term} — En memory address slik den brukes innenfor en process sitt **virtual address space**.
+[Virtual Address]{.term} — En adresse i processens virtual address space.
+
+[Physical Address]{.term} — En adresse som identifiserer en plassering i fysisk minne.
 :::
 
-[Physical Address]{.term} — En address som identifiserer en faktisk location i **physical memory**.
+To processes kan bruke samme virtual address uten at de refererer til samme fysiske minne:
 
-Processen arbeider altså med **Virtual Addresses**, mens memory-systemet til slutt trenger **Physical Addresses**:
+| Process | Virtual address | Physical address |
+|---|---|---|
+| A | `0x1000` | `0xA000` |
+| B | `0x1000` | `0xF000` |
 
-Address translation `kobler` disse to perspektivene sammen.
-
-```text
-Virtual Address
-      │
-      ▼
-Address Translation
-      │
-      ▼
-Physical Address
-```
-
-For eksempel kan processen bruke virtual address `0x1000`, uten at data faktisk ligger på physical address `0x1000`.
-
-En mulig `mapping` kan være:
-
-```text
-Virtual Address          Physical Address
-
-    0x1000      ───────→     0xA000
-```
-
-Fra application sitt perspektiv spiller den fysiske plasseringen normalt ingen rolle. 
-Application bruker fortsatt 0x1000, mens operating system og hardware sørger for at memory-accessen ender på riktig physical location.
-
----
-
-To forskjellige processes kan også bruke **samme virtual address** uten at de refererer til samme physical memory.
-
-```text
-Process A
-
-Virtual 0x1000
-      │
-      ▼
-Physical 0xA000
-
-
-Process B
-
-Virtual 0x1000
-      │
-      ▼
-Physical 0xF000
-```
-
-Dermed kan begge processes oppføre seg som om de har sitt eget private address space.
-
-```text
-Process A                     Process B
-
-Virtual Address Space A       Virtual Address Space B
-        │                             │
-        └──────────┐     ┌────────────┘
-                   ▼     ▼
-               Physical Memory
-```
-
-Dette er en sentral del av process abstraction.
-
-> En virtual address beskriver en location i **processens address space**, ikke nødvendigvis den faktiske location i physical RAM.
+Kernel administrerer separate mappings for hver process. Dermed kan begge bruke `0x1000` uten at dataene deres blandes.
 
 ### C Connection — What Address Does a Pointer Contain?
-
-I C arbeider vi hele tiden med addresses gjennom pointers.
-
-På et vanlig Linux-system kan vi for eksempel skrive:
 
 ```c
 #include <stdio.h>
 
-int main(void){
+int main(void)
+{
     int x = 5;
-
     printf("Address of x: %p\n", (void *)&x);
-
     return 0;
 }
 ```
 
-`&x` gir oss addressen til `x` slik processen ser den altså **virtual memory**.
-
-Programmet trenger normalt ikke vite hvilken physical RAM-location som faktisk brukes. Dette er en viktig forskjell:
-
-```text
-Pointer used by process
-        ↓
-Virtual Address
-
-Physical RAM location
-        ↓
-hidden behind translation
-```
-
----
+På et vanlig Linux-system gir `&x` den virtuelle adressen til `x`. Pointeren inneholder ikke den fysiske adressen i RAM. Programmet trenger normalt ikke vite hvor variabelen ligger fysisk.
 
 ## The Address Translation Abstraction {.semantic-numbered}
 
-[Address Translation]{.term} — Mekanismen som oversetter en `virtual address` generert av en process til en `physical address` som memory-systemet kan bruke.
-
-Boka introduserer dette som en **black box**:
+[Address Translation]{.term} — Mekanismen som oversetter virtual addresses til physical addresses.
 
 ```text
-                 Address Translation
-Virtual Address ─────────────────────→ Physical Address
+Virtual Address → Address Translation → Physical Address
 ```
 
-Vi vet foreløpig ikke hvordan translatoren er implementert. Det eneste vi trenger å vite er Input og Output
-
-Mer komplett kan et memory access foreløpig modelleres slik:
+Translation skjer **transparent** for programmet. Når programmet leser eller skriver en variabel, bruker det adressen i sitt eget address space. Den fysiske plasseringen er skjult bak translation-mekanismen.
 
 ![Process Abstraction](images/AddressTranslationAbstraction.png){#fig-address-translation-abstraction width=95% fig-align="center"}
 
-Det viktige er at translation skjer **transparent** for application.
-
-Programmereren skriver kode som:
-
-```c
-x = x + 1;
-```
-
-uten å måtte gjøre noe slikt:
-
-```text
-Find x in physical RAM
-        ↓
-Calculate physical address
-        ↓
-Access RAM manually
-```
-
-I stedet kan programmet forholde seg til sitt eget virtual address space. Der hvor OS har ansvaret for å håndtere translation.
-
-Dette er derfor en abstraction:
-
-```text
-Application sees
-Virtual Memory Addresses
-        │
-        ▼
-Address Translation hides
-physical placement
-        │
-        ▼
-Hardware uses
-Physical Memory Addresses
-```
-
----
-
 ## Why Address Translation? {.semantic-numbered}
 
-Address translation gjør langt mer enn å erstatte én address med en annen.
-
-Ved å kontrollere mappingen mellom virtual og physical memory kan operating system kontrollere:
-
-- **hvilken memory en process kan nå**
-- **hvilken memory som kan deles**
-- **hvor data faktisk plasseres i RAM**
-
-De viktigste egenskapene introdusert i Chapter 8 er:
-
-```text
-Address Translation
-        ├── Protection
-        ├── Sharing
-        ├── Flexible Placement
-        └── Sparse Address Spaces
-```
+Ved å kontrollere mappingen mellom virtual og physical memory kan kernel bestemme hvilken memory en process får tilgang til, hva som kan deles, og hvor data plasseres fysisk.
 
 ### Protection and Isolation
 
-En process skal normalt i`kke kunne lese eller skrive` til arbitrary physical memory.
+En process skal normalt ikke kunne lese eller skrive til minnet til andre processes eller kernel. Kernel bestemmer hvilke mappings som er gyldige, og hvilke permissions de har. Hardware håndhever disse ved memory access.
 
-Uten protection kunne en buggy eller malicious process potensielt gjort:
-
-```text
-Process A
-   ├── write Process B memory
-   ├── read Process C memory
-   └── modify Kernel memory
-```
-
-Address translation kan brukes til å `begrense hvilke virtual addresses som faktisk har gyldige mappings`. Konseptuelt:
-
-```text
-Process A
-   ├── own memory       → allowed
-   ├── Process B memory → denied
-   └── Kernel memory    → denied
-```
-
-Dermed bidrar translation til `process isolation`.
-
-Protection kan også brukes **innenfor processen selv**. Forskjellige memory regions kan ha forskjellige permissions:
-
-```text
-Code
-→ executable
-→ normally not writable
-
-Data / Heap / Stack
-→ readable + writable
-```
-
-Dermed kan systemet oppdage enkelte invalid memory accesses i stedet for å la dem korrumpere arbitrary memory.
-
-Hovedideen er:
-
-> **Address translation gjør memory access kontrollert i stedet for at en process kan adressere hele physical memory direkte.**
-
----
+Protection kan også brukes internt i et address space. Code kan for eksempel være lesbar og kjørbar (`R-X`), mens data, heap og stack normalt er lesbare og skrivbare (`RW-`). Dette hindrer blant annet at programmet overskriver sin egen code gjennom en vanlig store-instruction.
 
 ### Memory Sharing
 
-Isolation er ikke alltid målet. Noen ganger ønsker vi at flere processes skal kunne bruke den **samme physical memory**.
+Isolation betyr ikke at all memory må være privat. Kernel kan mappe virtuelle adresser i flere processes til samme fysiske område.
 
-Address translation kan da `mappe forskjellige virtual addresses til samme physical region`:
+- **Shared code:** Flere instances av samme program kan dele programinstruksjoner, men ha privat heap, stack og mutable data.
+- **Shared libraries:** Flere processes kan bruke samme fysiske bibliotekskode.
+- **Shared memory:** Processes kan kommunisere ved å lese og skrive til et felles område, med nødvendig synchronization.
 
-```text
-Process A                         Process B
-
-Virtual Address A                Virtual Address B
-       │                                │
-       └─────────────┐    ┌─────────────┘
-                     ▼    ▼
-                Shared Physical
-                    Memory
-```
-
-Dette kan brukes til blant annet:
-
-- shared memory mellom cooperating processes
-- shared program code
-- shared libraries
-
-Tenk for eksempel på to processes som kjører samme program:
-
-```text
-Process A                           Process B
-
-Private Stack A                     Private Stack B
-Private Heap A                      Private Heap B
-       │                                   │
-       └───────────────┬───────────────────┘
-                       │
-                  Shared Code
-                       │
-                       ▼
-                Physical Memory
-```
-
-De trenger separate mutable process state, men program instructions kan i mange tilfeller `deles` fordi begge kjører den samme code.
-
-Address translation gjør det derfor mulig å kombinere:
-
-```text
-Protection/Isolation + Controlled Sharing
-```
-
----
+Address translation kombinerer dermed isolation med kontrollert sharing.
 
 ### Flexible Memory Placement
 
-Hvis virtual address måtte være identisk med physical address, måtte programmet ligge på akkurat de physical memory-locations det forventet.
+Hvis virtual address alltid måtte være lik physical address, måtte programmet plasseres akkurat der adressene forventet. Ved å endre mappings kan kernel i stedet velge hvor memory skal ligge i RAM uten å endre adressene programmet bruker.
 
-Det ville gjort memory management vanskelig når mange processes kjører samtidig.
-
-Address translation bryter denne koblingen ved å mappe virtual -> physical.
-
-```text
-Process View       Physical Memory
-
-Virtual 0x1000 ->  0xA000
-Virtual 0x2000 ->  0x3400
-Virtual 0x3000 ->  0xD000
-```
-
-Processen trenger ikke vite dette.
-
-```text
-Process
-   │
-   │ thinks in virtual addresses
-   ▼
-Address Translation
-   │
-   │ hides physical placement
-   ▼
-Physical Memory
-```
-
-Dette gir operating system fleksibilitet til å bestemme hvor memory faktisk skal ligge.
-
-Målet er:
-
-> **Processens logical memory layout skal ikke være bundet til én bestemt physical placement.**
-
-Denne fleksibiliteten blir mye viktigere når vi senere går fra:
-
-```text
-Base and Bounds
-      ↓
-Segmentation
-      ↓
-Paging
-```
-
----
+Dette blir viktig i utviklingen fra base and bounds til segmentation og paging.
 
 ### Growing and Sparse Address Spaces
 
-Et process address space består ikke nødvendigvis av én tettpakket blokk med memory.
-
-Vi har allerede sett områder som:
+Heap, thread-stacks og memory-mapped files kan ha ulike størrelser og vokse uavhengig av hverandre, innenfor sine tilgjengelige virtuelle områder.
 
 ![Process Abstraction](images/RAMandTheProcess.png){#fig-ram-and-the-process width=75% fig-align="center"}
 
-Heap kan vokse oppover ↑.Thread stacks kan vokse nedover ↓.
-
-Processes kan også ha andre dynamically sized regions, for eksempel memory-mapped files.
-
-På moderne systems kan virtual address spaces være enorme sammenlignet med den mengden memory processen faktisk bruker.
-
-Dermed ønsker vi ikke:
-
-```text
-Every possible virtual address
-            ↓
-must occupy physical RAM
-```
-
-Vi ønsker heller:
-
-```text
-Large Virtual Address Space
-          ├── used region
-          ├── unused gap
-          ├── used region
-          ├── unused gap
-          └── used region
-```
-
-Dette kalles et `sparse address space`.
-
-Address translation må derfor kunne representere mappings for memory som faktisk brukes uten at hele det mulige virtual address space må eksistere som allocated physical memory. Det vil si ikke okkupere RAM plass som står tom bare fordi det har blitt allokert til prosessen via virtual memory space
-
-Poenget nå er at **kontroll over address translation gir operating system kontroll over hvordan processens memory-view kobles til den fysiske maskinen**.
-
----
+Et **sparse address space** har gyldige memory regions med store ubrukte områder mellom dem. Med en egnet translation-mekanisme trenger ikke disse hullene å oppta fysisk RAM. Størrelsen på et virtual address space er derfor ikke det samme som mengden fysisk memory processen bruker.
 
 ## What Makes a Good Translation Mechanism? {.semantic-numbered}
 
-Det finnes mange mulige måter å implementere address translation på.
+I tillegg til protection, sharing, fleksibel plassering og støtte for sparse address spaces må en god translation-mekanisme oppfylle tre viktige krav:
 
-Boka peker på at man i prinsippet kunne bygget translation ved hjelp av forskjellige data structures.
-
-Men spørsmålet er ikke bare:
-
-> Kan vi oversette en virtual address til en physical address?
-
-Vi trenger en mekanisme som samtidig oppfyller flere forskjellige design goals.
-
-`Address Translation Design`
-
-| Goal | Hva mekanismen må kunne gjøre |
+| Design goal | Hvorfor? |
 |---|---|
-| **Memory Protection** | Begrense hvilke memory regions en process kan access |
-| **Memory Sharing** | Tillate selected memory regions å deles mellom processes |
-| **Flexible Memory Placement** | La OS plassere process memory fleksibelt i physical memory |
-| **Sparse Addresses** | Representere store address spaces hvor bare enkelte regions faktisk brukes |
-| **Runtime Lookup Efficiency** | Oversette addresses svært raskt under execution |
-| **Compact Translation Tables** | Bruke lite memory på selve translation metadata |
-| **Portability** | La operating system fungere på hardware med forskjellige translation mechanisms |
+| Runtime lookup efficiency | Translation kan være nødvendig ved hver instruction fetch, load og store. Oppslaget må derfor være raskt. |
+| Compact translation tables | Mappings bruker selv memory. En stor tabell med hovedsakelig ubrukte entries gir unødvendig overhead. |
+| Portability | OS-et bør kunne administrere memory uten at hele designet avhenger av én bestemt hardware-arkitektur. |
 
-Disse kravene gjør address translation til et designproblem med flere tradeoffs.
-
-### Runtime Lookup Must Be Fast
-
-Performance er spesielt viktig fordi address translation ikke bare skjer én gang når processen starter.
-
-CPU-en trenger memory addresses kontinuerlig.
-
-Blant annet ved:
-
-```text
-Instruction Fetch
-       ↓
-fetch next machine instruction
-
-     Load
-       ↓
-read data from memory
-
-     Store
-       ↓
-write data to memory
-```
-
-Alle disse kan kreve address translation.
-
-```text
-CPU
- ├── Instruction Fetch ──→ Translation
- ├── Load ───────────────→ Translation
- └── Store ──────────────→ Translation
-```
-
-Hvis hver translation var ekstremt kostbar, ville nesten hver instruction blitt kostbar.
-
-Derfor er dette et sentralt krav:
-
-> **Address translation må være rask nok til å brukes kontinuerlig mens programmet kjører.**
-
-Hvordan moderne systems gjør dette effektivt kommer senere med blant annet `TLB`.
-
----
-
-### Translation Metadata Must Be Compact
-
-Translatoren trenger information som forteller hvordan virtual memory er mapped til physical memory.
-
-Konseptuelt:
-
-```text
-Virtual Address
-      │
-      ▼
-Translation Metadata
-      │
-      ▼
-Physical Address
-```
-
-Men denne metadataen bruker selv memory. Et dårlig system kunne fått:
-
-```text
-Huge Virtual Address Space
-          ↓
-Huge Translation Structure
-          ↓
-Large Memory Overhead
-```
-
-Dette problemet blir spesielt viktig når vi senere studerer `page tables` og `multi-level page tables`.
-
----
-
-### Translation Must Be Portable
-
-Forskjellige processor architectures kan implementere address translation på forskjellige måter.
-
-Operating system ønsker derfor ikke at hele memory-management designet skal være bundet til én bestemt CPU.
-
-Konseptuelt:
-
-```text
-Operating System
-     │
-     │ hardware-independent view
-     ▼
-Translation Abstraction
-     ├── Architecture A
-     ├── Architecture B
-     └── Architecture C
-```
-
-Dette gjør `portability` til enda et design goal.
-
----
+Multi-level translation reduserer plassforbruket til tabellene, mens en TLB gjør gjentatte oversettelser raskere. Disse mekanismene behandles senere i kapittelet.
 
 ## Who Performs Address Translation? {.semantic-numbered}
 
-Det er viktig å skille mellom **hvem som bestemmer mappingen** og **hvem som utfører translation under vanlig execution**.
+Kernel bestemmer mappingen, mens **MMU (Memory Management Unit)** utfører vanlig address translation og kontrollerer permissions under kjøring.
 
-I et system med `hardware-supported address translation` samarbeider operating system og processor hardware.
+1. CPU genererer en virtual address ved instruction fetch, load eller store.
+2. MMU bruker gjeldende address space sin translation state og kontrollerer at tilgangen er tillatt.
+3. Ved gyldig tilgang kan hardware bruke den oversatte physical address direkte.
+4. Hvis tilgangen ikke kan fullføres, utløser hardware en exception slik at kernel kan håndtere problemet.
 
-Forenklet:
+Kernel trenger altså **ikke å kjøre kode eller utføre en mode switch for hver vanlig memory access**. Dette er avgjørende for performance.
 
-```text
-Operating System Kernel
-        │
-        │ configures mappings
-        │ and protection
-        ▼
-Translation Hardware
-        │
-        │ translates during execution
-        ▼
-Physical Memory
-```
-
-Når application kjører:
-
-```text
-Application instruction
-        │
-        ▼
-CPU generates Virtual Address
-        │
-        ▼
-Translation Hardware
-        │
-        ▼
-Physical Address
-        │
-        ▼
-Physical Memory
-```
-
-Dette er viktig fordi kernel **ikke trenger å kjøre software-kode for hvert eneste normalt memory access**.
-
-Hvis det måtte skje ville overhead blitt enorm:
-
-```text
-Every Load / Store
-      ↓
-Enter Kernel
-      ↓
-Translate Address
-      ↓
-Return to Program
-```
-
-I stedet kan hardware utføre normal translation direkte under execution. Kernel har likevel kontroll over translation mechanism:
-
-`Kernel` - defines / manages allowed mappings. (manages translation state and protection)
-
-`Hardware` - applies mappings during execution (performs normal address translation during execution)
-
-Dersom et memory access bryter reglene, kan hardware i stedet føre execution tilbake til kernel gjennom en exception.
-
-Dette er grunnen til at vi både kan få **OS-controlled protection** og samtidig holde vanlig memory access effektivt.
-
-Forenklet:
-
-```text
-Valid Memory Access
-        ↓
-Hardware translates
-        ↓
-Memory Access
-
-
-Invalid Memory Access
-        ↓
-Hardware detects problem
-        ↓
-   Exception
-        ↓
-Kernel Exception Handler
-```
-
----
+En gyldig side som ikke er resident i RAM kan hentes inn av kernel, mens en ulovlig memory access kan føre til `SIGSEGV` på Linux. En exception betyr derfor ikke nødvendigvis at programmet har gjort noe ulovlig.
 
 ## Before Hardware Address Translation {.semantic-numbered}
 
-Problemet med hvor et program skal ligge i memory eksisterte også før moderne hardware address translation.
+Før runtime address translation måtte systemet håndtere adresser når et program ble lastet inn på en ledig plass i fysisk minne. Compiler kjenner normalt ikke denne plasseringen på forhånd.
 
-Tenk på compilation:
+| Reference | Ved flytting av programmet |
+|---|---|
+| Relative address | Et hopp relativt til nåværende posisjon kan beholde samme offset når hele programmet flyttes samlet. |
+| Absolute address | En referanse til en bestemt adresse kan måtte justeres. |
 
-```text
-Source Code
-    ↓
-Compiler
-    ↓
-Machine Instructions
-```
+En **relocating loader** velger fysisk plassering og bruker relocation-informasjon i executable til å rette nødvendige adressereferanser før programmet kjører.
 
-Når compiler lager programmet vet den vanligvis ikke nøyaktig hvor programmet senere vil bli plassert i physical memory.
+- **Linker:** Bruker symbol- og relocation-informasjon for å sette sammen objektfiler og biblioteker.
+- **Dynamic linking:** Bibliotekskode kan kobles inn ved runtime og potensielt deles mellom flere processes.
 
-På et multiprogramming system kan memory allerede være opptatt av andre programs:
-
-```text
-Physical Memory
-
-┌──────────────────────┐
-│      Process A       │
-├──────────────────────┤
-│         Free         │
-├──────────────────────┤
-│      Process B       │
-├──────────────────────┤
-│         Free         │
-└──────────────────────┘
-```
-
-Når et nytt program skal startes må operating system finne et ledig område.
-
-Men program instructions kan inneholde addresses.
-
-Her er det nyttig å skille mellom:
-
-```text
-Relative Address
-→ defined relative to current position
-
-Absolute Address
-→ refers to a specific memory location
-```
-
-Relative references kan fortsatt fungere når hele programmet flyttes:
-
-```text
-Current Instruction
-       │
-       └── jump 20 bytes forward
-```
-
-men en absolute reference kan bli feil dersom programmet plasseres et annet sted enn forventet.
-
-Tidlige operating systems kunne løse dette med en `relocating loader`.
-
-```text
-Executable Program
-        │
-        ▼
-Operating System chooses
-physical memory location
-        │
-        ▼
-Relocating Loader
-        │
-        ├── loads program
-        └── adjusts addresses that need relocation
-        │
-        ▼
-Program can execute
-```
-
-Programmet inneholdt metadata som gjorde det mulig å finne references som måtte justeres.
-
-Den samme grunnideen lever videre i moderne compilation og linking.
-
-```text
-Source File A ──→ Object File A ─┐
-                                 │
-Source File B ──→ Object File B ─┼── Linker ──→ Executable
-                                 │
-Library ─────────────────────────┘
-```
-
-Hver source file kan kompileres separat uten at compiler på forhånd vet nøyaktig hvor all code og data vil ende i den ferdige executable.
-
-`Linker` bruker derfor symbol- og relocation-information til å koble delene sammen.
-
-Dynamic linking tar ideen videre:
-
-```text
-Running Program
-      │
-      └── needs library
-              │
-              ▼
-        Dynamic Library
-```
-
-Library code kan kobles inn ved runtime og kan potensielt deles mellom flere processes.
-
-Den historiske hovedideen er:
-
-> **Så snart flere programs skal kunne plasseres fleksibelt i memory, trenger systemet en måte å skille programmet sitt view av addresses fra den faktiske physical placement.**
-
-Hardware address translation gjør denne koblingen mye mer fleksibel fordi translation kan skje kontinuerlig mens programmet kjører.
-
----
+Med hardware address translation kan kernel endre fysisk plassering også etter lasting, uten at programmets virtual addresses må endres. Dette er en viktig forskjell fra ren load-time relocation.

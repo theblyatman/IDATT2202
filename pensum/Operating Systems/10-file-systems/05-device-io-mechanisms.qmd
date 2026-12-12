@@ -6,11 +6,7 @@ toc-depth: 3
 
 ## From File Requests to Hardware {.semantic-numbered}
 
-Når et C-program kaller `read(fd, buffer, 4096)`, ber det kernel om å lese data fra en åpen fil. Programmet trenger ikke vite om filen ligger på en HDD, SSD eller en annen storage device. Hvis dataene ikke allerede finnes i RAM, må kernel derimot **sende en I/O-request til den fysiske lagringsenheten**.
-
-Problemet er at forskjellige storage devices bruker forskjellig hardware. De kan ha ulike kommandoer, kontrollregistere og måter å utføre dataoverføringer på. Hvis filesystemet måtte kjenne alle disse detaljene, måtte det implementeres forskjellig for hver type lagringsenhet.
-
-Operativsystemet løser dette ved å dele ansvaret mellom flere komponenter:
+Et filesystem finner hvilke blocks programmet trenger; block I/O-laget og device driveren sørger for at lagringsenheten utfører requesten. Eksemplet viser en read som ikke kan fullføres fra cache.
 
 ```text
 USER SPACE
@@ -42,12 +38,6 @@ HARDWARE      ▼
            SSD / HDD
 ```
 
-`File System` bestemmer **hvilke blocks som inneholder dataene**, mens `Device Driver` vet hvordan en bestemt type storage hardware skal styres. `Device Controller` er selve hardware-komponenten som tar imot kommandoene og utfører I/O-operasjonen.
-
-Dette skillet gjør at samme filesystem kan brukes med forskjellige storage devices. Kernel trenger bare en passende driver som tilbyr et felles interface.
-
-**Ikke alle `read()` går gjennom hele denne kjeden.** Hvis dataene allerede ligger i kernel sin file cache, kan lesingen fullføres uten fysisk I/O. Resten av kapitlet beskriver hva som skjer når en fysisk I/O-request faktisk er nødvendig.
-
 ---
 
 ## Device Drivers and the Block Device Interface {.semantic-numbered}
@@ -58,11 +48,7 @@ Dette skillet gjør at samme filesystem kan brukes med forskjellige storage devi
 [Device Driver]{.term} — Kode som **oversetter operativsystemets generelle I/O-requests til kommandoer som en bestemt type hardware forstår**.
 :::
 
-En HDD, SSD og USB-storage device kan ha forskjellige måter å ta imot kommandoer og rapportere status på. Device driveren håndterer disse forskjellene, slik at resten av kernel ikke trenger å kjenne de hardware-spesifikke detaljene.
-
-For storage devices brukes vanligvis et felles `Block Device Interface`. Gjennom dette kan filesystemet be om å lese eller skrive bestemte blocks, uavhengig av hvordan enheten er bygget.
-
-En block request trenger typisk følgende informasjon:
+Et felles block device interface lar filesystemet sende requests uavhengig av device-modell.
 
 | Informasjon | Hva betyr det? |
 |---|---|
@@ -70,8 +56,6 @@ En block request trenger typisk følgende informasjon:
 | **Block Address** | Hvilken logical block på storage device som skal brukes |
 | **Length** | Hvor mye data som skal overføres |
 | **Memory Buffer** | Hvor i RAM dataene skal hentes fra eller legges |
-
-Anta at filesystemet skal lese fire sammenhengende blocks. Det kan sende en request som ber om å lese blocks `120–123`. Driveren sørger deretter for at denne requesten blir sendt til den aktuelle storage controlleren.
 
 ```text
                  File System
@@ -89,9 +73,7 @@ Anta at filesystemet skal lese fire sammenhengende blocks. Det kan sende en requ
        HDD Controller    SSD Controller
 ```
 
-Her er en `block address` en logisk adresse på storage device, ikke en adresse i RAM eller en byte-offset i filen. Filesystemet og I/O-lagene håndterer oversettelsen mellom filens logiske posisjoner og enhetens block addresses.
-
-**Det felles interfacet skjuler hardware-forskjellene.** Et filesystem som arbeider gjennom dette interfacet, trenger ikke egen implementasjon for hver HDD- eller SSD-modell.
+Driveren kjenner controllerens kommandoer og registerformat; filesystemet trenger ikke kjenne dem.
 
 ### Device Drivers and Kernel Reliability
 
@@ -107,25 +89,11 @@ Dette er grunnen til at `driver reliability` er viktig. Noen operativsystemer br
 
 ### How Kernel Communicates With Hardware
 
-Når device driveren har fått en I/O-request, må den fortelle storage-enheten hva den skal gjøre. Til dette brukes en `Device Controller`.
-
-[Device Controller]{.term} — Hardware som **tar imot kommandoer fra CPU-en og styrer I/O-enheten**. En storage controller kan blant annet håndtere block addresses, dataoverføringer og status for pågående requests.
-
-Controlleren har egne `registers` som driveren kan lese og skrive. Disse er hardware-registere i controlleren, ikke vanlige CPU-registere.
-
-For eksempel kan controlleren ha registre for:
-
-- **Command:** Hvilken operasjon skal utføres?
-- **Address:** Hvilken block gjelder operasjonen?
-- **Status:** Er enheten klar, opptatt eller ferdig?
-
-CPU-en kjører driver-koden, men driveren må kunne sende kommandoene videre til controlleren. En vanlig mekanisme for dette er `Memory-Mapped I/O`.
+Controlleren tilbyr et grensesnitt med blant annet command registers, status registers og informasjon om buffers/requests. Driveren skriver kommandoer, leser status og håndterer completion. Moderne devices kan også bruke request queues i RAM.
 
 ### Memory-Mapped I/O (MMIO)
 
-`Memory-Mapped I/O (MMIO)` — En mekanisme der **device controllerens registre blir tilgjengelige gjennom bestemte fysiske memory addresses**.
-
-Når CPU-en leser eller skriver til disse adressene, går operasjonen til controlleren i stedet for vanlig RAM. Driveren kan dermed bruke vanlige memory-access instructions til å styre hardware.
+Med **Memory-Mapped I/O (MMIO)** er hardware-registere representert som adresser i physical address space. Loads og stores til disse adressene kommuniserer med controlleren i stedet for vanlig RAM.
 
 ```text
           Physical Address Space
@@ -140,19 +108,9 @@ Når CPU-en leser eller skriver til disse adressene, går operasjonen til contro
        └──────────────────────────┘
 ```
 
-Anta at driveren skal starte en disk read. Den kan skrive informasjon om den ønskede operasjonen til controllerens command registers. Controlleren mottar kommandoen og begynner å utføre den. Driveren kan senere lese et status register for å undersøke hvordan operasjonen går.
-
-Det viktige er at **CPU-en bruker memory addresses til å kommunisere med hardware, men disse adressene peker ikke til vanlig RAM**.
-
-MMIO brukes først og fremst til å kontrollere enheten. Når store datamengder skal overføres mellom storage og RAM, brukes vanligvis en annen mekanisme: `DMA`.
-
-**MMIO må ikke forveksles med `mmap()` av filer.** MMIO gir kernel tilgang til device registers, mens `mmap()` kan koble en fil til en del av processens virtual address space.
+Kernel mapper og kontrollerer tilgangen til disse områdene. MMIO er ikke det samme som `mmap()` av en vanlig fil; her gjelder adressene device registers, ofte med side effects.
 
 ### Port-Mapped I/O
-
-`Port-Mapped I/O` er en annen metode for å kommunisere med I/O-devices. Her bruker CPU-en et eget I/O-address space og egne instructions, i stedet for vanlige memory-access instructions.
-
-På x86 brukes for eksempel `in` og `out` til port-mapped I/O.
 
 | Egenskap | Memory-Mapped I/O | Port-Mapped I/O |
 |---|---|---|
@@ -160,7 +118,7 @@ På x86 brukes for eksempel `in` og `out` til port-mapped I/O.
 | **CPU Instructions** | Vanlige load/store-instructions | Egne I/O-instructions |
 | **Formål** | Lese og skrive device registers | Lese og skrive device registers |
 
-Begge metodene brukes til å kontrollere hardware. Forskjellen ligger hovedsakelig i **hvordan CPU-en adresserer og får tilgang til controllerens registre**.
+Port-mapped I/O bruker et separat I/O-address space og spesielle instructions, eksempelvis `in` og `out` på x86.
 
 ---
 
@@ -168,15 +126,11 @@ Begge metodene brukes til å kontrollere hardware. Forskjellen ligger hovedsakel
 
 ### Transferring Data Without CPU Copying Every Byte
 
-Når en storage device leser data, må disse dataene overføres til `RAM` før programmet kan bruke dem. En disk request kan gjelde flere kilobytes eller mer, og det ville vært ineffektivt hvis CPU-en måtte kopiere hvert eneste byte fra controlleren til RAM.
+**Direct Memory Access (DMA)** lar en controller overføre data mellom device og RAM uten at CPU-en kopierer hver byte.
 
-Derfor bruker mange I/O-devices `Direct Memory Access`.
-
-`Direct Memory Access (DMA)` — En mekanisme der **en I/O-device eller dens controller overfører data mellom enheten og RAM uten at CPU-en må kopiere hvert byte selv**.
-
-CPU-en må fortsatt sette opp operasjonen. Device driveren gir controlleren informasjon om hvilken operasjon som skal utføres, hvor mye data som skal overføres, og hvilken RAM-buffer som skal brukes.
-
-Når overføringen er startet, kan controlleren utføre selve dataoverføringen uten at CPU-en trenger å flytte dataene byte for byte.
+1. Driveren klargjør buffer og beskriver operasjon, adresse og lengde.
+2. Controlleren utfører overføringen: device → RAM ved read, RAM → device ved write.
+3. Driveren håndterer completion og eventuelle feil.
 
 ```text
 1. CPU runs Device Driver
@@ -198,17 +152,11 @@ Når overføringen er startet, kan controlleren utføre selve dataoverføringen 
 3. Device reports completion
 ```
 
-Ved en **read** overfører enheten data til RAM. Ved en **write** henter enheten data fra RAM og skriver dem til storage.
-
-Dette gjør at CPU-en kan utføre annet arbeid mens I/O-operasjonen pågår. For eksempel kan scheduler la en annen thread kjøre i stedet for at CPU-en bruker hele perioden på å vente.
-
-**DMA fjerner ikke behovet for CPU eller kernel.** Kernel må fortsatt forberede overføringen, sørge for at memory-bufferen kan brukes, og håndtere resultatet når enheten er ferdig. Det DMA reduserer, er CPU-arbeidet med selve dataoverføringen.
+CPU-en kan gjøre annet arbeid under overføringen, men må fortsatt sette den opp og håndtere resultatet.
 
 ### Why DMA Buffers Must Remain Available
 
-En DMA-controller må kunne bruke de riktige memory-sidene helt til overføringen er ferdig. Hvis kernel gjenbrukte en av disse sidene til en annen process midt under operasjonen, kunne controlleren ende opp med å lese eller skrive feil data.
-
-Kernel må derfor sørge for at memory-sidene som brukes til DMA, **ikke blir flyttet bort eller gjenbrukt mens overføringen pågår**. Dette kalles å `pinne memory pages`.
+En DMA-buffer må ikke flyttes bort eller gjenbrukes før overføringen er ferdig. Ellers kan controlleren skrive til eller lese feil minne. Kernel må holde de aktuelle pages tilgjengelige (*pinning*) og gi enheten en gyldig DMA-adresse.
 
 ```text
 DMA starts
@@ -226,77 +174,25 @@ DMA completes
 Pages can be unpinned
 ```
 
-Dette henger sammen med forskjellen mellom `virtual addresses` og `physical addresses`. Et program arbeider vanligvis med virtual addresses, mens en enkel DMA-controller må få en gyldig adresse til RAM-området den skal bruke.
-
-Kernel må derfor sørge for at controlleren får tilgang til riktig memory, og at disse sidene ikke blir gjenbrukt før operasjonen er fullført.
+En user-space virtual address er ikke nødvendigvis en adresse controlleren kan bruke direkte.
 
 ### IOMMU and Advanced DMA
 
-En `I/O Memory Management Unit (IOMMU)` kan oversette adresser som en device bruker, til physical addresses i RAM. Dette ligner på hvordan CPU-ens memory management oversetter virtual addresses, men IOMMU brukes for device accesses.
-
-IOMMU kan også begrense hvilke memory-områder en device får tilgang til. Dermed kan den bidra til å beskytte systemet mot at en feilaktig device eller driver skriver til områder den ikke skal bruke.
-
-Mer avanserte controllere kan i tillegg arbeide med **request queues i RAM**. Kernel legger flere I/O-requests i en kø, og controlleren henter og utfører dem. Dette reduserer behovet for at CPU-en skal konfigurere hver enkelt request gjennom separate registeroperasjoner.
-
-Hovedideen er fortsatt den samme: **CPU-en starter og organiserer I/O, mens controlleren gjør mest mulig av selve dataoverføringen**.
+En **I/O Memory Management Unit (IOMMU)** oversetter device-adresser til physical addresses og kan begrense hvilke RAM-områder en device får tilgang til. Det gir beskyttelse mot uønskede DMA-accesses. Controllere kan også hente requests fra køer i RAM, slik at CPU-en slipper å konfigurere hver enkelt request med separate registeroperasjoner.
 
 ---
 
 ## I/O Completion: Polling and Interrupts {.semantic-numbered}
 
-Når kernel har startet en I/O-request, må den få vite **når operasjonen er ferdig**. Først da kan den håndtere resultatet og eventuelt la en ventende thread fortsette.
-
-Det finnes to grunnleggende måter å oppdage I/O-completion på: `polling` og `interrupts`.
+Kernel må få vite når I/O er ferdig, slik at resultatet kan behandles og ventende threads vekkes. To hovedmekanismer er polling og interrupts.
 
 ### Polling
 
-`Polling` — CPU-en eller device driveren undersøker et status register gjentatte ganger for å sjekke om enheten er ferdig.
-
-```text
-Check Status
-     │
-     ▼
-Not Done
-     │
-     ▼
-Check Again
-     │
-     ▼
-Not Done
-     │
-     ▼
- ... Done
-```
-
-Polling er enkelt og kan være nyttig hvis en operasjon forventes å fullføres svært raskt. Men hvis enheten bruker lang tid, kan CPU-en ende opp med å lese status registeret mange ganger uten å gjøre nyttig arbeid.
-
-Dette kalles `busy waiting`. CPU-en bruker tid på å vente aktivt i stedet for å kjøre andre threads.
+Ved **polling** leser driveren status gjentatte ganger. Det kan være effektivt ved svært korte ventetider, men ved lang ventetid bruker busy waiting CPU-tid uten nyttig arbeid.
 
 ### Interrupts
 
-`Interrupt` — Et asynkront signal som gjør CPU-en oppmerksom på at en hendelse har skjedd, for eksempel at en storage device har fullført en I/O-request.
-
-I stedet for å spørre controlleren hele tiden, kan kernel starte en I/O-operasjon og la den kallende threaden vente. Scheduler kan da gi CPU-en til en annen thread.
-
-Når storage-enheten er ferdig, sender controlleren et interrupt. CPU-en går inn i kernel sin interrupt handler, som undersøker hendelsen og sørger for at I/O-completion blir håndtert.
-
-```text
-CPU / Kernel                        Storage Device
-     │                                     │
-     ├── Start I/O Request ───────────────►│
-     │                                     │
-     ├── Run another thread               │
-     │                                     │
-     │                           Device performs I/O
-     │                                     │
-     │◄──────────────────────── Interrupt ─┤
-     │                                     │
-     ├── Handle I/O completion             │
-     │                                     │
-     └── Wake waiting thread               │
-```
-
-Når kernel gjør en ventende thread `READY`, betyr det ikke at threaden kjører umiddelbart. Den blir tilgjengelig for scheduler, som senere kan gi den CPU-tid.
+Et **interrupt** er et asynkront hardware-varsel. Kernel kan blokkere en thread mens device arbeider og la en annen thread kjøre. Ved completion utføres en interrupt handler, og den ventende threaden kan bli READY.
 
 | Egenskap | Polling | Interrupts |
 |---|---|---|
@@ -305,37 +201,27 @@ Når kernel gjør en ventende thread `READY`, betyr det ikke at threaden kjører
 | **Fordel** | Enkelt, kan passe for korte ventetider | Effektivt når I/O tar tid |
 | **Ulempe** | Kan bruke unødvendig CPU-tid | Interrupts har egen overhead |
 
-Det er også viktig å skille mellom et `system call` og et `interrupt`. Et system call utløses av programmet når det ber kernel om en operasjon. Et device interrupt kommer fra hardware for å varsle om en hendelse som har skjedd senere.
-
-**System call starter forespørselen. Interrupt kan varsle at forespørselen er fullført.**
+READY er ikke det samme som RUNNING; scheduler velger når threaden fortsetter. System call utløses av programmet for å be om I/O, mens interrupt kommer fra hardware for å varsle om en hendelse.
 
 ---
 
 ## Putting It Together: A Simple Disk Read {.semantic-numbered}
 
-Vi kan nå følge hele hendelsesforløpet når et C-program leser data fra en fil og dataene ikke allerede finnes i RAM.
+Eksempel: buffered read fra en åpen fil der dataene ikke allerede ligger i RAM.
 
 ```c
 ssize_t n = read(fd, buffer, 4096);
 ```
 
-`fd` identifiserer den åpne filen, `buffer` er en adresse i processens memory, og `4096` angir hvor mange bytes programmet maksimalt ønsker å lese.
-
 ### What Happens During the Read?
 
-1. **System Call:** Threaden kaller `read()`. Kernel finner den åpne filen, kontrollerer current file offset og bestemmer hvilke data som skal leses.
-
-2. **File System:** Dataene finnes ikke i kernel sin cache. Filesystemet finner derfor hvilke storage blocks som inneholder dataene og oppretter en block I/O-request.
-
-3. **Device Driver:** Driveren mottar requesten og bruker controllerens interface til å konfigurere operasjonen. Den gjør også en RAM-buffer klar for DMA.
-
-4. **Thread Waits:** Siden dataene ennå ikke er tilgjengelige, kan kernel flytte den kallende threaden til en `WAITING`-state. Scheduler kan la en annen thread bruke CPU-en.
-
-5. **DMA Transfer:** Storage controlleren utfører requesten og overfører dataene fra enheten til kernel sin RAM-buffer gjennom DMA.
-
-6. **Interrupt:** Når overføringen er ferdig, kan controlleren sende et interrupt. Kernel håndterer completion og sørger for at de mottatte dataene kan kopieres til programmets buffer.
-
-7. **Return to Application:** Kernel gjør den ventende threaden `READY`. Når scheduler lar den kjøre igjen, returnerer `read()` med antallet bytes som faktisk ble lest, eller `-1` ved feil.
+1. `read()` finner open file description og current offset.
+2. Filesystemet finner de nødvendige storage blockene ved cache miss.
+3. Driveren setter opp request og en egnet DMA-buffer.
+4. Threaden kan settes til WAITING. Scheduler lar en annen thread bruke CPU-en.
+5. Controlleren overfører data til RAM gjennom DMA.
+6. Ved completion håndterer kernel interrupt og gjør de ventende dataene tilgjengelige. Threaden kan vekkes til READY.
+7. Når threaden kjører videre i kernel, kopieres de aktuelle bytene til application-bufferen (i vanlig buffered I/O), og `read()` returnerer antall bytes eller en feil.
 
 ```text
 Application              Kernel                    Device
@@ -359,27 +245,11 @@ Application              Kernel                    Device
      │    Buffer has data  │                         │
 ```
 
-I dette eksemplet overfører DMA dataene til en **kernel buffer i RAM**, og kernel kopierer deretter de aktuelle bytene til application-bufferen. Noen implementasjoner kan unngå enkelte kopier, men dette er den grunnleggende modellen for en vanlig buffered read.
-
-Legg merke til at flere komponenter har forskjellige oppgaver:
-
-| Komponent | Ansvar |
-|---|---|
-| **Application** | Ber om bytes fra en fil |
-| **File System** | Finner nødvendige storage blocks |
-| **Device Driver** | Konfigurerer den aktuelle hardware-en |
-| **CPU** | Kjører driver-kode og interrupt handler |
-| **Device Controller** | Utfører I/O-requesten |
-| **DMA** | Overfører data mellom device og RAM |
-| **Scheduler** | Lar andre threads kjøre mens I/O pågår |
-
-Dette forklarer hvorfor en thread kan vente på I/O uten at hele CPU-en må stå stille. **Threaden venter på dataene, mens CPU-en kan fortsette med annet arbeid.**
+DMA eliminerer ikke alle kopier; i denne modellen går dataene først til kernel-cachen. CPU-en kan gjøre annet arbeid mens threaden venter.
 
 ### What About `write()`?
 
-Ved en fysisk disk write brukes mye av den samme mekanismen i motsatt retning. Kernel oppretter en write request, driveren konfigurerer controlleren, og controlleren henter data fra RAM gjennom DMA før de skrives til storage.
-
-Når den fysiske operasjonen er fullført, varsler controlleren kernel gjennom interrupt eller en annen completion-mekanisme.
+Fysisk write bruker samme mekanisme med motsatt overføringsretning.
 
 ```text
 Physical Read:
@@ -392,14 +262,4 @@ Physical Write:
 RAM ─── DMA ───► SSD / HDD
 ```
 
-En vanlig `write()` trenger likevel ikke vente på at denne fysiske operasjonen blir fullført. Kernel kan ta imot dataene i sin cache og skrive dem til storage senere, slik vi så i forrige kapittel.
-
-Derfor må vi skille mellom **tre forskjellige hendelser**:
-
-- **File API completion:** `write()` har returnert til programmet.
-- **Physical I/O completion:** Storage controlleren har fullført den aktuelle hardware-requesten.
-- **Durability:** Endringene er lagret på en måte som skal overleve strømbrudd, forutsatt at storage-enheten fungerer korrekt.
-
-Dette er ikke nødvendigvis samme tidspunkt.
-
-**Hovedsammenhengen:** Filesystemet bestemmer hvilke data som trengs, device driveren styrer controlleren, DMA flytter data mellom hardware og RAM, og interrupts lar kernel oppdage når I/O er ferdig. Slik kan operativsystemet utføre storage I/O uten å bruke CPU-en på å kopiere hver eneste byte eller vente aktivt gjennom hele operasjonen.
+Skill mellom **file API completion** (`write()` har returnert), **physical I/O completion** (controlleren har fullført requesten) og **durability** (data skal overleve strømbrudd ved fungerende hardware). En buffered write kan returnere før den fysiske requesten har startet, og en device-cache kan også utsette varig lagring.

@@ -5,9 +5,7 @@ toc-depth: 3
 
 ## Why an SSD Works Differently from a HDD {.semantic-numbered}
 
-En `Solid-State Drive (SSD)` lagrer data i **non-volatile flash memory**, uten roterende plater eller bevegelige lesehoder. Dermed slipper en SSD `seek time` og `rotational latency`, noe som særlig forbedrer random reads. Men flash kan ikke overskrives på samme måte som RAM: data programmeres i små enheter og slettes i større enheter.
-
-Vanlige SSD-er bruker **NAND flash**, som gir høy lagringstetthet. `NOR flash` brukes blant annet til firmware, men har en annen organisering og er ikke hovedtypen i vanlige SSD-er. Flash cells holder på elektrisk ladning uten strøm. `SLC` lagrer én bit per cell, mens `MLC` og beslektede teknologier lagrer flere bits ved å skille mellom flere ladningsnivåer. Flere bits per cell gir høyere tetthet, men kan også gjøre det vanskeligere å opprettholde hastighet og endurance.
+En **Solid-State Drive (SSD)** bruker non-volatile flash memory uten mekanisk seek eller rotational latency. Vanlige SSD-er bruker NAND flash (NOR brukes blant annet til firmware). SLC lagrer én bit per cell; MLC og beslektede teknologier lagrer flere bits ved ulike ladningsnivåer. Høyere tetthet kan gå på bekostning av hastighet og endurance.
 
 ### Pages and Erase Blocks
 
@@ -15,7 +13,7 @@ Vanlige SSD-er bruker **NAND flash**, som gir høy lagringstetthet. `NOR flash` 
 `Page` — Den grunnleggende enheten NAND flash normalt leser og programmerer.
 :::
 
-`Erase Block` — En større samling pages som må **slettes samlet** før de kan programmeres på nytt.
+**Erase block:** En gruppe pages som må slettes samlet før ny programmering.
 
 ```text
 Erase block (illustrativt: 512 KiB)
@@ -31,9 +29,7 @@ Erase block (illustrativt: 512 KiB)
 | **Program/write** | Page | Programmerer en klargjort page |
 | **Erase** | Hele erase blocken | Gjør alle tilhørende pages klare for ny bruk |
 
-Disse enhetene er **interne NAND-strukturer**, ikke nødvendigvis like store som de logical blocks operativsystemet bruker. En vanlig liten update kan ikke bare overskrive en brukt physical page. Å slette en hel erase block for hver slik update ville vært kostbart: erase kan ta millisekunder, mens en page read eller write i den forenklede NAND-modellen kan ta titalls mikrosekunder. Dette er illustrerende størrelsesordener, ikke faste tall for moderne SSD-er.
-
-Hvorfor kan ikke controlleren bare overskrive den gamle pagen? NAND flash må først være i en **erased state** før den kan programmeres på vanlig måte. I en forenklet bitmodell stiller en erase alle bits til `1`, mens programmering kan endre de aktuelle bitene mot `0`. En brukt page kan derfor ikke endres fritt tilbake fra `0` til `1` uten en erase av hele blocken. **Det er dette som gjør en liten in-place update dyr**, ikke at SSD-en er treg til å finne adressen.
+I en forenklet NAND-bitmodell setter erase bits til `1`, mens programmering endrer dem mot `0`. En brukt page kan derfor ikke overskrives fritt: en erase av hele blocken kan være nødvendig. Erase kan ta millisekunder, mens page read/write i pensummodellen tar titalls mikrosekunder. Interne NAND-pages er ikke nødvendigvis like store som logical blocks eksponert til kernel.
 
 ---
 
@@ -117,31 +113,15 @@ Dette er ikke et generelt ytelsestall for SSD-er. Beregningen isolerer fordelen 
 
 ### TRIM / Discard
 
-Når filesystemet sletter en fil, markerer det de logiske blocks som ledige. SSD-en vet likevel ikke automatisk at dataene bak disse blockene ikke lenger trengs.
+Når filesystemet frigjør logical blocks, vet ikke SSD-en automatisk at innholdet ikke lenger trengs. **TRIM / discard** formidler denne informasjonen, slik at FTL kan unngå å kopiere unødvendige pages ved garbage collection.
 
-`TRIM` eller `discard` lar filesystemet informere SSD-en om hvilke logical blocks som ikke brukes lenger. Da kan controlleren unngå å kopiere disse dataene under fremtidig garbage collection.
-
-```text
-unlink() / free file blocks
-             │
-             ▼
-File system knows logical blocks are free
-             │ TRIM / discard
-             ▼
-SSD can treat corresponding data as unnecessary
-```
-
-TRIM betyr **ikke** at bytes nødvendigvis slettes fysisk med en gang. Det er heller ikke en garanti om sikker sletting.
+TRIM betyr ikke at innholdet slettes fysisk umiddelbart, og er ingen garanti om sikker sletting.
 
 ---
 
 ## Wear Leveling and Reliability {.semantic-numbered}
 
-Flash cells tåler bare et begrenset antall `Program/Erase (P/E) cycles`. Hvis den samme physical erase blocken brukes til alle writes, kan den slites ut lenge før resten av enheten.
-
-`Wear Leveling` — FTL fordeler writes og erase operations mellom forskjellige physical blocks. Den samme **logical address** kan derfor over tid peke til flere forskjellige physical pages. Dette forlenger levetiden ved å unngå at noen få områder blir utslitt raskere enn andre.
-
-SSD-en kan i tillegg bruke:
+Flash tåler et begrenset antall **program/erase cycles**. Wear leveling fordeler writes og erases mellom fysiske blocks, slik at enkelte blocks ikke blir utslitt langt tidligere enn andre. En logical address kan peke til ulike physical pages over tid.
 
 | Mekanisme | Formål |
 |---|---|
@@ -150,11 +130,7 @@ SSD-en kan i tillegg bruke:
 | **Spare blocks / overprovisioning** | Gi ekstra plass til remapping, GC og erstatning av defekte blocks |
 | **Read-disturb handling** | Håndtere feil som kan oppstå etter svært mange reads |
 
-`Overprovisioning` betyr at SSD-en har mer fysisk plass enn den eksponerer som vanlig logical storage. Dette gir FTL spillerom til å flytte data og utføre garbage collection selv når volumet begynner å fylles.
-
-Flash memory er non-volatile, men en SSD-controller kan fortsatt buffer writes i volatile RAM. **Power-loss protection** på noen enheter bruker ekstra energi til å fullføre nødvendige writes ved strømbrudd. Andre enheter har ikke en slik garanti. Derfor må vi fortsatt skille mellom en fullført vanlig `write()` og durable data.
-
-En gjentatt logical write sliter ikke nødvendigvis ut den samme fysiske pagen: FTL kan flytte mappingen til et nytt område. Hvis den likevel alltid gjenbrukte én erase block, ville akkurat denne blocken bli utslitt raskt. **Wear leveling fordeler derfor erase-belastningen mellom fysiske blocks**, mens spare blocks og ECC hjelper controlleren å håndtere områder som blir upålitelige.
+Overprovisioning gir FTL mer fysisk plass enn volumets synlige kapasitet og dermed spillerom ved remapping og garbage collection. Controllerens write-cache kan fortsatt ligge i volatile RAM. Power-loss protection kan bruke lagret energi til å fullføre nødvendige writes, men finnes ikke på alle SSD-er.
 
 ---
 

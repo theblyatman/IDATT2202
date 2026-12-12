@@ -6,42 +6,19 @@ toc-depth: 3
 
 ## Why Do Computers Need Persistent Storage? {.semantic-numbered}
 
-Når et program kjører, ligger instructions og data det arbeider med, vanligvis i `RAM`. CPU-en kan bruke disse dataene mens programmet kjører, men vanlig RAM trenger strøm for å beholde innholdet. Et dokument, et bilde eller en database må derimot kunne finnes igjen når programmet avsluttes, eller når maskinen startes på nytt. Derfor trenger datamaskinen **persistent storage** i tillegg til vanlig memory.
-
 ::: {.callout-note .semantic-definition title="Definisjon"}
-`Volatile Memory` — Minne som mister innholdet når strømmen forsvinner. Vanlig DRAM og CPU-caches er volatile.
+**Volatile memory** mister innholdet uten strøm (RAM og CPU-cache). **Persistent storage** (*non-volatile storage*) kan beholde data uten strøm, for eksempel HDD og SSD.
 :::
 
-`Persistent Storage` (`Non-Volatile Storage`) — Lagring som kan beholde data uten strøm. HDD og SSD er vanlige eksempler. Data kan dermed brukes igjen etter at programmet som opprettet dem, har avsluttet.
+RAM er arbeidsområdet under kjøring. Når en process avsluttes, forsvinner dens address space. En verdi som `int score = 100;` må skrives til en fil eller annen persistent ressurs dersom den skal bevares til neste kjøring. Operativsystemet og programmer lagres også persistent og hentes inn i address space ved behov.
 
-Se for deg et C-program med denne variabelen:
-
-```c
-int score = 100;
-```
-
-Verdien hører til programmets memory-state. Når processen avsluttes, forsvinner dens `address space`, og programmet kan ikke bare hente `score` tilbake ved neste kjøring. Skal verdien bevares, må programmet **skrive den til en persistent ressurs**, for eksempel en fil, og senere lese den inn igjen. At data ligger i RAM mens programmet kjører, betyr altså ikke at data blir lagret automatisk.
-
-```text
-                       C Program
-                           │
-                 ┌─────────┴─────────┐
-                 ▼                   ▼
-           RAM (volatile)       SSD / HDD (persistent)
-           Working data         Saved data
-           Stack / heap         Files / programs
-           Lost on power-off    Retained on power-off
-```
-
-Persistent storage brukes også til selve operativsystemet og executable programs. Når et program skal starte, gjør kernel programkoden og nødvendige data tilgjengelige i processens `address space`, blant annet ved å hente dem fra lagring ved behov. **RAM er arbeidsområdet under kjøring; persistent storage bevarer data mellom kjøringer.**
-
-Det er likevel et viktig skille mellom *persistent* og *ufarlig for alle feil*. At en SSD kan beholde data uten strøm, betyr ikke at en lagret block aldri kan bli skadet, eller at en oppdatering som nettopp ble startet, allerede er ferdig. Et storage system må derfor håndtere både muligheten for hardware-feil og at en maskin kan krasje midt under en operasjon.
+Persistent betyr ikke at alle oppdateringer overlever et krasj. En pågående write kan være ufullstendig, og selve lagringsenheten kan feile.
 
 ---
 
 ## Storage in the Memory Hierarchy {.semantic-numbered}
 
-Datamaskinen trenger rask tilgang til data som brukes akkurat nå, men også stor kapasitet til data som skal beholdes lenge. Ingen vanlig lagringsteknologi gir samtidig minimal latency, svært stor kapasitet og lav pris per byte. Derfor bruker systemet flere nivåer med forskjellige egenskaper.
+Memory hierarchy kombinerer rask tilgang med stor kapasitet og lavere pris per byte. Oppover i hierarkiet blir nivåene typisk raskere og mindre.
 
 ```text
                    CPU Registers
@@ -62,30 +39,21 @@ Datamaskinen trenger rask tilgang til data som brukes akkurat nå, men også sto
            Nedover: tregere, større, billigere per byte
 ```
 
-Dette er en oversikt over nivåene, **ikke en kjede som alle memory accesses må gå gjennom**. Når CPU-en utfører en vanlig load-instruction, forsøker den å hente data gjennom memory-systemet, vanligvis fra cache eller RAM. Den sender ikke automatisk en disk request for hver load. Tilgang til data på SSD/HDD krever derimot storage I/O, for eksempel ved en file read eller når kernel må hente en ikke-tilgjengelig file-backed memory page.
-
-| Nivå | Hva brukes det til? | Beholder data uten strøm? |
-|---|---|---|
-| **CPU registers** | Verdier CPU-en arbeider direkte med | Nei |
-| **CPU cache** | Kopier av ofte brukte instructions og data | Nei |
-| **RAM (DRAM)** | Kjørende programmers data og kernel-state | Nei |
-| **SSD / HDD** | Filer, programmer og andre data som skal bevares | Ja |
+Dette er ikke en kjede som alle loads må passere. CPU-en bruker cache og RAM; tilgang til data som bare finnes på disk, krever storage I/O, for eksempel ved file read eller page fault.
 
 ### Latency, Throughput and Capacity
 
-`Latency` — Tiden fra en I/O-request starter, til den kan levere resultatet. Lav latency er viktig når et program må vente på én bestemt lesing før det kan fortsette.
+| Begrep | Betydning |
+|---|---|
+| **Latency** | Tiden én I/O-request bruker på å fullføres. |
+| **Throughput** | Overført datamengde per sekund eller antall I/O-operasjoner per sekund (IOPS). |
+| **Capacity** | Mengden data enheten kan lagre. |
 
-[Throughput]{.term} — Hvor mye data en storage device kan overføre per tidsenhet, eller hvor mange I/O-operasjoner den kan fullføre per sekund. Høy throughput er viktig når store datamengder skal behandles.
-
-`Capacity` — Hvor stor datamengde som kan lagres. Stor kapasitet er særlig viktig fordi programmer, bilder, videoer og databaser ofte må beholdes over tid.
-
-En enhet kan ha høy throughput ved store, sammenhengende overføringer og likevel bruke relativt lang tid på én liten random read. **Latency og throughput må derfor vurderes hver for seg.**
+En enhet kan ha høy throughput ved store overføringer, men relativt høy latency for en enkelt random read.
 
 ### Why Persistent Storage Is Much Slower Than RAM
 
-RAM er bygget for at CPU-en skal kunne hente data fra memory locations raskt. En HDD må derimot flytte et read/write head til riktig område og vente på at platen roterer til dataene kommer under hodet. En SSD slipper disse mekaniske bevegelsene, men må fortsatt håndtere requests gjennom en controller og flash memory.
-
-Et illustrerende størrelseseksempel:
+HDD har mekanisk seek og rotational delay. SSD slipper dette, men bruker fortsatt en controller og flash memory. Eksempel på størrelsesordener:
 
 ```text
 DRAM access:          100 nanoseconds
@@ -94,21 +62,13 @@ Random HDD access:     10 milliseconds
 10 ms / 100 ns = 100 000
 ```
 
-I dette eksemplet tar én random HDD access omtrent **100 000 ganger så lang tid** som én DRAM access. Dette er størrelsesordener, ikke faste ytelsestall for alle maskiner. Forskjellen forklarer hvorfor det ville vært svært ineffektivt å hente hver liten datamengde direkte fra disk hver gang programmet trenger den.
-
-Kernel kan derfor bruke deler av RAM som **cache for fildata**. Etter at data er hentet fra storage, kan en senere lesing få dem fra RAM hvis de fortsatt finnes der. Dermed reduseres antallet fysiske I/O-operasjoner. Den mer detaljerte mekanismen med cache hits, dirty data og write-back hører til filesystemets caching-lag.
+Forskjellen forklarer hvorfor kernel cacher fildata i RAM. En senere lesing kan unngå fysisk I/O dersom dataene fortsatt finnes i cachen.
 
 ---
 
 ## Physical Storage and Block Access {.semantic-numbered}
 
 ### HDD and SSD
-
-De to vanlige typene persistent storage i denne modulen er `Hard Disk Drive (HDD)` og `Solid-State Drive (SSD)`. Begge kan bevare data uten strøm, men de gjør det med forskjellig hardware. Dette påvirker hvor lang tid det tar å hente eller oppdatere data.
-
-`HDD` lagrer bits magnetisk på roterende plater. Fordi hodet må finne riktig område før data kan overføres, er mange små, spredte accesses ofte betydelig tregere enn å lese sammenhengende data.
-
-`SSD` lagrer bits elektronisk i flash memory og har ingen bevegelige deler. Dermed har den ikke mekanisk seek time eller rotational delay. Flash har likevel egne begrensninger for skriving og sletting, slik at SSD-er heller ikke kan behandle alle typer I/O helt likt.
 
 | Egenskap | HDD | SSD |
 |---|---|---|
@@ -118,15 +78,11 @@ De to vanlige typene persistent storage i denne modulen er `Hard Disk Drive (HDD
 | **Sequential access** | Ofte mye raskere enn random access | Også effektivt ved store overføringer |
 | **Sentrale begrensninger** | Mekanisk tilgangstid | Flash write/erase og slitasje |
 
-Hovedpoenget er ikke å memorere hastighetstall for en bestemt HDD eller SSD, men å forstå **hvorfor de har forskjellige performance-egenskaper**. De fysiske detaljene behandles samlet i kapitlene om magnetic disks og flash storage.
+**Hard Disk Drive (HDD)** og **Solid-State Drive (SSD)** har ulike fysiske begrensninger. HDD må posisjonere et hode, mens SSD må håndtere NAND flash sine write/erase-regler. Dette påvirker random access og valg av allocation policy.
 
 ### Storage Devices Are Block-Oriented
 
-Et program kan arbeide med enkeltbytes i memory, men en vanlig HDD eller SSD tilbyr lagringsoperasjoner i større enheter. Enheten eksponerer **logical blocks** (ofte kalt sectors), som adresseres med block numbers i stedet for memory addresses. Vanlige logiske sektorstørrelser er for eksempel 512 og 4096 bytes.
-
-`Block-Level Access` — Lagringsenheten leser og skriver data i adresserbare enheter med flere bytes, ikke som vanlige individuelle byte- eller word-accesses i RAM.
-
-Et filesystem kan i tillegg bruke egne `filesystem blocks`, for eksempel på 4 KiB. **Device sectors og filesystem blocks er ikke nødvendigvis like store.** Dette skillet er viktig fordi programmet kan be om noen få bytes, mens kernel må håndtere de større enhetene som storage device faktisk tilbyr.
+**Block-level access:** HDD og SSD eksponerer adresserbare logical blocks (sectors), ofte 512 eller 4096 bytes. Filesystemet kan gruppere flere sectors til en filesystem block, eksempelvis 4 KiB.
 
 ```text
 Application:  "Read 8 bytes from a file"
@@ -141,17 +97,14 @@ Storage I/O:  Fetch the required block(s), if not cached
 Application:  Receives the requested 8 bytes
 ```
 
-Programmet trenger dermed ikke kjenne enhetens block numbers. Filesystemet kan oversette mellom filens logiske innhold og lagringsenhetens blokker. Hvordan denne oversettelsen utføres i forskjellige filesystems, er tema når vi går videre til file-system implementation.
+Programmet kan be om enkeltbytes selv om lagringsenheten arbeider med blocks. Filesystemet finner de nødvendige blockene og kernel leverer de aktuelle bytene.
 
 ### Random vs. Sequential Access
 
-`Random Access` — Requests gjelder data på forskjellige steder, uten at plasseringene nødvendigvis følger hverandre. På en HDD kan dette gi gjentatte seeks og venting på rotasjon.
+- **Random access:** Requests til spredte plasseringer. På HDD kan gjentatte seeks og rotational delays dominere tiden.
+- **Sequential access:** Requests i rekkefølge. Sammenhengende fysisk plassering lar HDD overføre flere blocks med mindre posisjoneringsarbeid.
 
-`Sequential Access` — Requests gjelder data i rekkefølge. Hvis dataene også ligger sammenhengende på storage, kan enheten ofte overføre flere blocks med mindre ekstraarbeid mellom dem.
-
-Tenk på forskjellen mellom å lese én stor videofil fra start til slutt og å hente tusen små filbiter fra spredte steder. Begge kan overføre like mange bytes, men på en HDD kan den andre workloaden bruke mye mer tid på å **finne** dataene enn på selve overføringen. På SSD blir forskjellen vanligvis mindre fordi den ikke har mekaniske bevegelser, men mange små requests kan fortsatt gi ekstra overhead.
-
-Dette er grunnen til at storage systems forsøker å plassere data som brukes sammen, nær hverandre, og unngå unødvendige fysiske accesses.
+SSD har mindre forskjell mellom random og sequential access, men små requests kan fortsatt gi overhead. Filesystems forsøker derfor å plassere data som brukes sammen, nær hverandre.
 
 ---
 

@@ -6,9 +6,7 @@ toc-depth: 3
 
 ## File Allocation Table (FAT) {.semantic-numbered}
 
-`File Allocation Table (FAT)` er et filesystem som bruker en **linked list** til å holde oversikt over hvilke storage blocks som tilhører en fil. I stedet for at filens metadata inneholder en pointer til hver data block, bruker FAT en felles tabell med én entry for hver block på volumet.
-
-Hovedideen er enkel: En directory entry forteller hvor filen starter, og FAT-tabellen forteller hvor neste block i filen ligger. Ved å følge disse referansene kan filesystemet finne hele filinnholdet, selv om data blocks ligger spredt på storage.
+**File Allocation Table (FAT)** bruker en felles tabell til å representere filenes block chains. Directory entryen lagrer første block; hvert FAT-element forteller hvilken block som kommer neste. En fil kan dermed bestå av blocks som ikke ligger sammenhengende.
 
 ```text
 Directory Entry
@@ -31,7 +29,7 @@ Directory Entry
      END
 ```
 
-FAT er en relativt enkel filesystem-implementasjon og har vært mye brukt på blant annet USB-drives og minnekort. Den viktigste fordelen er at strukturen er lett å implementere og støttes av mange operativsystemer. Ulempene blir særlig tydelige ved `random access`, store filer og fragmentation.
+I FAT er allocation unit normalt en cluster. Vi bruker block i pensummodellen.
 
 ### How the FAT Table Works
 
@@ -39,17 +37,11 @@ FAT er en relativt enkel filesystem-implementasjon og har vært mye brukt på bl
 `FAT Array` — En tabell som har **én entry for hver adresserbare data block** i filesystemet. En FAT entry forteller enten hvilken block som kommer neste i en fil, at blocken er ledig, eller at filens block chain slutter her.
 :::
 
-I en forenklet modell har FAT entries tre mulige verdier:
-
 | FAT Entry | Betydning |
 |---|---|
 | `0` | Blocken er ledig |
 | `Next Block Number` | Blocken er i bruk, og verdien peker til neste block i filen |
 | `END` | Dette er filens siste block |
-
-FAT har også egne reserverte verdier, blant annet for ugyldige eller defekte blocks. Vi bruker `END` som en lesbar forkortelse for en spesiell end-of-chain-verdi.
-
-Anta at en fil består av fire blocks, som fysisk ligger på adressene `3`, `4`, `7` og `8`.
 
 ```text
 FAT Array
@@ -64,22 +56,7 @@ Index       Value
   8          END
 ```
 
-Når filesystemet skal finne dataene til filen, starter det på block `3`. Deretter leser det `FAT[3] = 4`, som forteller at neste block er `4`. Videre viser `FAT[4] = 7`, og `FAT[7] = 8`, før `FAT[8] = END` markerer slutten på filen.
-
-```text
-File's Logical Blocks:
-
-Block 0     Block 1     Block 2     Block 3
-   │           │           │           │
-   ▼           ▼           ▼           ▼
-Storage 3   Storage 4   Storage 7   Storage 8
-
-FAT Chain: 3 → 4 → 7 → 8 → END
-```
-
-**Det er viktig å skille FAT entry fra data block.** `FAT[3]` inneholder ikke selve filinnholdet og ligger heller ikke inne i data block 3. Den er en entry i FAT-tabellen som forteller hvor filesystemet skal finne neste block. Selve dataene ligger i storage block 3.
-
-FAT-tabellen fungerer dermed som filenes felles `index structure`. Ved å følge entries i riktig rekkefølge kan filesystemet oversette en logisk fil til en sekvens av storage blocks.
+I eksemplet gir `FAT[3] = 4`, `FAT[4] = 7` og `FAT[7] = 8` en chain på fire blocks. `FAT[8] = END` avslutter filen. Blocks 5 og 6 er ledige. I en reell FAT finnes også reserverte verdier og bad-cluster-markeringer.
 
 ---
 
@@ -108,10 +85,6 @@ Den konkrete disk layouten varierer mellom FAT12, FAT16 og FAT32. De har også r
 
 ### Directories and File Metadata
 
-I FAT lagres mye av filens metadata direkte i dens `directory entry`. Dette er forskjellig fra FFS, der en directory entry vanligvis refererer til en separat inode som holder metadata og block pointers.
-
-En FAT directory entry inneholder blant annet informasjon om:
-
 | Information | Hva brukes det til? |
 |---|---|
 | **Filename** | Navnet som brukes for å finne filen |
@@ -120,17 +93,7 @@ En FAT directory entry inneholder blant annet informasjon om:
 | **Attributes** | For eksempel read-only, hidden og directory |
 | **Timestamps** | Informasjon om opprettelse og endringer |
 
-Anta at directory-en `/photos` inneholder følgende fil:
-
-```text
-Directory Entry
-
-Filename:      holiday.jpg
-Start Block:   9
-File Size:     20480 bytes
-```
-
-Med en block size på 4096 bytes består filen av fem data blocks. Directory entryen forteller bare hvor den første blocken ligger, mens FAT-tabellen brukes til å finne resten.
+Med start block 9 og size 20480 bytes kan en fil på fem 4 KiB blocks være organisert slik:
 
 ```text
 "holiday.jpg"
@@ -147,11 +110,7 @@ Size = 20480
 9 → 10 → 11 → 3 → 18 → END
 ```
 
-Selve filnavnet brukes altså for å finne directory entryen. Deretter bruker filesystemet start block og FAT-tabellen for å finne filens data.
-
-**FAT lagrer normalt ikke en separat inode med alle filens block pointers.** Directory entryen holder den viktigste filinformasjonen, mens block chain er representert gjennom FAT-tabellen.
-
-En tom fil kan ha størrelse `0` uten å ha fått allokert en data block. Når programmet senere skriver data til filen, kan filesystemet finne en ledig block og oppdatere directory entryen med filens start block.
+Metadata om filen ligger hovedsakelig i directory entryen, ikke i en separat Unix-inode. FAT beskriver rekkefølgen, mens størrelsen angir hvor mange bytes i siste block som tilhører filen.
 
 ### Directories Are Also Stored as Data
 
@@ -164,8 +123,6 @@ Dette gjør at FAT kan bruke den samme enkle block-chain-mekanismen til å admin
 ---
 
 ## Following a FAT Chain {.semantic-numbered}
-
-Vi kan bruke samme eksempel som i forelesningen, der én fil starter på block `9` og består av fem blocks, mens en annen starter på block `12` og består av to blocks.
 
 ```text
 File A:
@@ -180,8 +137,6 @@ Start Block = 12
 12 → 16 → END
 ```
 
-De relevante entries i FAT-tabellen blir:
-
 | FAT Index | Value | Betydning |
 |---|---|---|
 | `3` | `18` | Etter block 3 kommer block 18 |
@@ -192,8 +147,6 @@ De relevante entries i FAT-tabellen blir:
 | `16` | `END` | Siste block i File B |
 | `18` | `END` | Siste block i File A |
 
-Filenes logiske og fysiske block-rekkefølge er altså forskjellig:
-
 ```text
 File A
 
@@ -203,11 +156,7 @@ Logical Block:     0     1     2     3     4
 Storage Block:     9    10    11     3    18
 ```
 
-Filesystemet vet hvilken block som kommer neste fordi hver FAT entry inneholder neste block number. De fysiske block-numrene trenger ikke være sortert eller sammenhengende.
-
-**En FAT chain beskriver rekkefølgen på blocks i filen, ikke rekkefølgen på blocks på lagringsenheten.**
-
-Dette er en styrke ved FAT fordi filen kan utvides med en hvilken som helst ledig block. Samtidig skaper det et problem: Hvis filesystemet vil finne en block langt ute i filen, må det normalt følge kjeden fra starten.
+Start block kommer fra directory entry. For å finne logical block 3 i File A følger vi tre links: 9 → 10 → 11 → 3. Følg chain til END for å finne alle data blocks. Block number er en indeks i FAT, ikke logical block number innenfor filen.
 
 ---
 
@@ -215,9 +164,7 @@ Dette er en styrke ved FAT fordi filen kan utvides med en hvilken som helst ledi
 
 ### Sequential Access
 
-Ved `sequential access` leser programmet filens data i rekkefølge. FAT passer relativt godt til dette fordi filesystemet kan følge block chain videre fra den nåværende posisjonen.
-
-Anta at programmet skal lese hele File A:
+Ved sequential access kan filesystemet huske nåværende storage block og bruke dens FAT entry til å finne neste. Det trenger derfor ikke følge hele chain fra start for hver read.
 
 ```text
 Start Block = 9
@@ -240,15 +187,11 @@ Read Block 11
      ...
 ```
 
-Når filesystemet allerede vet hvilken block det leser, trenger det bare å følge neste FAT entry for å finne neste del av filen. Det trenger ikke starte fra første block for hver sequential read dersom det beholder den nåværende posisjonen.
-
-**Sequential access krever derfor ikke at hele FAT chain gjennomgås fra starten for hver block.** Det er likevel en fordel om data blocks ligger fysisk nær hverandre, fordi det kan redusere storage-I/O-kostnaden.
+Hvis dataene ligger sammenhengende, blir fysisk I/O også mer effektiv på HDD.
 
 ### Random Access
 
-`Random Access` betyr at et program ønsker å lese eller skrive en bestemt logical file block uten nødvendigvis å ha lest de foregående blocks først.
-
-Anta at programmet ønsker **logical block 4** i File A. Directory entryen inneholder bare start block `9`. For å finne logical block 4 må filesystemet derfor følge FAT chain:
+For en vilkårlig logical block `n` må en grunnleggende FAT-implementasjon følge `n` links fra start block. For eksempel krever logical block 4 fire oppslag før vi når storage block 18 i File A.
 
 ```text
 Logical Block 0: Storage 9
@@ -266,44 +209,17 @@ Logical Block 3: Storage 3
 Logical Block 4: Storage 18
 ```
 
-Filesystemet må følge fire FAT-links for å komme fra logical block 0 til logical block 4.
-
-For å finne logical block `n` i en FAT chain må filesystemet i den grunnleggende modellen følge `n` links fra start block. Oppslagskostnaden vokser dermed lineært med avstanden fra filens begynnelse.
-
 $$
 T_{\text{lookup}} = O(n)
 $$
 
-Dette er hovedproblemet med FAT ved random access. En stor fil kan inneholde svært mange blocks, og et oppslag langt ute i filen kan kreve at filesystemet følger en lang kjede.
+Cachen eller en separat index kan redusere faktisk lookup-arbeid, men linked-list-designet gir ikke direkte tilgang til arbitrary logical blocks.
 
 ### Does Every FAT Lookup Require Disk I/O?
 
-FAT-tabellen ligger persistent på storage, men operativsystemet kan beholde den i RAM for å forbedre performance.
+FAT lagres persistent på volumet, men hele eller deler av tabellen kan caches i RAM. Da er chain traversal først og fremst memory lookups, ikke disk reads per link.
 
-Hvis FAT-tabellen er cached, kan kernel følge entries gjennom memory accesses:
-
-```text
-FAT Cached in RAM
-
-Start Block 9
-     │
-     ▼
-FAT[9] → FAT[10] → FAT[11] → FAT[3]
-     │
-     ▼
-Storage Block 18
-     │
-     ▼
-Read requested data
-```
-
-I dette tilfellet trenger ikke hver FAT-link en separat fysisk disk read. Oppslagene kan utføres i RAM, og deretter kan kernel hente den aktuelle data blocken dersom den ikke allerede er cached.
-
-Hvis FAT-tabellen derimot ikke finnes i RAM, kan filesystemet måtte hente relevante deler av tabellen fra storage. Da kan chain traversal bli betydelig dyrere.
-
-**Det er viktig å skille mellom antall FAT lookups og antall fysiske disk accesses.** Random access krever fortsatt mange logiske oppslag, selv om caching kan gjøre hvert oppslag mye raskere.
-
-Å cache FAT-tabellen bruker også RAM. Siden tabellen har en entry for hver block på volumet, vokser størrelsen på tabellen med antallet storage blocks.
+Hvis ønskede FAT entries mangler i cache, kan oppslag derimot kreve ekstra I/O. Data blocks må fortsatt leses dersom de ikke er cached. FAT-tabellens størrelse øker med antallet clusters på volumet, så full caching koster RAM.
 
 ---
 
@@ -313,9 +229,7 @@ FAT bruker den samme tabellen til å finne file data og administrere ledig plass
 
 ### Creating a New File
 
-Når et program oppretter en fil, må filesystemet opprette en directory entry med filnavn og metadata. En helt tom fil trenger ikke nødvendigvis en data block.
-
-Når programmet skriver data til filen for første gang, finner filesystemet en ledig block og registrerer den som filens start block.
+Ved opprettelse av en tom fil opprettes en directory entry; data blocks trengs først når filen får innhold. Første write finner en ledig block, markerer den med END og oppdaterer start block og size.
 
 ```text
 Create "data.txt"
@@ -337,19 +251,9 @@ Directory Entry:
 Start Block = 3
 ```
 
-Etter dette består filen av én data block:
-
-```text
-data.txt → Block 3 → END
-```
-
-Hvis programmet skriver mindre enn én hel filesystem block, må filens metadata fortsatt angi den faktiske størrelsen i bytes. Blocken kan være større enn innholdet programmet har skrevet.
-
 ### Appending to a File
 
-Når et program legger mer data til slutten av filen, kan filesystemet måtte allokere en ny data block.
-
-Anta at filen allerede bruker block `3`, og at block `4` er ledig. Filesystemet kan allokere block `4` og endre den gamle end-of-chain-entryen.
+For å utvide en fil som trenger en ny block, finner FAT siste block og en ledig block. Den gamle END-markeringen erstattes med en pointer til den nye blocken; den nye markeres END.
 
 ```text
 Before Append:
@@ -367,32 +271,11 @@ FAT[4] = END
 File: 3 → 4 → END
 ```
 
-Filesystemet må også oppdatere filens størrelse i directory entryen, slik at den samsvarer med den logiske mengden data programmet har lagret.
-
-Dette er en av grunnene til at FAT er relativt enkel å implementere. Når filesystemet kjenner filens siste block og har funnet en ledig block, trenger det bare å oppdatere noen få FAT entries.
-
-Det finnes likevel en kostnad: Hvis filesystemet **ikke allerede kjenner siste block**, må det følge FAT chain til `END` før det kan legge til en ny block. En lang chain kan derfor gjøre append dyrere, selv om selve koblingen av en ny block er enkel.
+Filstørrelsen oppdateres også. Dersom siste block allerede er kjent, er endring av selve chain enkel; ellers kan det være nødvendig med traversal.
 
 ### Deleting a File
 
-Når en fil slettes, må filesystemet frigjøre blocks som tilhører filen. FAT gjør dette ved å følge filens block chain og markere hver FAT entry som ledig.
-
-Anta at filen bruker:
-
-```text
-3 → 4 → 7 → 8 → END
-```
-
-Filesystemet følger først kjeden for å finne alle blocks som tilhører filen:
-
-```text
-FAT[3] = 4
-FAT[4] = 7
-FAT[7] = 8
-FAT[8] = END
-```
-
-Deretter kan det markere dem som ledige:
+For å slette en fil må FAT finne alle blocks i chain før de markeres som ledige. For `3 → 4 → 7 → 8 → END`:
 
 ```text
 After Deletion:
@@ -403,11 +286,7 @@ FAT[7] = 0
 FAT[8] = 0
 ```
 
-Directory entryen fjernes eller markeres som slettet, og blocks kan senere allokeres til andre filer.
-
-**Sletting krever ikke at dataene fysisk overskrives med nuller.** Det er tilstrekkelig å fjerne filens directory entry og gjøre de tidligere allokerte blocks tilgjengelige for gjenbruk.
-
-Siden filens blocks finnes gjennom en chain, må filesystemet normalt følge kjeden for å frigjøre alle blocks. Arbeidet øker derfor med antallet blocks filen består av.
+Directory entry fjernes også. Hver next-pointer må leses før den overskrives. Å markere blocks som ledige sletter ikke nødvendigvis det fysiske innholdet umiddelbart.
 
 ---
 
@@ -415,12 +294,7 @@ Siden filens blocks finnes gjennom en chain, må filesystemet normalt følge kje
 
 ### FAT as a Free-Space Map
 
-FAT-tabellen har to oppgaver:
-
-1. Den fungerer som **index structure** ved å koble blocks som tilhører samme fil.
-2. Den fungerer som **free-space map** ved å markere hvilke blocks som er ledige.
-
-I FAT representerer verdien `0` normalt en ledig data block.
+En FAT-entry med verdien 0 markerer en ledig cluster. Samme tabell brukes dermed både som file index og free-space map.
 
 ```text
 FAT Array
@@ -431,21 +305,11 @@ Value:     4   E   0   0   8   E
                  Free Blocks
 ```
 
-Når filesystemet skal utvide en fil, kan det søke gjennom FAT-tabellen etter en entry med verdien `0`. Når en block er valgt, oppdateres entryen slik at den inngår i den riktige filens chain.
-
-Til forskjell fra FFS trenger FAT derfor ikke en separat bitmap for å holde oversikt over ledige data blocks. Denne informasjonen ligger allerede i FAT array.
+Ingen separat free-space bitmap er nødvendig i FAT-modellen.
 
 ### Allocation Policies
 
-Når FAT-tabellen viser hvilke blocks som er ledige, må filesystemet bestemme hvilken block som skal brukes.
-
-En enkel policy er `First Fit`, der filesystemet søker etter den første ledige blocken i et bestemt søkeområde. En annen er `Next Fit`, der søket fortsetter fra stedet forrige allokering sluttet.
-
-`Next Fit` — En allocation policy som **søker etter neste ledige block fra den siste allokeringsposisjonen**, i stedet for å begynne søket på nytt fra starten hver gang.
-
-Slike policies er enkle å implementere og kan finne ledige blocks uten kompliserte datastrukturer. Men de tar ikke nødvendigvis hensyn til hvor filens eksisterende blocks ligger.
-
-Anta at en fil bruker block `3` og `4`, men blocks `5` og `6` allerede tilhører en annen fil. Når den første filen skal utvides, kan filesystemet måtte fortsette på block `7`.
+**First fit** velger første passende ledige område eller neste ledige block. Simulatorens enkle FAT-policy bruker ledige blocks i rekkefølge, selv om de ligger spredt. **Next fit** fortsetter søket fra forrige allokeringsposisjon i stedet for å starte på nytt. En reell implementasjon kan også forsøke å allokere sammenhengende plass.
 
 ```text
 Storage:
@@ -456,32 +320,15 @@ Storage:
 File A: 3 → 4 → 7 → 8 → END
 ```
 
-Filen er fortsatt logisk sammenhengende, fordi FAT chain beskriver riktig rekkefølge. Men dataene er ikke fysisk sammenhengende på storage.
+Directory entryen og FAT chain beskriver filens logiske rekkefølge uavhengig av plasseringen.
 
 ### File Fragmentation
 
-[Fragmentation]{.term} — At blocks som tilhører samme fil, ligger fordelt på flere adskilte områder på lagringsenheten.
-
-FAT kan lett bli fragmented fordi nye blocks kan allokeres der det tilfeldigvis finnes ledig plass. Etter hvert som filer opprettes, utvides og slettes, kan ledige blocks bli fordelt mellom eksisterende filer.
-
-```text
-Contiguous File:
-
-[ A ][ A ][ A ][ A ][ _ ][ _ ]
-
-
-Fragmented File:
-
-[ A ][ A ][ B ][ B ][ A ][ A ]
-```
-
-Begge layoutene kan representere en fil med fire data blocks. Men i den fragmented varianten må en HDD kanskje utføre ekstra seek og rotational delay for å lese hele filen sekvensielt.
-
-Dette blir spesielt viktig for store filer. Hvis mange av filens blocks ligger langt fra hverandre, kan fysisk sequential access bli betydelig tregere selv om programmet leser filen i riktig logisk rekkefølge.
+**File fragmentation** oppstår når filens blocks ligger i separate fysiske områder. FAT kan representere dette uten ekstra index-nivåer, men HDD kan få mer seek og rotational delay ved sequential access. En logisk sekvensiell read er ikke nødvendigvis fysisk sammenhengende.
 
 ### Deletes Leave Holes
 
-Et typisk problem oppstår når flere filer opprettes, og en av dem senere slettes.
+Sletting av File B skaper et hull. File D trenger fire blocks og får først hullet, deretter neste ledige blocks:
 
 ```text
 Initial Layout:
@@ -499,10 +346,6 @@ Create File D (4 blocks):
 [ A ][ A ][ D ][ D ][ C ][ C ][ D ][ D ]
 ```
 
-FAT kan bruke de ledige blocks som ble frigjort etter slettingen av B, og deretter fortsette på de neste tilgjengelige blocks.
-
-File D blir da representert som én FAT chain, selv om den bruker to fysiske områder:
-
 ```text
 File D:
 
@@ -512,15 +355,11 @@ Extent 1: [3, 4]
 Extent 2: [7, 8]
 ```
 
-`Extent` er en sammenhengende rekke storage blocks. I dette eksemplet består File D av to extents, men FAT registrerer fortsatt hver block separat gjennom linked-list entries.
-
-Filesystemet trenger altså ikke ha sammenhengende ledig plass for å opprette filen. Det kan bruke flere mindre områder. Ulempen er at den resulterende filen kan få dårlig `spatial locality`.
+D består av to extents (sammenhengende runs). Dette er et eksempel på hvordan first fit kan føre til dårligere locality selv om det finnes nok ledig plass totalt.
 
 ### Defragmentation
 
-`Defragmentation` — En operasjon som forsøker å **flytte blocks fra spredte områder til mer sammenhengende plasseringer**.
-
-Hvis en fil består av flere extents, kan et defragmentation-verktøy kopiere dataene til nye blocks som ligger nærmere hverandre. Deretter oppdateres FAT chain slik at den peker til den nye plasseringen.
+**Defragmentation** flytter fildata til mer sammenhengende områder og oppdaterer FAT chain. Filnavnet og logisk innhold endres ikke.
 
 ```text
 Before Defragmentation:
@@ -533,11 +372,7 @@ After Defragmentation:
 3 → 4 → 5 → 6
 ```
 
-For programmet kan filen fortsatt ha samme filename og samme logiske innhold. Det som endres, er hvordan dataene er plassert på storage.
-
-Dette kan forbedre sequential performance på HDD-er fordi færre seeks blir nødvendige. Det er likevel en ekstra operasjon som krever at eksisterende data flyttes og FAT-tabellen oppdateres.
-
-**FAT sin enkelhet ved allocation gjør det mulig å lagre filer på spredte blocks, men kan samtidig gi dårlig spatial locality over tid.**
+Dette kan forbedre HDD-performance, men krever ekstra I/O under selve flyttingen.
 
 ---
 
@@ -547,11 +382,7 @@ FAT er enkelt og kompatibelt med mange operativsystemer, men designet har flere 
 
 ### Random Access Performance
 
-FAT lagrer bare filens start block i directory entryen. For å finne logical block `n` må filesystemet normalt følge `n` links gjennom FAT array.
-
-Dette gir en lookup-kostnad på `O(n)`, mens en tree-based index kan finne blocks gjennom et mindre antall oppslag. Problemet blir derfor tydeligst når et program ofte leser eller skriver tilfeldige deler av store filer.
-
-En liten fil med bare én data block har derimot ingen lang FAT chain å følge. **Det er derfor ikke selve FAT chain-traverseringen som gjør enhver liten fil treg.** Kostnaden ved directory lookup, metadata og eventuelle disk accesses kan likevel være stor sammenlignet med mengden nyttedata i en liten fil.
+Random lookup i en lang chain er dyrt (`O(n)` fra første block), selv når FAT er i RAM. Små filer med én block har derimot ingen lang chain. Der kan directory lookup, metadata og eventuell fysisk I/O dominere kostnaden.
 
 ### Limited Metadata and Access Control
 
@@ -561,91 +392,30 @@ Det betyr at FAT ikke har vanlig Unix-basert per-file access control med forskje
 
 ### No Hard Links
 
-FAT lagrer filmetadata direkte i directory entryen. Dette gjør det vanskelig å la flere forskjellige directory entries referere til samme underliggende fil og samtidig holde metadata og reference counts konsistente.
-
-FAT støtter derfor ikke vanlige Unix `hard links`.
-
-```text
-FFS:
-
-"name1" ──┐
-          ├──► Shared Inode ───► File Data
-"name2" ──┘
-
-
-FAT:
-
-"name1" ──► Directory Entry ───► FAT Chain
-```
-
-En ny FAT directory entry representerer normalt en egen fil, med egne metadata og egen block chain. Hvis brukeren ønsker to uavhengige filnavn med samme innhold, må dataene vanligvis kopieres.
+FAT lagrer metadata i directory entries og mangler vanlig Unix-hard-link-støtte med separat file identity og link count. En ny entry representerer normalt en egen fil med egne metadata og block chain; å kopiere innholdet er ikke det samme som å opprette en hard link.
 
 ### Maximum Volume Size in FAT32
 
-FAT finnes i flere varianter, blant annet FAT12, FAT16 og FAT32. De bruker samme grunnidé med en File Allocation Table, men har forskjellig antall bits tilgjengelig for block identifiers.
-
-I FAT32 er en FAT entry på **32 bits**, men de øverste fire bits er reservert. Det betyr at FAT32 bruker **28 bits til å identifisere data blocks**.
-
-I den forenklede modellen gir dette maksimalt:
+FAT12, FAT16 og FAT32 varierer blant annet i antall bits tilgjengelig for cluster identifiers. I FAT32 er en entry 32 bits, men de fire øverste er reserverte. Pensummodellen bruker derfor 28 bits til cluster-adressering:
 
 $$
-2^{28} \text{ blocks}
+2^{28} \times 4096 = 2^{28} \times 2^{12} = 2^{40}\text{ bytes} = \boxed{1\text{ TiB}}
 $$
 
-Hvis filesystemet bruker blocks på `4096 bytes`, blir maksimal volume-kapasitet:
-
-$$
-2^{28} \times 4096
-$$
-
-Siden:
-
-$$
-4096 = 2^{12}
-$$
-
-får vi:
-
-$$
-2^{28} \times 2^{12} = 2^{40} \text{ bytes}
-$$
-
-$$
-\boxed{2^{40} \text{ bytes} = 1 \text{ TiB}}
-$$
-
-**Med 28 bits til block addressing og 4 KiB blocks gir modellen altså omtrent 1 TiB maksimal volume size.**
-
-Den faktiske grensen kan være noe lavere på grunn av reserverte block identifiers og andre formatbegrensninger. Beregningen viser likevel hvordan maksimal kapasitet avhenger av antallet adresserbare blocks og størrelsen på hver block.
-
-Større blocks kan øke maksimal volume size, men fører også til mer `internal fragmentation` for små filer. Dette viser en viktig avveining mellom capacity og storage efficiency.
+Dette er en teoretisk øvre grense med 4 KiB allocation units. Reserverte cluster-numre og andre formatgrenser kan redusere faktisk maksimum. Større clusters øker den mulige volumkapasiteten, men kan gi mer internal fragmentation i små filer.
 
 ### Maximum File Size in FAT32
 
-FAT32 lagrer filstørrelsen i et felt på `32 bits`. Dette setter en separat grense for hvor stor én enkelt fil kan være.
-
-Den største representerbare størrelsen er:
+File size lagres i et unsigned 32-bit felt, uavhengig av antallet adresserbare clusters.
 
 $$
-2^{32} - 1 \text{ bytes}
+2^{32}-1=4\,294\,967\,295\text{ bytes}=4\text{ GiB}-1\text{ byte}
 $$
-
-$$
-\boxed{4\,294\,967\,295 \text{ bytes}}
-$$
-
-Dette tilsvarer **4 GiB minus 1 byte**.
-
-FAT32 kan dermed ha et volume som er mye større enn 4 GiB, men én enkelt fil kan ikke være større enn denne file-size-grensen.
-
-Det er viktig å skille mellom:
 
 | Begrensning | Hva bestemmer den? |
 |---|---|
 | **Maximum Volume Size** | Antallet adresserbare blocks × block size |
 | **Maximum File Size** | Hvordan filstørrelsen representeres i metadata |
-
-Dette er to forskjellige grenser. At et volume har ledig plass, betyr ikke nødvendigvis at én fil kan bruke all denne plassen.
 
 ### Reliability
 
@@ -658,8 +428,6 @@ Tradisjonell FAT mangler moderne transactional update-mekanismer som journaling.
 ---
 
 ## When Is FAT a Good Choice? {.semantic-numbered}
-
-Selv om FAT har begrensninger, er den fortsatt relevant fordi en enkel implementasjon kan være en stor fordel. Et filesystem trenger ikke nødvendigvis støtte avanserte permissions, hard links eller svært store filer hvis det hovedsakelig skal brukes til å flytte bilder og dokumenter mellom forskjellige enheter.
 
 | Egenskap | FAT |
 |---|---|
@@ -675,10 +443,4 @@ Selv om FAT har begrensninger, er den fortsatt relevant fordi en enkel implement
 | **Hard Links** | Ikke støttet |
 | **Styrke** | Enkel implementasjon og bred kompatibilitet |
 
-Et digitalt kamera er et godt eksempel. Kameraet trenger et filesystem som kan lagre bilder og gjøre dem lesbare på mange forskjellige maskiner. FAT sin enkelhet og kompatibilitet kan derfor være viktigere enn avansert access control eller optimal random access for svært store filer.
-
-Derimot er FAT mindre egnet for workloads som krever hyppige tilfeldige oppslag i store filer, mange avanserte metadata-operasjoner eller sterke crash-consistency-garantier.
-
-**Den viktigste sammenhengen er at FAT bruker én felles tabell både til å koble filens blocks sammen og til å holde oversikt over ledig plass.** Dette gir en enkel implementasjon, men gjør random access avhengig av linked-list traversal og gir begrensede muligheter til å opprettholde god spatial locality.
-
-FFS løser flere av disse problemene ved å bruke **inodes med direct og indirect block pointers**, slik at filesystemet kan finne bestemte file blocks uten å følge en lang FAT chain fra starten.
+FAT er egnet der enkel implementasjon og kompatibilitet er viktig, eksempelvis lagringsmedier i enkel elektronikk. Workloads med store filer og hyppig random access, avanserte permissions eller sterke krav til crash consistency kan dra nytte av andre designs.

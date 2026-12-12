@@ -5,39 +5,19 @@ toc-depth: 3
 
 ## From Memory Hierarchy to Cache Behavior {.semantic-numbered}
 
-I `Memory Hierarchy` så vi hvordan systemet kombinerer **små, raske caches** med **større, tregere memory- og storage-nivåer**. 
-
-Tanken er at data som brukes ofte, kan beholdes nær CPU, slik at flest mulig requests blir `cache hits`.
-
-Men en stor memory hierarchy garanterer ikke god cache performance:
-
-> **Hvorfor kan det samme cache-systemet fungere svært godt for ett program, men dårlig for et annet?**
-
-Svaret avhenger av `samspillet mellom cache capacity og programmets memory-access pattern`.
-
-Tenk deg en application som gjør oppslag i en `hash table`:
+Cache performance avhenger av samspillet mellom **cache capacity** og programmets **access pattern**. En hash table som får plass i cache kan gi raske oppslag; en større tabell kan kreve DRAM eller, ved manglende resident pages, disk-I/O.
 
 ![Address Translation](images/CachePerformanceInHashTable.png){#fig-process-abstraction width=95% fig-align="center"}
-
-Hvis `tabellen er større` enn `en bestemt CPU-cache`, må data oftere hentes fra et lavere cache-nivå eller DRAM. Hvis data ikke engang får plass i RAM, kan oppslag i verste fall utløse kostbar disk I/O.
-
-Det er altså ikke **cache size alene** eller **program behavior alene** som bestemmer resultatet. Vi trenger modeller for å forstå hvilke accesses som sannsynligvis gjentas. 
-
-> To viktige modeller er `Working Set Model` og `Zipf Model`.
-
----
 
 ## The Working Set Model {.semantic-numbered}
 
 ### Cache Size and Hit Rate
 
 ::: {.callout-note .semantic-definition title="Definisjon"}
-`Cache Hit Rate` — Andelen memory requests som kan besvares fra `den aktuelle cachen` uten å hente data `fra et tregere nivå`.
+**Cache hit rate** — Andelen requests som kan besvares fra den aktuelle cachen.
 :::
 
-For mange programmer øker naturligvis `hit rate` når cachen blir større. 
-
-Men `forbedringen er ikke jevnt fordelt`: Til å begynne med kan litt mer cache gi -> mange flere hits, mens ytterligere kapasitet etter hvert gir mindre gevinst.
+For mange programmer øker hit rate raskt når cache-kapasiteten øker, men forbedringen flater etter hvert ut.
 
 ```{=html}
 <svg viewBox="0 0 720 300" role="img" aria-label="Konseptuell graf: cache hit rate stiger raskt med cache size og flater ut etter working set." style="display:block;width:100%;max-width:760px;height:auto;margin:1rem auto;">
@@ -56,17 +36,11 @@ Men `forbedringen er ikke jevnt fordelt`: Til å begynne med kan litt mer cache 
 </svg>
 ```
 
-*Konseptuell kurve: Når den viktigste datamengden får plass i cache, flater forbedringen i hit rate ut. Kurven viser en tendens, ikke målte verdier for en bestemt CPU.*
-
 ### The Working Set
 
-[Working Set]{.term} — Mengden `aktivt brukte memory locations` som må kunne beholdes i cache for å gi en `rimelig høy cache hit rate` i en bestemt del av programmets kjøring.
+[Working Set]{.term} — Data og instructions som et program bruker aktivt i en bestemt periode. Hvis disse får plass i cache, blir mange gjentatte tilganger hits etter en innledende oppvarming. Working set er ikke nødvendigvis hele address space.
 
-Working set er dermed ikke nødvendigvis hele `address space`, og det er heller ikke et `fast antall bytes` for alle programmer.
-
-Det avhenger av hvilke `instructions og data programmet faktisk bruker aktivt`.
-
-Se for deg en loop som gjentatte ganger behandler det samme lille arrayet:
+*Knee of the curve* er punktet der en stor nok del av working set får plass. Etter dette gir mer kapasitet normalt mindre gevinst. En cache som rommer working set har likevel ikke nødvendigvis 100 % hit rate; nye data kan introduseres, og placement conflicts kan forekomme.
 
 ```c
 int data[1000] = {0};
@@ -78,183 +52,70 @@ for (int repeat = 0; repeat < 100; repeat++) {
 }
 ```
 
-Programmet arbeider gjentatte ganger med `samme avgrensede datamengde`. 
-
-Hvis `datamengden og relevante instructions` får plass i cache, kan mange accesses(loop) etter den første gjennomgangen `bli hits`. Faktiske cache accesses påvirkes også av compiler optimizations og andre aktiviteter på CPU-en.
-
-Sammenhengen kan uttrykkes slik:
-
-```text
-Working Set ≤ Available Cache Capacity ---> Many Repeated Hits (Good Performance)
-
-```
-
-`Knee of the Curve` — Punktet på grafen hvor en kritisk del av programmets aktive data omtrent får plass i cache. Etter dette punktet blir gevinsten av større cache vanligvis mindre.
-
-> En cache som rommer hele working set trenger `ikke ha 100 % hit rate`. Programmet kan fortsatt bruke nye data eller gå over i en annen fase.
+Loopen illustrerer gjenbruk av samme datamengde. Faktiske accesses avhenger også av compiler optimizations og annen aktivitet på CPU-en.
 
 ### Cache Thrashing
 
-[Thrashing]{.term} — Når cachen er for liten til å holde programmets working set, slik at mange misses starter å erstatte data som snart må uansett brukes igjen.
+[Thrashing]{.term} — Gjentatte misses og evictions hvor data kastes ut før de rekker å bli gjenbrukt. Hvis programmet veksler mellom A og B, men cachen bare har plass til én block, kan hver access erstatte den forrige blokken.
 
 ```text
-Access A → MISS → Cache A
-Access B → MISS → Evict A, Cache B
-Access A → MISS → Evict B, Cache A
-Access B → MISS → Evict A, Cache B
-                     ↓
-               Repeated Misses
+A → Miss, store A
+B → Miss, evict A
+A → Miss, evict B
+B → Miss, evict A
 ```
 
-I dette forenklede eksemplet er det bare plass til én block, mens programmet stadig veksler mellom to. En block blir kastet ut `før den rekker å bli gjenbrukt`.
-
-Thrashing kan forekomme på ulike nivåer. Når en CPU-cache er for liten, fører det til flere accesses til langsommere cache-nivåer eller DRAM. 
-
-Hvis prosessers aktive pages ikke får plass i **physical memory**, kan gjentatte `page faults` og disk I/O gi en langt større performance-kostnad.
-
-```text
-Working Set > Available Capacity -> Repeated Evictions -> Cache Misses (Poor Performance)
-```
+På CPU-cache-nivå må data oftere hentes fra tregere nivåer. Hvis aktive pages ikke får plass i RAM, kan gjentatte page faults og paging-I/O gjøre systemet langt tregere.
 
 ### Phase Changes and Context Switches
 
-Et programs `working set` kan forandre seg mens programmet kjører.
+Working set kan endre seg under kjøring. En compiler bruker for eksempel forskjellige instructions og data under parsing og code generation. Når programmet går inn i en ny fase, må nye blocks hentes inn, slik at miss rate midlertidig stiger.
 
-`Phase Change` — Når programmet går over til en annen type arbeid og dermed begynner å bruke andre instructions og data.
+Ved context switch kan den nye prosessens working set erstatte deler av den forrige prosessens data. Når den første prosessen kommer tilbake, kan den få flere misses. Context switching tømmer ikke automatisk hele CPU-cachen.
 
-En compiler kan for eksempel ha forskjellige working sets under `parsing` og `code generation`. Når en ny fase begynner, inneholder cachen fortsatt data fra forrige fase, så en del av de første accesses blir misses.
-
-```text
-Phase A: Parsing              Phase B: Code Generation
-Working Set A                 Working Set B
-      │                             ⬆ 
-      └────── [Phase Change] ─────────┘
-                    ↓
-        [New blocks must be fetched]
-                    ↓
-         [Temporary rise in misses]
-                    ↓
-         [Hit rate stabilizes again]
-```
-
-Det samme kan skje ved en `context switch`. Når CPU bytter fra Process A til Process B, kan deler av A sitt working set etter hvert bli erstattet av B sitt. Hvis A senere kjører igjen, kan den måtte hente data tilbake i cache.
-
-Resultatet er ofte `bursty miss rates`: perioder med mange hits avbrutt av kortere perioder med flere misses. Et context switch innebærer `ikke` at alle CPU-cache entries automatisk tømmes; effekten avhenger av hvilke data som fortsatt finnes i cache og hvilke andre prosesser som har brukt den.
+Slike perioder med mange misses mellom perioder med høy hit rate kalles **bursty miss rates**.
 
 ### Working Sets Across Processes
 
-Working Set Model kan også brukes til å forstå hvordan `flere processes konkurrerer om physical memory`.
-
-```text
-Process A → Working Set A ┐
-Process B → Working Set B ├─→ Physical Memory (RAM)
-Process C → Working Set C ┘
-```
-
-Hvis den samlede aktive datamengden blir større enn tilgjengelig RAM, kan systemet få **økt memory pressure**. Da må kernel prioritere hvilke pages som skal være resident, og hvilke som eventuelt kan flyttes ut til disk igjen.
-
-```text
-Sum of Active Working Sets > Available RAM -> Too Few Page Frames -> Repeated Eviction and Page Faults (Possible Disk Thrashing)
-```
-
-Dette kan gi en dramatisk performance-reduksjon, men er ikke uunngåelig: OS kan blant annet påvirke hvilke prosesser som kjøres samtidig og hvilke pages som beholdes. Selve `page replacement` og `swapping` behandler vi senere.
-
----
+Flere prosesser konkurrerer om samme RAM. Hvis summen av deres aktive working sets overstiger tilgjengelig kapasitet, kan kernel måtte erstatte pages som snart trengs igjen. Dette gir memory pressure og kan føre til thrashing. Kernel kan blant annet regulere hvor mange prosesser som konkurrerer om minnet samtidig.
 
 ## Algorithms and Working Set Size {.semantic-numbered}
 
 ### Memory-Hierarchy-Aware Algorithms
 
-Caching handler ikke bare om hvor mye memory maskinen har. 
-
-`Hvordan en algoritme organiserer arbeidet`, påvirker også hvor mye data den trenger aktivt om gangen.
-
-En `memory-hierarchy-aware algorithm` forsøker å tilpasse arbeidsmengden slik at **de dataene som brukes sammen, får plass på et raskt memory-nivå**.
-
-```text
-One Large Working Set
-          ↓
-     Too Large for Cache
-          ↓
-       Frequent Misses
-
-Divide Work into Smaller Chunks
-          ↓
-     Each Chunk Fits in Cache
-          ↓
-        Better Locality
-```
-
-Dette kan være nyttig både mellom `L1/L2/L3` og mellom `DRAM` og disk. Poenget er å gjenbruke data **mens de fortsatt er tilgjengelige på et raskt nivå**, før algoritmen går videre til neste del.
+En memory-hierarchy-aware algorithm deler arbeidet opp slik at data som brukes sammen, får plass på et raskt nivå. Da kan data gjenbrukes før de erstattes.
 
 ### Example — Sorting a Large Array
 
-Anta at vi skal sortere et array som er **større enn tilgjengelig RAM**. Å behandle hele arrayet som én stor in-memory datastruktur kan føre til svært mange kostbare disk accesses.
-
-En bedre strategi er å dele arbeidet opp:
+Et array større enn RAM kan sorteres ved å dele det i chunks, sortere hver chunk i RAM og deretter slå sammen de sorterte delene. Dette er **external sorting**. Samme idé kan brukes innad i RAM ved å dele arbeidet i cache-vennlige chunks.
 
 ![Address Translation](images/ExternalSortingWorkingSet.png){#fig-external-sorting-working-set width=95% fig-align="center"}
 
-Denne strategien er et eksempel på `external sorting`. Hver chunk kan også deles i mindre deler for å utnytte CPU-cache bedre.
-
-**Hovedpoenget er ikke selve sorteringsalgoritmen**, men at algoritmen reduserer working set på hvert trinn og unngår mange unødvendige accesses til tregere memory levels.
-
----
+Hovedpoenget er at algoritmen reduserer working set per trinn, slik at den trenger færre tilganger til tregere nivåer.
 
 ## The Zipf Model {.semantic-numbered}
 
 ### Popularity and Rank
 
-Working Set Model fungerer godt når et program bruker en `avgrenset mengde data gjentatte ganger`. Men noen workloads har ikke et tydelig working set, for eksempel requests etter nettsider i en stor `web proxy cache`.
-
-En slik cache møter særlig to utfordringer: Nye sider dukker stadig opp, eksisterende sider endres, og selv mindre populære sider blir besøkt innimellom. Det finnes derfor ikke nødvendigvis én liten samling sider som gjør nesten alle requests til hits.
-
-`Zipf Distribution` — En popularitetsfordeling der frekvensen til et element avtar omtrent som en potensfunksjon av elementets rangering.
+En web proxy cache kan møte mange requests til objekter med ulik popularitet, uten ett tydelig avgrenset working set. En **Zipf distribution** beskriver hvordan frekvensen avtar med popularitetsrangeringen:
 
 $$
-\operatorname{Frequency}(k) \propto \frac{1}{k^{\alpha}},\qquad 1 < \alpha < 2
+\operatorname{Frequency}(k) \propto \frac{1}{k^\alpha}
 $$
 
-Her betyr:
+$k$ er rank, der 1 er mest populær. $\alpha$ angir hvor raskt frekvensen avtar; pensummodellen bruker $1<\alpha<2$. Uttrykket er en relativ frekvens, ikke en normalisert sannsynlighet.
 
-- `k` — Popularity rank. `k = 1` er det mest populære elementet, `k = 2` det nest mest populære osv.
-- `α` — Hvor raskt populariteten avtar med økende rank.
-- `∝` — Proporsjonal med. Dette uttrykket angir **relativ frekvens**, ikke en normalisert sannsynlighet alene.
-
-Eksempel med `α = 1.5`:
-
-| Rank (`k`) | Relative Frequency (`1/k^1.5`) |
-|---|---:|
+| Rank | Relativ frekvens ($\alpha=1.5$) |
+|---:|---:|
 | 1 | 1.000 |
 | 2 | 0.354 |
 | 10 | 0.032 |
 
-Elementet med rank 1 er langt mer populært enn elementet med rank 10. Samtidig finnes det vanligvis svært mange elementer med lavere popularitet som fortsatt kan bli etterspurt.
-
 ### Heavy-Tailed Distributions
 
-`Heavy-Tailed Distribution` — En fordeling der noen få elementer er svært populære, men mange mindre populære elementer samlet fortsatt står for en betydelig del av aktiviteten.
-
-```text
-Popularity
-    ▲
-    │●
-    │ ●
-    │  ●
-    │    ●
-    │      ●●
-    │         ●●●●●●●●● ...
-    └─────────────────────────► Rank
-      Most Popular      Long Tail
-```
-
-Dette mønsteret finnes blant annet i requests til `web pages`, bruk av ord i tekst, populariteten til `books` og `movies`, og størrelsen på sosiale nettverk.
-
-En konsekvens er at **selv en liten cache kan være nyttig** fordi de mest populære elementene brukes ofte. Men en betydelig andel requests kan fortsatt gå til mindre populære elementer som ikke får plass i cachen.
+Noen få objekter er svært populære, mens mange mindre populære objekter samlet står for en betydelig andel av requests. En liten cache kan derfor være nyttig hvis den beholder populære objekter, men den lange halen kan fortsatt gi mange misses. Eksempler er nettsider, ord i tekst og medieinnhold.
 
 ### Zipf Distribution and Cache Hit Rate
-
-For en Zipf-lignende workload kan `økt cache capacity` gi stadig flere hits, men `uten det samme tydelige knee of the curve` som i Working Set Model.
 
 ```{=html}
 <svg viewBox="0 0 720 300" role="img" aria-label="Konseptuell graf: ved Zipf-lignende trafikk øker cache hit rate gradvis når cache size øker på logaritmisk x-akse." style="display:block;width:100%;max-width:760px;height:auto;margin:1rem auto;">
@@ -270,28 +131,17 @@ For en Zipf-lignende workload kan `økt cache capacity` gi stadig flere hits, me
 </svg>
 ```
 
-*Konseptuell Zipf-kurve: x-aksen er logaritmisk. Hit rate kan derfor se tilnærmet lineær ut på denne skalaen selv om gevinsten av mer cache har diminishing returns.*
-
-Dette skiller modellene:
-
-- `Working Set Model` — Hit rate kan øke kraftig fram mot et punkt der working set får plass, og deretter flate ut.
-- `Zipf Model` — Hit rate forbedres mer gradvis når flere stadig mindre populære elementer får plass.
-
-Den praktiske konsekvensen er at **den beste cache-størrelsen og den beste strategien avhenger av workload**. Det finnes ikke én cache size som er optimal for alle access patterns.
-
----
+*Konseptuell graf med logaritmisk x-akse.* Hit rate øker gradvis når flere mindre populære objekter får plass, uten samme tydelige knee som i Working Set Model.
 
 ## When Caches Work — The Big Picture {.semantic-numbered}
-
-Effektiv caching bestemmes av både `hva systemet kan lagre` og `hva programmet faktisk etterspør`.
 
 ![Address Translation](images/CacheEffectivness.png){#fig-cache-effectiveness width=95% fig-align="center"}
 
 | Working Set Model | Zipf Model |
 |---|---|
-| Aktiv datamengde kan ha en relativt tydelig størrelse | Requests fordeles over mange elementer med ulik popularitet |
-| Kan ha en tydelig `knee of the curve` | Ingen tilsvarende tydelig terskel i modellen |
-| For liten cache kan føre til `thrashing` | Selv små caches kan ha nytte, men den lange halen gir fortsatt misses |
-| Typisk relevant for program phases og process memory | Typisk relevant for web requests og popularitetsbaserte workloads |
+| Aktiv datamengde har ofte relativt tydelig størrelse. | Requests fordeles etter popularitet. |
+| Knee of the curve når working set omtrent får plass. | Gradvis forbedring uten tydelig terskel. |
+| For liten cache kan gi thrashing. | Selv en liten cache kan gi nytte, men long tail gir fortsatt misses. |
+| Program phases og process memory. | Web requests og popularitetsbaserte workloads. |
 
-
+Cache-størrelse og replacement policy må tilpasses workloaden; ingen strategi er best for alle access patterns.

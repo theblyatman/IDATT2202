@@ -4,976 +4,186 @@ title: "Software Protection"
 
 ## From Hardware Protection to Software Protection {.semantic-numbered}
 
-Gjennom Chapter 8 har vi hittil brukt hardware for å kontrollere memory access:
-
-```text
-Application
-     │
-     │ Virtual Address
-     ▼
-Address Translation
-     │
-     ├── Page Tables
-     ├── Permission Bits
-     └── TLB
-     │
-     ▼
-Physical Memory
-```
-
-Hardware kontrollerer at processen bare får tilgang til memory den har `permission` til å bruke.
-
-Dette gir en sterk `protection boundary` mellom:
-
-```text
-Process A <-> Process B <-> Kernel
-```
-
-Men noen ganger trenger vi protection `inne i en allerede trusted region`.
-
-For eksempel:
-
-```text
-Browser Process
-  ├── Trusted Browser Code
-  └── Untrusted Web Code
-
-Kernel
-  ├── Trusted Kernel Code
-  └── Less-Trusted Driver / Extension
-```
-
-Her er ikke nødvendigvis den vanlige `process-boundaryen nok`.
+Hardware address translation gir isolation mellom processes og beskytter kernel mot user programs. Men noen ganger må vi også beskytte deler av kode som kjører innenfor samme address space eller med samme privilege level.
 
 ::: {.callout-note .semantic-definition title="Definisjon"}
-[Software Protection]{.term} — Protection mechanisms som begrenser hva kode kan gjøre gjennom software, i stedet for å være avhengig utelukkende av hardware address translation.
+[Software Protection]{.term} — Protection mechanisms som begrenser hva kode kan gjøre ved hjelp av software, fremfor å være avhengig utelukkende av hardware address translation.
 :::
 
-I prinsippet kunne vi tolket hver eneste machine instruction i software:
+En mulig løsning er å tolke og kontrollere hver machine instruction i software. Dette gir kontroll over hva programmet gjør, men kan bli svært kostbart.
 
 ![Process Abstraction](images/SlowInterProcessMemoryProtection.png){#fig-process-abstraction width=75% fig-align="center"}
 
-Dette kan gi `protection`, men ville være `svært tregt`.
-
-Spørsmålet blir derfor:
-
-> **Kan software gi en effektiv protection boundary uten å måtte tolke hver instruction på denne måten?**
-
----
+Målet er derfor å oppnå nødvendig protection uten å måtte tolke hver instruction på denne måten.
 
 ## Why Software Protection? {.semantic-numbered}
 
-Hardware protection er svært viktig, men boka peker på flere situasjoner hvor software protection fortsatt er nyttig.
-
----
-
 ### Application-Level Protection
 
-En application kan `selv måtte kjøre untrusted code`.
-
-Et eksempel er en web browser:
-
-```text
-Operating System
-      │
-      ▼
-Browser Process
-      ├── Browser Code
-      └── Untrusted Web Code
-```
-
-Fra operating system sitt perspektiv kan `alt dette være del av samme process`. Hardware process isolation - beskytter **Browser** fra **Other Processes**
-
-
-Men vi trenger også å beskytte Browser fra `Untrusted Code inside Browser`. Software protection kan opprette en ekstra protection boundary **inne i processen**.
-
----
+En browser kan kjøre untrusted web code. Vanlig process isolation beskytter browser-processen fra andre processes, men gir ikke alene en protection boundary mellom kode som kjører i samme process. Software protection kan begrense hva web code får gjøre innenfor browserens miljø.
 
 ### Protection Inside the Kernel
 
-Det samme problemet kan oppstå i kernel.
-
-```text
-Kernel
-  ├── Core Kernel
-  └── Less-Trusted Code
-       ├── Device Driver
-       └── Extension
-```
-
-Kernel code kjører allerede med omfattende privileges.
-
-Vanlig `user mode vs kernel mode` kan derfor ikke beskytte kernel mot code som `allerede kjører inni kernel`.
-
-Da kan software protection brukes til å `begrense hvilke operations` den mindre trusted code-en får utføre.
-
----
+En driver eller extension kan kjøre med kernel privileges. User mode og kernel mode er da ikke tilstrekkelig til å beskytte core kernel mot denne koden. Software protection kan begrense hvilke memory regions og operations den mindre trusted koden får tilgang til.
 
 ### Portable Protection and Sandboxing
 
-Software protection kan også gi en common runtime environment på forskjellige maskiner.
-
-```text
-Application
-      │
-      ▼
-Software Protection Layer
-      │
-      ▼
-Operating System / Hardware
-```
-
-Application trenger da ikke være like tett koblet til protection mechanisms på en bestemt architecture.
-
-En `restricted execution environment for untrusted code` kalles ofte en `Sandbox`.
-
-```text
-Trusted System
-
-┌─────────────────────────────┐
-│                             │
-│       Sandbox               │
-│   ┌───────────────────┐     │
-│   │ Untrusted Code    │     │
-│   └───────────────────┘     │
-│                             │
-└─────────────────────────────┘
-```
-
-Målet er:
-
-> **Untrusted code skal kunne gjøre arbeidet sitt, men ikke påvirke resten av systemet utenfor det den eksplisitt får tilgang til.**
-
----
+En **sandbox** er et avgrenset execution environment hvor untrusted code bare får bruke bestemte ressurser og operations. Software protection kan gi en slik boundary på tvers av forskjellige hardware-arkitekturer. Den brukes ofte sammen med hardware protection, ikke i stedet for all hardware protection.
 
 ## Single-Language Protection {.semantic-numbered}
 
-Den enkleste formen for software protection er å kontrollere **hva slags programs som i det hele tatt kan uttrykkes**.
-
-Anta at all untrusted code må skrives i et carefully designed language.
-
-```text
-Untrusted Program
-       │
-       ▼
-Safe Language
-       │
-       ▼
-Trusted Runtime
-       │
-       ▼
-    Machine
-```
-
-Hvis språket ikke lar programmet uttrykke dangerous operations, trenger runtime ikke nødvendigvis hardware protection for å stoppe dem.
-
----
-
 ### Restricting What Programs Can Express
 
-Et safe language kan forhindre operations som:
+Hvis all untrusted code må skrives i et safe language, kan språket og runtime hindre programmet i å uttrykke eller utføre farlige operations.
 
 ```text
-Arbitrary Memory Access
-
-Arbitrary Control Transfer
-
-Privileged Instructions
+Untrusted program → Safe language → Trusted runtime → Hardware
 ```
 
-Programmet får i stedet bare bruke operations som runtime tillater.
-
-Conceptually:
-
-```text
-Program
-  ├── valid language operation -> execute
-  └── invalid operation -> exception
-```
-
-Protection kommer dermed fra:
-
-```text
-Restrictions in Language + Trusted Compiler / Runtime
-```
-
-Dette flytter protection boundary `Hardware MMU` til `Language + Runtime`
-
----
+Programmet får for eksempel ikke fritt aksessere vilkårlige minneadresser, hoppe til vilkårlig machine code eller utføre privileged instructions. Compiler, interpreter og runtime må håndheve språkets regler.
 
 ### UNIX Packet Filters
 
-Boka bruker UNIX packet filters som et eksempel.
+Et packet filter kan være et lite program som avgjør hvilke network packets kernel skal kopiere eller observere. Siden filteret kjører i kernel, ville vilkårlig machine code vært risikabelt.
 
-En user kan gi kernel et lite program som bestemmer hvilke network packets som skal observeres.
+I pensumets klassiske packet-filter-modell:
 
-```text
-Network Packet
-      │
-      ▼
-   Kernel
-      │
-      ▼
-Packet Filter
-   /       \
-match      no match
-  │           │
-  ▼           ▼
-copy       normal
-header     processing
-```
+- Filteret kan lese innholdet i en packet og velge mellom tillatte branches.
+- Vilkårlig memory access, vilkårlige operations og loops er ikke tillatt.
+- Restricted instructions gjør det mulig for kernel å kontrollere at filteret ikke gjør mer enn det har lov til.
 
-Problemet er at filteret kjører:
-
-```text
-inside kernel
-```
-
-så et arbitrary machine-code program ville være farlig.
-
-I stedet bruker filter-systemet et restricted language.
-
-I bokas modell kan filteret eksempelvis:
-
-```text
-✓ inspect packet contents
-✓ branch based on packet contents
-
-✗ arbitrary memory access
-✗ arbitrary operations
-✗ loops
-```
-
-Dermed kan kernel kontrollere at `filteret ikke gjør operations utenfor det som er tillatt`.
-
-Siden packet-filter programs vanligvis er små, kan overhead fra interpretation være akseptabel.
-
----
+Interpretation kan være akseptabelt fordi programmene er små. Dette er den klassiske modellen; nyere filtermekanismer kan ha andre regler.
 
 ### JavaScript in the Browser
 
-Et annet eksempel i boka er JavaScript.
+JavaScript fra en nettside kan kjøre på brukerens maskin uten at nettsiden er trusted. Språkets execution model og browserens runtime begrenser blant annet vilkårlig memory access, control transfer og tilgang til systemressurser.
 
-```text
-Web Server
-    │
-    │ JavaScript
-    ▼
-Browser
-    │
-    ▼
-JavaScript Runtime
-    │
-    ▼
-Client Machine
-```
-
-Code kommer fra en potentially untrusted web site, men kjører på userens machine.
-
-Browser/runtime må derfor forhindre scriptet fra å:
-
-```text
-access arbitrary memory
-
-jump to arbitrary machine code
-
-call operations it is not allowed to use
-```
-
-Conceptually:
-
-```text
-JavaScript Operation
-       │
-       ▼
-Runtime Checks
-      /   \
- allowed  invalid
-    │        │
-    ▼        ▼
- Execute   Exception
-```
-
-JavaScript får også tilgang til predefined browser functions.
-
-Dermed må ikke bare interpreter være safe, men Interpreter og Runtime Libraries må begge beskytte seg mot malicious input.
-
----
+Et script kan fortsatt bruke predefined browser functions. Disse må også kontrollere argumenter og permissions. Det hjelper lite at selve språket er trygt hvis runtime-bibliotekene lar programmet utføre en ulovlig operasjon.
 
 ### Trust and Limitations of Language-Based Protection
 
-Language-based protection har et viktig krav:
+Protection avhenger av at trusted compiler, interpreter og runtime håndhever reglene korrekt. En bug i denne koden kan gjøre det mulig å bryte sandboxen.
 
-```text
-Safe Program
-     ↓
-Trusted Compiler / Interpreter
-     ↓
-Trusted Runtime Libraries
-```
-
-Hvis runtime inneholder en bug:
-
-```text
-Malicious Program
-       │
-       ▼
-Exploit Runtime Bug
-       │
-       ▼
-Escape Sandbox
-```
-
-Protection er altså bare så sterk som den trusted software som håndhever den.
-
-Det kan også oppstå et stort `Attack Surface` dersom untrusted code får tilgang til mange complex runtime library functions.
-
-```text
-More Trusted Runtime Code
-        ↓
-More Places for Bugs
-        ↓
-Larger Attack Surface
-```
-
-Derfor brukes software protection i moderne systems ofte **sammen med hardware protection**, ikke som en full replacement.
-
----
+Jo flere og mer komplekse runtime functions untrusted code får tilgang til, desto større blir det potensielle attack surface. Derfor kombineres ofte language-based protection med hardware isolation.
 
 #### Language Protection and Garbage Collection
 
-Boka peker også på en interessant kobling mellom safe languages og garbage collection.
+En garbage collector trenger informasjon om gyldige references for å finne objekter som fortsatt brukes. Safe references er også nyttige for protection, fordi programmet ikke kan konstruere en vilkårlig raw pointer og bruke den til å nå objekter utenfor det tillatte området.
 
-En garbage collector må vite hvilke references som er gyldige:
-
-```text
-Runtime
-  ├── Valid Reference
-  ├── Valid Reference
-  └── Valid Reference
-```
-
-Programmet kan derfor ikke fritt lage arbitrary raw pointers til hvor som helst i memory.
-
-Det samme er nyttig for protection:
-
-```text
-Valid References Only
-        ↓
-No Arbitrary Memory Access
-        ↓
-Easier Software Protection
-```
-
-Safe references og garbage collection kan dermed støtte samme grunnleggende property:
-
-> Programmet kan bare referere til memory som runtime tillater.
-
----
+Garbage collection gir ikke i seg selv en komplett sandbox. Det er begrensningene på references og operations som støtter protection.
 
 ## Language-Independent Software Fault Isolation {.semantic-numbered}
 
-Single-language protection har en stor begrensning:
+Single-language protection forutsetter at kode følger et bestemt språk og dets safety-regler. En mer generell løsning er å kontrollere machine code etter compilation, uten å stole blindt på hver enkelt compiler.
 
-> **Hva hvis programmerere vil bruke forskjellige programming languages?**
-
-Vi kan ha:
-
-```text
-C
-C++
-Python
-Ruby
-```
-
-som `igjen kan bruke forskjellige compilers`. Operating system kan ikke nødvendigvis stole på `hver compiler` og deres `programming language`
-
-En alternativ løsning er derfor å beskytte `machine code etter at programmet er compiled`.
-
-Dette kalles:
-
-`Software Fault Isolation (SFI)` — Machine code blir kontrollert eller modified slik at det ikke kan access memory eller transfer control utenfor sin sandbox.
-
-Boka bruker blant annet Google Native Client og Microsoft Application Domains som concrete examples på denne typen sandboxing.
-
----
+**Software Fault Isolation (SFI)** begrenser memory access og control flow ved å verifisere eller rewrite machine code før execution. Google Native Client er et historisk eksempel på native-code sandboxing. Pensum nevner også Microsoft Application Domains som eksempel på software-baserte protection boundaries.
 
 ### The Software Base-and-Bounds Idea
 
-For å forklare mekanismen antar boka en contiguous sandbox region.
+I en enkel modell får sandboxed code et sammenhengende område med separate code- og data-regions. SFI setter inn checks i koden som begrenser addresses til disse områdene, omtrent som hardware base and bounds kontrollerer memory access.
 
-Dette ligner svært mye på `Base and Bounds`:
-
-```text
-Low Address
-
-Base
- │
- ▼
-┌──────────────────────────┐
-│                          │
-│      Sandbox Memory      │
-│                          │
-└──────────────────────────┘
-                           ▲
-                           │
-                         Bound
-
-High Address
-```
-
-Hardware base-and-bounds gjorde:
-
-```text
-Memory Address
-      ▼
-Hardware Check
-      ├── inside range → allow
-      └── outside range → exception
-```
-
-`Software Fault Isolation` gjør samme type check med `inserted machine instructions`:
-
-```text
-Memory Address
-      ▼
-Software Check
-      ├── inside range → execute
-      └── outside range → exception
-```
-
-Altså:
-
-```text
-Hardware Base and Bounds
-        ↓
-Protection Check in Hardware
-
-
-Software Fault Isolation
-        ↓
-Protection Check in Program Code
-```
-
-`Før execution må systemet også kunne avvise åpenbart unsafe code`, som code som forsøker:
-
-```text
-self-modifying instructions
-privileged instructions
-```
-
----
+Før execution må unsafe instructions, for eksempel uautoriserte privileged instructions og self-modifying code, avvises eller håndteres på en kontrollert måte.
 
 ### Protecting Loads and Stores
 
-Alle memory accesses må være begrenset til `sandboxens data region`.
-
-Anta at register `r1` inneholder addressen en instruction vil bruke.
-
-Conceptually kan systemet insert checks som:
-
 ![Process Abstraction](images/ProtectingLoadsAndStores.png){#fig-protecting-loads-and-stores width=95% fig-align="center"}
 
-Eksempel i pseudo-assembly:
+SFI må kontrollere at både loads og stores holder seg innenfor memory regions som er tillatt for den aktuelle operasjonen. Hvis `r1` inneholder adressen en store skal bruke, må tilgangen holde seg innenfor den tillatte data-regionen. Forenklet pseudokode der bound er en eksklusiv øvre adresse:
 
 ```text
-test r1, data.base
-if less-than:
-    branch to exception
-
-test r1, data.bound
-if greater-than:
-    branch to exception
-
-store data at r1
+if data.base <= r1 and entire access is below data.bound:
+    perform store
+else:
+    raise exception
 ```
 
-Et viktig poeng er at `store` bare må kunne skrive til `Data Region`, men ikke `Code Region`.
-
-Hvis sandboxed code kunne endre sine egne instructions:
-
-```text
-Store
-  ↓
-Modify Safety Check
-  ↓
-Execute Modified Code
-  ↓
-Escape Sandbox
-```
-
-kunne programmet ganske enkelt `fjerne protection mekanismen`.
-
-Derfor må vi forhindre `Self-Modifying Code`.
-
----
+Hele memory access må ligge innenfor tillatt region, ikke bare startadressen. Code-regionen må beskyttes mot writes: Hvis sandboxed code kunne endre sine egne instructions, kunne den også fjerne checks som skulle håndheve protection.
 
 ### Protecting Control Flow
 
-Det er `ikke nok å kontrollere loads og stores`. Programmet må heller `ikke kunne jump outside sandbox`.
+Memory checks er ikke tilstrekkelige dersom programmet kan hoppe til kode som ikke er verifisert eller utenfor sandboxen.
 
-Vi må derfor kontrollere `control flow`. Direct branches kan ofte verifiseres før execution:
+| Control transfer | Hvordan kan den kontrolleres? |
+|---|---|
+| Direct branch / direct call | Target er kjent i koden og kan ofte verifiseres før execution. |
+| Indirect branch / indirect call | Target beregnes ved runtime og må begrenses til tillatte adresser. |
+| Return | Er også en indirect control transfer, fordi return address bestemmes under kjøring. |
 
-```text
-jump fixed_target
-```
-
-fordi target allerede er kjent. Det samme gjelder named procedure calls.
-
-Men en `Indirect Branch` kan ha target i et register:
-
-```text
-jump r1
-```
-
-og addressen er først kjent under execution.
-
-Da må den kontrolleres:
-
-```text
-Branch Target
-      │
-      ▼
-Inside Code Region?
-    /         \
-  yes         no
-   │           │
-   ▼           ▼
- Jump       Exception
-```
-
-Conceptually:
-
-```text
-check r1 >= code.base
-
-check r1 < code.bound
-
-if valid:
-    jump r1
-
-else:
-    exception
-```
-
-Procedure returns er også indirect control transfers fordi return address vanligvis hentes fra memory eller stack.
-
----
+En enkel range check av branch target hindrer hopp ut av code-regionen, men er ikke alltid tilstrekkelig.
 
 ### Valid Entry Points and Indirect Branches
 
-Det er ikke nok å kontrollere at `code.base <= target < code.bound`
-
-Target kan fortsatt være et farlig sted **inne i code region**.
-
-På architectures som x86 kan instructions være variable length.
-
-Et program kunne derfor forsøke å hoppe:
-
-```text
-Instruction
-
-[ byte ][ byte ][ byte ][ byte ]
-           ▲
-           │
-      jump here
-```
-
-altså inn i midten av en instruction.
-
-Resultatet kan bli en helt annen instruction sequence enn den som ble verified.
-
-Programmet kan også forsøke `å hoppe`:
-
-```text
-Safety Check -> Protected Instruction
-```
-
-slik:
+På en arkitektur med variable-length instructions, som x86, kan et hopp inn i midten av en instruction gi en annen instruction sequence enn den som ble verifisert. Kode kan også forsøke å hoppe forbi en nødvendig safety check og direkte til instruksjonen den skal beskytte.
 
 ![Process Abstraction](images/EntryPointsAndInderectBranches.png){#fig-entry-points-and-indirect-branches width=95% fig-align="center"}
 
-og dermed hoppe **forbi safety checken**.
-
-Løsningen er å begrense indirect branches til et sett med `Valid Entry Points`.
-
-```text
-Indirect Branch Target
-        │
-        ▼
-Valid Entry Point?
-      /       \
-    yes       no
-     │         │
-     ▼         ▼
-   Jump     Exception
-```
-
-Conceptually kan vi bruke en protected table:
-
-```text
-Valid Entry Table
-
-├── Address A
-├── Address B
-├── Address C
-└── Address D
-```
-
-Alle indirect branches må gå via entries i denne table-en.
-
-Table-en må selvfølgelig selv være protected slik at sandboxed code ikke kan endre den.
-
----
+Derfor kan indirect branches begrenses til **valid entry points**. En protected table eller tilsvarende mekanisme angir tillatte targets. Sandboxed code må ikke selv kunne endre denne informasjonen. Verifier må også kontrollere direkte hopp, slik at de ikke omgår checks.
 
 ### Removing Unnecessary Checks
 
-Så langt har vi satt inn checks rundt svært mange instructions:
+Checks før hver load, store og indirect branch kan gi høy overhead. **Control flow analysis** og **data flow analysis** kan brukes til å bevise at enkelte checks er overflødige.
 
-```text
-Load → check
-Store → check
-Indirect Branch → check
-Return → check
-```
+Eksempel: Hvis en analyse viser at alle memory accesses i en loop holder seg innenfor tillatt region, kan det være nok å kontrollere området før loop-en, i stedet for å utføre samme check i hver iteration.
 
-Dette er safe, men `kan bli dyrt`.
-
-Boka bruker derfor:
-
-```text
-Control Flow Analysis + Data Flow Analysis
-```
-
-til å bevise at enkelte checks ikke trengs.
-
-Prosessen blir:
-
-```text
-Insert All Required Checks
-        │
-        ▼
-Analyze Program
-        │
-        ▼
-Prove Some Checks Redundant
-        │
-        ▼
-Remove Them
-```
-
-Et eksempel er en loop.
-
-Naiv løsning:
-
-```text
-for every iteration:
-    - check address
-    - access memory
-```
-
-Men hvis analysis kan bevise at alle addresses i hele loop-en vil være safe:
-
-```text
-Check Once
-    │
-    ▼
-Loop
-├── access
-├── access
-├── access
-└── access
-```
-
-trenger vi ikke `gjenta samme protection check hver iteration`.
-
-Boka nevner blant annet:
-
-```text
-Loop Invariants
-
-Return Values
-
-Cross-Procedure Checks
-```
-
-som steder hvor static analysis kan eliminere unødvendige runtime checks.
-
-Dermed får Software Fault Isolation samme generelle utvikling vi så med hardware translation:
-
-```text
-First: build a flexible and correct mechanism
-
-Then: optimize the common case
-```
-
----
+Checks kan også forenkles ved å analysere loop invariants, return values og sammenhenger mellom procedures. En check kan bare fjernes når systemet kan bevise at protection fortsatt håndheves på alle relevante execution paths.
 
 #### Other Uses of Code Rewriting
 
-Boka peker også på at machine-code rewriting kan brukes til mer enn bare sandboxing.
-
-Et eksempel er å emulere:
-
-```text
-Virtual Machines
-```
-
-ved å rewrite privileged operations i guest-systemet slik at de kan håndteres i user space.
-
-Dette er et sideeksempel på hovedideen:
-
-> Når systemet kan kontrollere og rewrite code references, kan samme infrastructure brukes til flere OS mechanisms.
-
-For `Software Protection` er det viktigste fortsatt selve sandbox-mekanismen.
-
----
+Code rewriting har også vært brukt i virtual machine implementations for å erstatte privileged guest operations med kode som kan håndteres på en kontrollert måte i user space. Hovedideen er å endre eller kontrollere machine instructions før de utføres.
 
 ## Sandboxes via Intermediate Code {.semantic-numbered}
 
-Software Fault Isolation arbeider direkte med machine instructions.
-
-Dette kan være komplisert fordi forskjellige processors har forskjellige instruction sets (`x86/ARM`)
-
-En annen løsning er derfor å bruke `Intermediate Code`.
-
----
-
 ### Intermediate Representation
 
-I stedet for:
+Native machine code er architecture-specific og kan være vanskelig å analysere. En **intermediate representation (IR)** gir et felles instruction format som kan verifiseres og oversettes videre.
 
 ```text
-Source Program -> Native Machine Code
+Source language → Compiler → Intermediate code
+                                  ↓
+                          Sandbox / Verifier
+                                  ↓
+                         Native execution
 ```
 
-kan vi gjøre:
-
-```text
-Source Program
-      │
-      ▼
-Compiler
-      │
-      ▼
-Intermediate Representation
-      │
-      ▼
-Sandbox Runtime
-      │
-      ▼
-Safe Native Machine Code
-```
-
-Flere programming languages kan compile til samme intermediate representation:
-
-```text
-Language A ─┐
-Language B ─┼──→ Intermediate Code
-Language C ─┘
-                    │
-                    ▼
-              Sandbox Runtime
-                    │
-                    ▼
-                Machine
-```
-
-Intermediate representation kan ses som instruction set til en:
-
-```text
-Virtual Machine
-```
-
-med et enklere format enn native x86/ARM code.
-
-Dette gjør det lettere å:
-
-```text
-analyze code
-insert protection checks
-verify safety
-generate machine code
-```
-
----
+Flere språk kan bruke samme intermediate representation. Dette gjør det enklere å analysere kode, legge inn protection checks og generere machine code for forskjellige arkitekturer.
 
 ### Verification Before Execution
 
-Compiler kan også legge til information om hva den allerede har klart å bevise.
+Compiler kan legge ved metadata om hvilke memory accesses den har bevist er trygge. Men hvis compiler ikke er trusted, kan runtime ikke bare godta disse påstandene.
 
-For eksempel:
+1. Compiler produserer intermediate code og eventuell safety metadata.
+2. En trusted verifier kontrollerer at koden og påstandene oppfyller safety-reglene.
+3. Gyldig kode kan kjøres eller oversettes; kode som bryter reglene avvises.
 
-```text
-Pointer A
-→ statically proven safe
-
-
-Pointer B
-→ requires runtime check
-```
-
-Men sandbox runtime bør ikke blindt stole på compiler.
-
-Ellers får vi:
-
-```text
-Malicious / Broken Compiler
-        ↓
-False "Safe" Annotation
-        ↓
-Sandbox Escape
-```
-
-I stedet:
-
-```text
-Compiler
-    │
-    │ intermediate code + metadata
-    ▼
-Runtime Verifier
-    │
-    ├── metadata valid → accept
-    │
-    └── metadata invalid → reject
-    │
-    ▼
-Safe Machine Code
-```
-
-Et viktig bokpoeng er:
-
-> Det kan være enklere å **verify** at en static analysis er korrekt enn å utføre hele analysen selv.
-
-Dermed trenger runtime ikke stole på alle compilers.
-
----
+Et viktig poeng er at det kan være enklere å verifisere et bevis for safety enn å utføre hele static analysis selv. Det reduserer hvor mye software systemet må stole på.
 
 ### JVM as a Sandbox Example
 
-`Java Virtual Machine (JVM)` er et eksempel på en intermediate-code sandbox.
+Java Virtual Machine (JVM) bruker bytecode som intermediate representation. Bytecode verification, runtime checks og kontrollerte references bidrar til å håndheve språkets safety-regler. JVM er ikke alene en fullstendig security sandbox for all untrusted kode; tilgang til ressurser må også kontrolleres.
 
-```text
-Java Source
-     │
-     ▼
-Compiler
-     │
-     ▼
-Java Bytecode
-     │
-     ▼
-JVM / Verifier
-     │
-     ▼
-Native Execution
-```
-
-Bytecode kan verifiseres før eller under execution slik at operations holder seg innenfor sandboxen.
-
-Andre languages kan også compile til JVM bytecode.
-
-Boka nevner blant annet:
-
-```text
-Python
-Ruby
-JavaScript
-```
-
-som examples.
-
-Dermed kan JVM conceptually fungere som:
-
-```text
-Language-Independent Sandbox
-```
-
-så lenge language kan representeres godt i JVM sin intermediate representation.
-
-Boka peker samtidig på at dette kan være vanskeligere for low-level languages som:
-
-```text
-C
-Fortran
-```
-
-fordi deres memory model passer mindre naturlig med Java bytecode.
-
----
+Andre språk, blant annet implementasjoner av Python, Ruby og JavaScript, kan målrettes mot JVM. Low-level språk som C og Fortran har memory models som kan være vanskeligere å representere direkte i en slik managed runtime.
 
 ## Comparing Hardware and Software Protection {.semantic-numbered}
 
-Hardware og software protection forsøker å løse samme grunnproblem:
-
-> **Untrusted code skal ikke få tilgang til resources det ikke har permission til å bruke.**
-
-Men enforcement skjer forskjellige steder.
-
 | | Hardware Protection | Software Protection |
 |---|---|---|
-| Enforcement | CPU / MMU | Runtime / verifier / rewritten code |
-| Memory checks | Page/segment permissions | Inserted checks / safe references |
-| Control-flow checks | Hardware privilege mechanisms | Branch verification / valid targets |
-| Failure | Hardware exception | Sandbox/runtime exception |
-| Typical boundary | Between processes / kernel | Can also exist inside one process |
-| Trust | Hardware + kernel | Runtime + verifier / compiler assumptions |
-| Flexibility | Architecture-specific | Can be application-specific |
-| Performance | Very fast hardware checks | Depends on checks and optimization |
-
-Vi kan se flere direkte parallels.
+| Enforcement | CPU/MMU | Verifier, runtime eller rewritten code |
+| Memory checks | Page/segment permissions | Inserted checks eller safe references |
+| Control flow | Privilege- og execute-mekanismer | Verifiserte branches og tillatte targets |
+| Boundary | Typisk mellom address spaces eller privilege levels | Kan også ligge innenfor samme process |
+| Failure | Hardware exception | Runtime exception eller avvist kode |
+| Trust | Hardware og kernel | Verifier, runtime og relevante safety-antakelser |
+| Performance | Raske hardware checks | Avhenger av checks og optimalisering |
+| Flexibility | Avhenger av hardware-støtte | Kan tilpasses application og language |
 
 ### Base and Bounds
 
-Hardware:
-
-```text
-Memory Address
-      ↓
-Base / Bound Hardware
-      ↓
-Allowed?
-```
-
-Software:
-
-```text
-Memory Address
-      ↓
-Inserted Base / Bound Checks
-      ↓
-Allowed?
-```
+Hardware sammenligner memory address med registers eller annen protection state. SFI kan håndheve tilsvarende bounds med checks som er satt inn i programkoden.
 
 ### Memory Permissions
 
-Hardware:
-
-```text
-Page Table
-→ R / W / X
-```
-
-Software:
-
-```text
-Language / Runtime
-→ operation permitted?
-```
+Hardware bruker blant annet R/W/X-bits. Software kan begrense memory access og tillatte operations gjennom språkregler, safe references og verification.
 
 ### Invalid Access
 
-Begge ender conceptually i:
-
-```text
-Illegal Operation
-      ↓
-Protection Boundary
-      ↓
-Stop / Exception
-```
-
-Forskjellen er **hvem som håndhever boundary-en**.
-
----
+Begge modellene skal stoppe en operasjon som bryter den aktuelle protection boundary. Forskjellen er hvor kontrollen håndheves. I praksis kan hardware og software protection utfylle hverandre.

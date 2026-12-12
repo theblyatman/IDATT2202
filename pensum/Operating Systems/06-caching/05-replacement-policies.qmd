@@ -5,284 +5,84 @@ toc-depth: 3
 
 ## From Cache Lookup to Replacement Policies {.semantic-numbered}
 
-I `Memory Cache Lookup` lærte vi hvordan `Fully Associative`, `Direct Mapped` og `Set Associative` bestemmer **hvor en RAM memory block kan lagres**, og hvordan hardware finner den igjen ved en `cache lookup`.
-
-Men hva skjer når CPU etterspør en ny block, og `alle plassene denne blocken har lov til å bruke allerede er opptatt`?
-
 ::: {.callout-note .semantic-definition title="Definisjon"}
-[Replacement Policy]{.term} — Regelen som bestemmer hvilken `eksisterende cached block eller page` som skal `erstattes` når det ikke finnes en ledig tillatt plass til de nye dataene.
+[Replacement Policy]{.term} — Regelen som velger hvilken cached block eller resident page som skal erstattes når en ny trenger plass og alle tillatte plasser er opptatt.
 :::
 
 ![Address Translation](images/ReplacementPolicy.png){#fig-process-abstraction width=95% fig-align="center"}
 
-- En `Direct Mapped Cache` har ikke noe valg når den eneste tillatte entry-en er opptatt: Den eksisterende blocken må erstattes. 
-- I en `Set Associative Cache` kan policyen derimot velge mellom `ways` i det aktuelle settet. 
-- En `Fully Associative Cache` har enda flere mulige kandidater.
-
-Målet er `høy cache hit rate` og lav forventet `access latency`. 
-
-Men ingen praktisk replacement policy fungerer best for `alle programmer`: Den må gjøre antakelser om **hvilke data som kommer til å bli brukt igjen**.
-
----
+En direct mapped cache har bare én mulig victim. Set associative caches velger mellom ways i det aktuelle set-et, mens fully associative caches kan velge mellom alle entries. Målet er høy hit rate og lav latency, men ingen praktisk policy er best for alle access patterns.
 
 ## Replacement Policy Fundamentals {.semantic-numbered}
 
 ### When Is Replacement Necessary?
 
-En `cache miss` betyr at dataene ikke finnes i det aktuelle cache-nivået. Det betyr derimot ikke automatisk at vi må erstatte noe.
+- **Hit:** Data finnes allerede. Ingen ny plass trengs.
+- **Miss + free entry:** Fyll en ledig, tillatt entry.
+- **Miss + no free entry:** Velg en victim og frigjør plassen.
 
-Vi skiller mellom tre situasjoner:
-
-1. **Hit:** Den etterspurte blocken finnes allerede. Ingen ny plass trengs.
-2. **Miss + free entry:** Blocken kan hentes inn i en ledig tillatt entry.
-3. **Miss + no free entry:** En eksisterende block må velges som `victim` og fjernes eller skrives videre før plassen gjenbrukes.
-
-`Victim Block` / `Victim Page` — Den eksisterende blocken eller pagen som er valgt for `eviction`.
-
-```text
-Cache Set 1 (2-way) 
-    Way 0: [ Block A ]
-    Way 1: [ Block B ]
-
-Request Block C → MISS
-                  │
-                  ▼
-         Both ways occupied
-                  │
-                  ▼
-        Choose A or B as victim
-                  │
-                  ▼
-        Store C in victim´s place
-```
-
-> Policyen får bare velge mellom `tillatte plasseringer`. Hvis `Block C` mapper til `Set 0`, hjelper det ikke at det finnes ledig plass i `Set 1`. 
-
-Ved `write-back caching` må en endret (`dirty`) block også håndteres før den kan forkastes. En uendret (`clean`) kopi kan som regel fjernes uten å skrive data tilbake til neste nivå.
-
----
+En dirty block må håndteres før den erstattes hvis endringene skal bevares. En clean block kan vanligvis forkastes uten write-back. Policyen kan bare velge victims blant de tillatte plasseringene.
 
 ### Cache Blocks vs. Physical Page Frames
 
-De samme replacement-prinsippene brukes på flere nivåer i `memory hierarchy`, men `blocken som erstattes` og `kostnaden ved en miss` er forskjellig.
-
----
-
-| CPU / Hardware Cache | OS / Demand-Paged Virtual Memory |
+| CPU cache | Demand-paged virtual memory |
 |---|---|
-| Lagrer `cache blocks` / `cache lines` | Bruker RAM til å holde `virtual pages` i `physical page frames` |
-| En miss kan bety tilgang til L2, L3 eller RAM | En ikke-resident page kan utløse `page fault` |
-| Hardware må velge svært raskt | Kernel kan bruke mer omfattende bookkeeping |
-| Replacement skjer innenfor tillatte cache entries/ways | Kernel velger en egnet resident physical page som kan frigjøres |
-| Eviction kan kreve write-back til neste cache-nivå | En dirty page kan kreve write-back til backing storage |
+| Holder cache lines | RAM holder virtual pages i physical frames |
+| Miss kan løses i neste cache eller RAM | Ikke-resident page kan utløse page fault |
+| Hardware velger victim svært raskt | Kernel kan bruke mer omfattende bookkeeping |
+| Dirty block skrives til neste nivå | Dirty page kan kreve write-back til backing storage |
 
----
-
-For eksempel kan en L1-cache-miss løses av L2-cache uten at kernel involveres. 
-
-En `page fault` er en **annen mekanisme**: CPU trapper til kernel når en virtual page ikke kan aksesseres med den gjeldende mappingen, og kernel må håndtere årsaken.
-
-Når kernel `erstatter en resident page`, må den blant annet oppdatere relevante `page table entries`, håndtere aktuelle `TLB entries`, og lagre dirty data dersom de må bevares. Dette inngår i den større mekanismen for `demand paging` som vi utdyper i `07-virtual-memory`.
-
----
+Ved page replacement må kernel også oppdatere page tables og eventuelle TLB entries. Den mekanismen kommer i `06-memory-mapped-files.qmd`.
 
 ### Evaluating Policies with Reference Strings
 
-For å forstå forskjellen mellom `FIFO`, `LRU` og andre replacement policies, må vi kunne følge **hvilke pages som ligger i RAM etter hver memory access**.
+[Reference String]{.term} — Rekkefølgen pages etterspørres i. Anta tre tomme frames og sekvensen `A B C A D`.
 
-[Reference String]{.term} — En liste som viser rekkefølgen et program forsøker å bruke forskjellige memory pages i. Vi bruker bokstaver som navn på sidene, slik at vi kan konsentrere oss om *hvilken page som brukes*, i stedet for de konkrete memory addresses.
+| Reference | Frame 1 | Frame 2 | Frame 3 | Resultat |
+|---|---|---|---|---|
+| A | A | – | – | Fault |
+| B | A | B | – | Fault |
+| C | A | B | C | Fault |
+| A | A | B | C | Hit |
+| D | ? | ? | ? | Fault; velg victim |
 
-**Et konkret eksempel:**
-
-```text
-Reference String: A  B  C  A  D
-Available Frames: 3
-Initially:       [ – | – | – ]
-```
-
-Dette betyr:
-
-- `A B C A D`: Programmet bruker først **Page A**, deretter **Page B**, **Page C**, **Page A igjen** og til slutt **Page D**.
-- `3 frames`: Vi antar at det finnes **tre plasser i RAM** til disse sidene. Hver `physical page frame` har plass til **én memory page**.
-- `[ – | – | – ]`: Alle tre plassene er tomme når eksempelet starter.
-
-**Forskjellen mellom page og frame:** En `page` er en del av prosessens *virtual memory*. En `frame` er plassen i *physical memory (RAM)* hvor en page kan ligge. I denne forenklede modellen betyr `page fault` at siden som etterspørres ikke ligger i noen av de tre tilgjengelige framene, slik at den må lastes inn.
-
-**Slik leser vi en Reference String**
-
-Vi går gjennom bokstavene **fra venstre mot høyre, én access om gangen**. Ved hver access spør vi:
-
-1. `Ligger pagen allerede i en frame?` Da får vi en `Hit`, og ingen page fault oppstår i denne modellen.
-2. `Ligger ikke pagen i RAM, men finnes det en tom frame?` Da får vi en `Page Fault` og legger pagen i den ledige framen.
-3. `Ligger ikke pagen i RAM, og er alle tre frames opptatt?` Da får vi en `Page Fault`, og en `Replacement Policy` må velge hvilken eksisterende page som skal fjernes (`victim`).
-
-La oss følge de fire første referansene:
-
-| Steg | Page som brukes | Frame 1 | Frame 2 | Frame 3 | Resultat | Hvorfor? |
-|---:|:---:|:---:|:---:|:---:|---|---|
-| Start | – | – | – | – | – | RAM-plassene er tomme |
-| 1 | A | A | – | – | **Fault** | A mangler og lastes inn |
-| 2 | B | A | B | – | **Fault** | B mangler og lastes inn |
-| 3 | C | A | B | C | **Fault** | C mangler og lastes inn |
-| 4 | A | A | B | C | **Hit** | A ligger allerede i Frame 1 |
-
-Etter steg 4 ser RAM slik ut:
-
-```text
-Physical Memory (RAM)
-
-Frame 1  [ Page A ]  ← Nettopp brukt
-Frame 2  [ Page B ]
-Frame 3  [ Page C ]
-
-Alle tre frames er nå opptatt.
-```
-
-**Hva skjer når programmet trenger Page D?**
-
-Den siste referansen er `D`. Men D ligger **ikke** i RAM, og **alle frames er opptatt**.
-
-```text
-Request Page D
-       ↓
-D is not in RAM → Page Fault
-       ↓
-All 3 frames occupied
-       ↓
-Choose a Victim Page
-       ↓
-Replace victim with D
-```
-
-Det er nå vi trenger en `Replacement Policy`. Vi må velge om **A, B eller C** skal fjernes for å gi plass til D.
-
-De ulike algoritmene gjør ulike valg.
-
----
+En page er en del av virtual memory; en frame er plassen i RAM. Gå fra venstre mot høyre i sekvensen. En manglende page gir fault også når en frame er ledig. Først når alle frames er opptatt, må policyen velge en victim.
 
 ## Replacement Algorithms {.semantic-numbered}
 
 ### Random Replacement
 
-`Random Replacement` — Velger tilfeldig én av de tillatte cached blocks/pages som skal erstattes.
-
-```text
-Full Cache Set: [ A | B | C ]
-Request D → MISS
-          ↓
-Random victim: B
-          ↓
-After:          [ A | D | C ]
-```
-
-Fordelen:
-
-- At policyen krever `svært lite bookkeeping` og kan implementeres raskt. 
-- Den `forsøker ikke å måle` hva som har vært brukt nylig eller ofte. 
-- Dette kan passe når lookup og replacement `må være billige`, slik som i raske hardware caches.
-
-Ulempen:
-
-- At en tilfeldig beslutning kan kaste ut en block som `programmet trenger igjen umiddelbart`. 
-- Resultatet kan derfor `variere mellom kjøringer`. 
-- Derimot unngår tilfeldigheten en `systematisk dårlig beslutning` for enkelte faste access patterns.
-
----
+Velger en tilfeldig victim blant de tillatte entries. Krever lite bookkeeping og kan unngå systematiske konflikter i enkelte mønstre, men kan også kaste ut data som skal brukes igjen umiddelbart. Resultatet varierer mellom kjøringer.
 
 ### First-In-First-Out (FIFO)
 
-`FIFO (First-In-First-Out)` — Erstatter den blocken eller pagen som `ble lastet inn først`, og derfor har ligget lengst i cache/RAM.
+FIFO erstatter den pagen som har ligget lengst i cache eller RAM. En kø holder innlastingsrekkefølgen; **hits endrer ikke køen**.
 
-Policyen følger altså `insertion order`, ikke når dataene ble brukt sist.
-
-**Eksempel: 3 frames, reference string `A B C A D`.**
-
-```text
-A → Fault → [ A | – | – ]
-B → Fault → [ A | B | – ]
-C → Fault → [ A | B | C ]
-A → Hit   → [ A | B | C ]  (A remains oldest)
-D → Fault → [ D | B | C ]  (evict A)
-```
-
-Ved den fjerde referansen brukes `A` på nytt, men **FIFO endrer ikke rekkefølgen på en hit**. 
-
-`A` er fortsatt den `eldste innlastede pagen` og blir derfor kastet ut når `D` ankommer.
-
-FIFO er enkel å implementere med en kø, men kan fungere svært dårlig når et program gjentar gjennomganger av en datamengde som akkurat ikke får plass i cache.
+I eksempelet `A B C A D` erstattes A når D skal inn, selv om A nettopp ble brukt. FIFO er enkel, men kan være dårlig ved gjentatte scans.
 
 ### Optimal Cache Replacement (MIN)
 
-`MIN` / `Optimal Replacement` — Erstatter den blocken som `skal brukes lengst fram i tid`. Hvis en block aldri skal brukes igjen, er den en naturlig kandidat.
+MIN velger den resident pagen som skal brukes lengst fram i tid. En page som aldri brukes igjen, er en naturlig victim. For `A B C A D` med framtidige referanser `B A E B ...` kan C erstattes dersom den ikke brukes igjen.
 
-For å ta beslutningen må vi se `framover i den resterende reference string`.
-
-```text
-Current Frames: [ A | B | C ]
-Request: D → Fault
-
-Future References:  B  A  E  B  ...
-
-A: used later
-B: used soon
-C: never used again  ← evict C
-
-New Frames: [ A | B | D ]
-```
-
-Dette er den teoretisk optimale strategien for å `minimere antall misses` ved en `kjent reference string og fast kapasitet`. 
-
-`Hvorfor brukes ikke MIN direkte?` - Hardware og kernel kjenner vanligvis ikke programmets fremtidige memory accesses. MIN krever derfor informasjon vi normalt ikke har ved runtime. MIN er likevel svært nyttig som `et sammenligningsgrunnlag**`: Ingen annen replacement policy kan få færre misses enn MIN under de samme forutsetningene. Den er ikke det samme som `prefetching`; prefetching prøver å hente data *før* en etterspørsel oppstår.
+MIN gir færrest mulige misses for en kjent reference string og fast kapasitet. Kernel kjenner normalt ikke framtidige accesses. Algoritmen fungerer derfor som et teoretisk sammenligningsgrunnlag, ikke en vanlig runtime-policy. MIN er heller ikke prefetching: den velger victim, ikke når data skal hentes.
 
 ### Least Recently Used (LRU)
 
-`LRU (Least Recently Used)` — Erstatter blocken som `ikke har blitt brukt på lengst tid`.
+LRU erstatter pagen som ikke har vært brukt på lengst tid. Ved temporal locality er nylig brukte pages ofte verdt å beholde. En hit oppdaterer rekkefølgen.
 
-LRU bruker altså `fortiden` til å `gjette fremtiden`: Hvis et program viser `temporal locality`, er data som nylig ble brukt ofte verdt å beholde.
-
-**Samme eksempel: 3 frames, `A B C A D`.**
-
-```text
-A → Fault → [ A | – | – ]
-B → Fault → [ A | B | – ]
-C → Fault → [ A | B | C ]
-A → Hit   → [ A | B | C ]  (A is now most recent)
-D → Fault → [ A | D | C ]  (evict B)
-```
-
-Når `A` brukes på nytt, teller det som en fersk access. Derfor er `B` den minst nylig brukte pagen når `D` skal inn.
-
-**Dette er hovedforskjellen mellom FIFO og LRU:**
+I `A B C A D` blir A nylig brukt ved fjerde referanse. B blir dermed victim når D skal inn.
 
 | | FIFO | LRU |
 |---|---|---|
-| Hva måles? | Tid siden innlasting | Tid siden siste access |
-| Endrer en hit prioriteten? | Nei | **Ja** |
-| Victim ved `A B C A D` | `A` | `B` |
+| Måler | Tid siden innlasting | Tid siden siste access |
+| Endres ved hit? | Nei | Ja |
+| Victim for `A B C A D` | A | B |
 
-> Nøyaktig LRU kan blant annet modelleres som en ordnet liste der hver access flytter den brukte blocken til fronten. I software er dette relativt håndterbart, men å oppdatere rekkefølgen for alle hardware cache accesses eller svært mange physical pages kan være dyrt. Derfor brukes ofte approksimasjoner.
-
+Eksakt LRU kan modelleres med en ordnet liste som oppdateres ved hver access. For svært mange memory accesses blir dette dyrt.
 
 ### Least Frequently Used (LFU)
 
-`LFU (Least Frequently Used)` — Erstatter blocken som `har blitt etterspurt færrest ganger` innenfor den perioden systemet måler.
-
-```text
-Cached Block   Access Count
-A              15
-B               2  ← LFU victim
-C              10
-
-Request D → Replace B
-```
-
-LFU legger mer vekt på `popularity` enn på `recency`. Det gjør strategien interessant ved `Zipf workloads`, slik som web-innhold der noen få objekter får svært mange requests over tid.
-
-Et problem er at en block som var populær tidligere kan beholde en høy count selv om den ikke lenger brukes. Praktiske LFU-varianter kan derfor bruke et **tidsvindu eller redusere betydningen av gamle accesses**.
-
-`LRU` kan fungere godt for et nåværende `working set`, mens `LFU` kan være bedre til å beholde objekter som er populære over lengre tid. Det finnes ingen universelt beste policy.
-
----
+LFU velger pagen med færrest registrerte accesses. Hvis A, B og C er brukt henholdsvis 15, 2 og 10 ganger, velges B. LFU passer særlig ved stabile popularitetsmønstre, som Zipf-workloads. Gamle populære data kan imidlertid bli liggende lenge; et tidsvindu eller aging kan redusere dette problemet.
 
 ## Evaluating Replacement Policies {.semantic-numbered}
 
@@ -362,18 +162,9 @@ Ved `D` i `Step 5` ligger `A`, `B` og `C` i RAM. Ser vi framover, kommer `B` all
 
 **Eksamensmetode:** Skriv opp reference string, tegn én slot per frame, gå fra venstre mot høyre, og oppdater victim-regelen etter hvert steg. **En hit gir aldri en page fault**, men kan endre LRU-rekkefølgen. **Tell også faults når de tomme framene fylles første gang.**
 
----
-
 ### Sequential Scans and Poor Replacement Decisions
 
-Se for deg et program som stadig går gjennom fem pages, men bare har fire frames:
-
-```text
-Reference String: A B C D E | A B C D E | A B C D E
-Frames:           4
-```
-
-Et tilsvarende access pattern kan oppstå når en C-loop besøker én adresse i hver memory page, gjentatte ganger:
+Anta fire frames og sekvensen `A B C D E | A B C D E | A B C D E`.
 
 ```c
 #define PAGE_SIZE 4096
@@ -389,22 +180,9 @@ for (int round = 0; round < 3; round++) {
 }
 ```
 
-*Koden illustrerer et access pattern med én access per antatt 4 KB page. Hvilke faktiske cache misses eller page faults som oppstår ved kjøring, avhenger av systemets minneoppsett og hvilke pages som allerede er resident.*
+Koden illustrerer et gjentatt access pattern med én tilgang per antatt 4 KiB page. Faktiske page faults avhenger av hvor mange pages som er resident og systemets minneoppsett.
 
-Når en femte page hentes inn, må én av de fire eksisterende erstattes. Ved `FIFO` og `LRU` blir denne ofte akkurat den som kommer først ved neste runde av skanningen:
-
-```text
-Cache: [ A | B | C | D ]
-Request E → Evict A
-Request A → Evict B
-Request B → Evict C
-Request C → Evict D
-           ...
-```
-
-For hele sekvensen over gir både FIFO og LRU **15 faults av 15 referanser**. MIN ville gitt **7 faults**, fordi den kan beholde de pagene som kommer først i neste runde og erstatte en som blir brukt senere.
-
-Dette er et viktig moteksempel til ideen om at `temporal locality` eller `LRU` alltid gir gode resultater: Når `working set` er større enn tilgjengelig kapasitet, kan replacement-valgene føre til `thrashing`.
+FIFO og LRU kaster ut A når E skal inn, deretter B når A skal inn, osv. De får **15 faults av 15 referanser**. MIN kan se framover og får bare **7 faults**. Dette viser at LRU ikke alltid gir god ytelse, særlig hvis en gjentatt scan er større enn kapasiteten.
 
 ### Belady's Anomaly
 
@@ -457,21 +235,15 @@ Andre forhold kan også påvirke valg av victim. I en `file cache` kan objekter 
 
 **Hovedpoenget:** En replacement policy bør vurderes ut fra **access pattern, antall mulige slots og kostnaden ved en miss**, ikke bare hvor enkel algoritmen er.
 
----
-
 ## Approximating LRU in Practice {.semantic-numbered}
 
 ### Why Exact LRU Is Expensive
 
-For å gjennomføre nøyaktig `LRU` må systemet vite **hvilken page som ble brukt sist**, og holde en korrekt rekkefølge etter *hver access*.
-
-I en CPU-cache må beslutningene skje med svært lav latency. I et OS kan det være tusenvis eller millioner av resident pages, og kernel kan ikke håndtere et `system call` eller en trap for hver vanlige memory access bare for å oppdatere en LRU-liste.
-
-I stedet brukes ofte `used/accessed bits` og periodiske gjennomganger for å **anslå om en page har blitt brukt nylig**. Slike bits kan oppdateres av hardware, mens kernel kan lese og nullstille dem. Detaljene varierer mellom CPU-arkitekturer; noen systemer må emulere deler av denne informasjonen.
+Eksakt LRU må registrere hver access. Kernel kan ikke ta en trap for hver vanlig load/store bare for å oppdatere en liste. I stedet brukes ofte hardware-støttede **used/accessed bits**, som kernel leser og nullstiller i intervaller. Detaljene varierer mellom arkitekturer.
 
 ### Clock Algorithm — Second Chance
 
-`Clock Algorithm` / `Second Chance` — En tilnærming til LRU der hver page får en `used bit`, og en `clock hand` undersøker frames i en sirkulær rekkefølge.
+Clock tilnærmer LRU med en used bit per page og en clock hand som går rundt i en sirkulær liste.
 
 ```{=html}
 <svg width="820" height="300" viewBox="0 0 820 300" role="img" aria-label="Clock replacement algorithm: fire page frames in a circle; pages with used bit 1 get a second chance, and the first frame with used bit 0 can be evicted" style="display:block;max-width:100%;margin:1.25rem auto;">
@@ -508,143 +280,38 @@ I stedet brukes ofte `used/accessed bits` og periodiske gjennomganger for å **a
 </svg>
 ```
 
-*Konseptuell illustrasjon: `clock hand` starter på A. Den nullstiller used-bitene til A og B før C velges som victim.*
+- `used = 1`: Pagen har vært brukt siden forrige nullstilling. Sett biten til 0 og gå videre.
+- `used = 0`: Velg pagen som victim.
 
-- **Used bit = 1:** Pagen har blitt brukt siden siste gang biten ble nullstilt. Gi den en ny sjanse: sett biten til `0` og gå videre.
-- **Used bit = 0:** Pagen har ikke vist nylig bruk i dette intervallet. Den kan velges som victim.
-
-```text
-       Clock Hand
-           │
-           ▼
-     Examine Frame
-           │
-       Used Bit?
-        /     \
-       1       0
-       │       │
-       ▼       ▼
-  Set Bit=0   Select Victim
-       │       │
-       ▼       ▼
-  Next Frame  Replace Page
-```
-
-**Eksempel: Fire frames, clock hand starter på A.**
-
-```text
-Frame:       A     B     C     D
-Used Bit:    1     1     0     1
-Clock Hand:  ^
-```
-
-På en miss må vi finne en victim:
-
-1. Undersøk `A`: `used = 1` → nullstill til `0`, flytt videre.
-2. Undersøk `B`: `used = 1` → nullstill til `0`, flytt videre.
-3. Undersøk `C`: `used = 0` → velg `C` som victim.
-4. Erstatt `C` med den etterspurte pagen. Clock hand fortsetter derfra ved neste behov for eviction.
+**Eksempel:** Fire frames; clock hand starter på A.
 
 ```text
 Before: [ A(1) | B(1) | C(0) | D(1) ]
-                         ↑ victim
-
+           ^
+1. A: clear used, move on
+2. B: clear used, move on
+3. C: used = 0, replace with X
 After:  [ A(0) | B(0) | X(1) | D(1) ]
 ```
 
-Det siste diagrammet antar at den nylig innlastede pagen `X` markeres som brukt. Den nøyaktige håndteringen av used-biten ved innlasting varierer mellom implementasjoner.
-
-Clock kjenner **ikke eksakt recency-rekkefølge**. Den skiller hovedsakelig mellom pages som har vært brukt siden forrige sjekk, og pages som ikke har vært det. Derfor er dette en **approximation of LRU**, ikke vanlig LRU.
+Her antar vi at den nye pagen markeres som brukt. Hånden fortsetter til neste frame. Clock kjenner ikke eksakt recency-rekkefølge; den registrerer aktivitet siden siste sjekk.
 
 ### Nth Chance and Background Page Reclamation
 
-`Nth Chance` utvider Clock med en teller, for eksempel `notInUseSince`, som måler **hvor mange gjennomganger en page har gått uten å bli registrert brukt**.
+Nth Chance gir en page flere sjanser ved å telle hvor mange sweeps den ikke har vært brukt. Ved registrert bruk nullstilles telleren. En mulig modell er å reclaim etter N påfølgende sweeps uten bruk:
 
 ```c
+// Conceptual pseudocode
 if (page_is_used) {
     notInUseSince = 0;
-} else if (notInUseSince < N) {
-    notInUseSince++;
-} else {
+    clear_used_bit();
+} else if (++notInUseSince >= N) {
     reclaim_page();
 }
 ```
 
-Dette er **konseptuell pseudokode i C-stil**, ikke et ferdig program: `page_is_used` og `reclaim_page()` representerer OS-operasjoner.
-
-En page som nylig har vært brukt får dermed flere sjanser, mens pages som forblir inaktive gjennom flere sweeps etter hvert kan frigjøres. Dette gir en mer gradert vurdering enn én enkelt used bit.
-
-`Clock` og `Nth Chance` kan kjøres på to måter:
-
-**Synchronous Reclamation:** Kernel søker etter en victim når en page fault krever en ledig frame. Ulempen er at fault-handling kan bli langvarig, særlig hvis en dirty page må skrives tilbake først.
-
-**Asynchronous Reclamation:** En kernel thread går gjennom pages i bakgrunnen, identifiserer lite brukte pages og kan skrive dirty pages tilbake. Dermed kan systemet holde en pool av frames som raskere kan frigjøres ved behov.
-
-```text
-Background Kernel Thread
-           │
-           ▼
-    Scan Physical Frames
-           │
-     Recent Usage?
-       /       \
-     YES        NO
-      │         │
-   Keep Page   Check Dirty State
-                │
-                ▼
-        Write Back if Needed
-                │
-                ▼
-      Make Frame Reclaimable
-                │
-                ▼
-         Future Page Fault
-                │
-                ▼
-       Frame Available Faster
-```
-
----
+En synkron policy leter etter en victim når en page fault trenger en ledig frame. Det kan bli dyrt hvis en dirty page først må skrives tilbake. En asynkron policy lar en kernel thread skanne pages og skrive dirty pages tilbake i bakgrunnen, slik at flere frames raskt kan frigjøres ved behov.
 
 ## Replacement Policies — The Big Picture {.semantic-numbered}
 
-`Cache Lookup` avgjør **hvor en block kan være lagret**. `Replacement Policy` avgjør **hvilken eksisterende block som skal fjernes** når alle tillatte plasser er opptatt. Hvilke data som beholdes, påvirker fremtidig `hit rate`, og dermed hele `memory hierarchy` sin performance.
-
-```text
-              Cache Miss / Page Fault
-                        │
-                        ▼
-               No Available Slot
-                        │
-                        ▼
-               Replacement Policy
-                        │
-        ┌───────────────┼────────────────┐
-        ▼               ▼                ▼
-      FIFO             LRU              MIN
-   Oldest In      Least Recently    Farthest Future
-                        │
-                        ▼
-                Select Victim Page
-                        │
-                        ▼
-           Evict / Write Back if Needed
-                        │
-                        ▼
-                Load Requested Page
-                        │
-                        ▼
-               Future Hit Rate Changes
-```
-
-**Viktig å huske:**
-
-- `FIFO` erstatter **eldst innlastede** block/page. Hits endrer ikke køen.
-- `LRU` erstatter **minst nylig brukte**. Hits påvirker recency og dermed neste victim.
-- `MIN` erstatter den som skal brukes **lengst fram i tid**. Den er optimal, men krever framtidskunnskap.
-- `LFU` erstatter den som har blitt brukt **sjeldnest**, og kan fungere godt ved stabile popularitetsmønstre.
-- `Belady's Anomaly` viser at FIFO i enkelte tilfeller får **flere faults med flere frames**.
-- `Clock` og `Nth Chance` bruker `used bits` og sweeps for å anslå hvilke pages som er gode victims uten eksakt LRU-bookkeeping.
-- En `cache miss` er **ikke det samme som en page fault**. Algoritmene gjelder begge nivåer, men mekanismene og kostnadene er forskjellige.
-
+Lookup organization avgjør hvor en block kan ligge; replacement policy velger hvilken block som fjernes. Valget påvirker framtidig hit rate. Ved regneoppgaver er det særlig viktig å skille FIFO sin innlastingsrekkefølge fra LRU sin bruksrekkefølge og MIN sin framtidskunnskap.

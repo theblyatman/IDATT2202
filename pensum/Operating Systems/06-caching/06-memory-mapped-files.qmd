@@ -5,81 +5,31 @@ toc-depth: 3
 
 ## Memory-Mapped Files {.semantic-numbered}
 
-I `Replacement Policies` lærte vi hvordan kernel kan velge en `victim page` når en ny memory page trenger plass i RAM, og hvordan `dirty pages` må håndteres før en fysisk page frame kan gjenbrukes.
-
-Men dette reiser et nytt spørsmål:
-
-> **Kan OS la et program arbeide med data fra en fil ved å bruke vanlige memory accesses, uten at programmet må hente hver del av filen med `read()`?**
-
 ::: {.callout-note .semantic-definition title="Definisjon"}
-[Memory-Mapped File]{.term} — En fil som kobles til et område i en prosess sitt `virtual address space`, slik at programmet kan lese og eventuelt endre filinnhold gjennom vanlige `load`- og `store`-instructions.
+[Memory-Mapped File]{.term} — En fil som kobles til et område i prosessens virtual address space, slik at programmet kan lese og eventuelt endre filinnhold med vanlige load/store-instructions.
 :::
 
-```text
-File on Storage
-       │
-       ▼
-  mmap() creates mapping
-       │
-       ▼
-Process Virtual Address Space
-       │
-       ▼
-Application accesses mapped address
-       │
-       ├── Page resident     → Access physical memory
-       │
-       └── Page not resident → Page Fault → Kernel handles it
-```
-
-Det sentrale er `forskjellen` mellom å opprette en mapping og å laste inn data: `mmap()` gjør filen tilgjengelig som et virtuelt memory-område. 
-
-Dataene kan først hentes inn i RAM når programmet faktisk bruker en adresse i dette området — `demand paging`.
-
-Dette knytter sammen `File I/O`, `Address Translation`, `Page Tables`, `TLB`, `Page Faults` og `Replacement Policies`.
-
----
-
+`mmap()` oppretter en virtuell mapping. Det betyr ikke at hele filen lastes inn i RAM. Kernel kan hente eller mappe individuelle file pages ved første tilgang (**demand paging**).
 
 ## Page Cache {.semantic-numbered}
 
-[Page Cache]{.term} — Et område i `RAM` hvor kernel lagrer **midlertidige kopier av filinnhold fra storage (disk)**, slik at programmer kan få raskere tilgang til dataene.
-
-Når et program leser fra en fil, kan kernel hente dataene fra disk og lagre dem i `page cache`. Hvis de samme dataene etterspørres igjen, kan de hentes direkte fra RAM uten en ny disk access.
+[Page Cache]{.term} — Physical frames i RAM som kernel bruker til å beholde kopier av filinnhold. Gjentatt lesing kan dermed unngå ny disk-I/O.
 
 ```text
-         File on Disk
-               |
-               v
-        Page Cache (RAM)
-               |
-         +-----+-----+
-         |           |
-         v           v
-       read()       mmap()
-         |           |
-         v           v
-   Copy data to   Map same physical
-   user buffer    page into process
+              File on storage
+                    ↓
+              Page cache (RAM)
+              /              \
+     read(): copy          mmap(): map page
+          ↓                    ↓
+     User buffer           Virtual address
 ```
 
-**Forskjellen mellom `read()` og `mmap()`:**
-
-- **`read()`:** Kopierer filinnhold fra `page cache` til et eget buffer i prosessens `user space`.
-- **`mmap()`:** Lar kernel mappe den samme fysiske siden inn i prosessens `virtual address space`, slik at programmet kan lese data gjennom vanlige memory accesses.
-
-Ved en skrivbar `shared mapping` kan endringer oppdatere filens cached pages. Disse markeres som `dirty` og kan senere skrives tilbake til disk.
-
-**Viktig:** `Page Cache` er ikke et separat fysisk minne. Den består av vanlige `physical page frames` i RAM som kernel bruker til å cache filinnhold.
-
-
----
+`read()` kopierer bytes til et eget user-space buffer. `mmap()` kan mappe den eksisterende fysiske file pagen direkte inn i prosessens address space. Ved en skrivbar shared mapping kan endringer markeres dirty og senere skrives tilbake til filen.
 
 ## The Memory-Mapped File Abstraction {.semantic-numbered}
 
 ### Traditional File I/O — read() and write()
-
-Vanlig fil-I/O bruker eksplisitte `system calls`. Programmet åpner en fil og ber kernel kopiere data inn i et buffer som tilhører prosessens eget `address space`.
 
 ```c
 #include <fcntl.h>
@@ -95,366 +45,132 @@ if (fd != -1) {
 }
 ```
 
-`read()` returnerer antall bytes som faktisk ble lest, `0` ved end-of-file og `-1` ved feil. Den er ikke garantert å fylle hele bufferet.
-
-```text
-File on Storage
-       │  (if not already cached)
-       ▼
-Kernel Page Cache / File Buffers
-       │
-       │ read() copies bytes to user space
-       ▼
-Application's Own Buffer
-       │
-       ▼
-Program reads / modifies buffer
-```
-
-`read()` - gir programmet en `egen kopi av byte-verdiene i sitt buffer`. Hvis programmet endrer `buffer[0]`, endres ikke filen automatisk. For å sende endringer tilbake må det bruke `write()` eller andre filoperasjoner.
-
-Dette er en enkel og nyttig modell, men et program som arbeider med store filer må selv holde oversikt over hvilke deler det leser, hvor dataene ligger i bufferet, og når endringer skal skrives ut.
-
----
-
+`read()` returnerer antall bytes som faktisk er lest, 0 ved EOF og -1 ved feil. En read kan returnere færre bytes enn bufferets størrelse. Endringer i `buffer` endrer ikke automatisk filen; programmet må bruke `write()` eller andre filoperasjoner.
 
 ### Memory-Mapped Files — Treating a File as Memory
 
-Ved `memory mapping` kobler kernel et `område med virtuelle adresser` til en fil sine physical adresser. Programmet får en **pointer til starten av dette området**, og kan bruke vanlig C-syntaks til å aksessere filens bytes.
+Kernel kobler et virtuelt adresseområde til file offsets. Programmet får en pointer til området og kan bruke vanlig C-syntaks:
 
 ```c
 char first = mapped[0];
 char next  = mapped[1];
 ```
 
-Disse uttrykkene er vanlige `memory loads`. Det kalles ikke `read()` for hver byte. 
-
----
-
-> I stedet bruker CPU vanlig `address translation` for å finne den aktuelle fysiske pagen, mens kernel håndterer en eventuell `page fault` dersom filens data ikke er tilgjengelige der ennå.
+Dette er memory loads, ikke separate `read()`-kall. CPU bruker vanlig address translation. Kernel involveres ved behov, for eksempel når en page mangler.
 
 ![Address Translation](images/MemoryMappedFilePages.png){#fig-process-abstraction width=95% fig-align="center"}
 
-*Konseptuell modell: Filens pages trenger verken å ligge samlet i RAM eller være lastet inn samtidig. De virtuelle adressene er sammenhengende, mens de fysiske page frames kan ligge forskjellige steder.*
-
-`Hvorfor kan dette være raskere?`
-
-Når filens data allerede finnes i `kernelens page cache`, kan OS mappe den samme fysiske pagen direkte `inn i` prosessens virtual address space.
-
-Dermed kan programmet lese dataene direkte gjennom vanlige memory accesses, uten at de først må kopieres fra kernelens page cache til et eget buffer i user space, slik som ved read().
-
-Her er det viktig å skille mellom to ting:
-
-- **Vanlig fil-I/O:** `read()` kopierer byte-verdier til et buffer som programmet eier.
-- **Memory-mapped I/O:** Programmet aksesserer et virtuelt område som kan mappes til de fysiske pagene som inneholder filens data.
-
-Ved en `shared mapping` kan endringer i dette området behandles som endringer i filens cached pages. Ved en `private mapping` gjelder andre regler gjennom `copy-on-write`, som vi ser senere.
+De virtuelle adressene er sammenhengende, men file pages trenger ikke ligge samlet i RAM eller lastes inn samtidig.
 
 ### Advantages of Memory-Mapped Files
 
-| Advantage | Hva det betyr i praksis |
+| Fordel | Betydning |
 |---|---|
-| `Transparency` | Programmet kan arbeide med filens bytes gjennom pointers, arrays og vanlige `load/store`, uten selv å kontrollere hvilke pages som ligger i RAM. |
-| `Zero-Copy I/O` | Filens cached physical page kan mappes direkte inn i prosessens address space. En separat `read()`-kopiering til user-buffer er ikke nødvendig. |
-| `Pipelining` | Programmet kan begynne å behandle den første tilgjengelige delen av filen uten å laste inn hele filen på forhånd. |
-| `Interprocess Communication` | Flere prosesser kan mappe samme fil og dele data gjennom `MAP_SHARED`, uten å kopiere data mellom separate user-buffers. |
-| `Large Files` | Programmet kan adressere en stor fil uten å ha hele filen resident i RAM; bare pages som trengs, må hentes inn. |
+| Transparency | Programmet bruker pointers og array-indeksering uten å håndtere page loading selv. |
+| Zero-copy I/O | Unngår kopiering fra page cache til et eget user buffer. |
+| Pipelining | Behandling kan starte før hele filen er lastet inn. |
+| IPC | Flere prosesser kan dele file pages med `MAP_SHARED`. |
+| Large files | Bare nødvendige pages trenger å være resident. |
 
-`Zero-copy` betyr her **at vi unngår en bestemt kopiering mellom kernel og user space**, ikke at disk-I/O aldri flytter bytes. Data kan fortsatt måtte overføres fra lagringsmediet til RAM, og CPU-cache har fortsatt sin egen håndtering av data.
-
-`Memory Mapping` er heller ikke automatisk raskest. Opprettelse av mapping, page faults, TLB-aktivitet og tilgangsmønster påvirker kostnaden.
-
----
+Zero-copy betyr ikke at disk-I/O eller CPU-cache aldri flytter data. Mapping, faults og access pattern kan også gjøre `mmap()` dyrere enn vanlig file I/O i enkelte situasjoner.
 
 ## Implementing Memory-Mapped Files {.semantic-numbered}
 
 ### Mapping a File into Virtual Address Space
 
-Når en prosess ber om å mappe en fil, registrerer kernel en sammenheng mellom 
-
-- `et område av virtuelle adresser`
-- `og en bestemt del av filen.`
-
-For en typisk `mmap()`-mapping skjer følgende:
-
-1. Programmet har en `file descriptor` som identifiserer den åpne filen.
-2. `mmap()` ber kernel om et virtuelt område med angitt størrelse, beskyttelse og mapping-type.
-3. Kernel registrerer hvilket filområde de virtuelle adressene tilsvarer, og setter opp nødvendig `virtual memory`-metadata.
-4. Manglende pages kan representeres med `invalid/not-present page table entries`. Kernel trenger **ikke lese inn hele filen ved `mmap()`**.
-5. `mmap()` returnerer en pointer som programmet kan bruke til å aksessere det nye området.
-
----
+1. Programmet åpner filen og får en file descriptor.
+2. `mmap()` angir lengde, permissions, mapping type og offset i filen.
+3. Kernel registrerer sammenhengen mellom det virtuelle området og filområdet.
+4. Pages som ikke er resident kan ha not-present PTEs. Kernel trenger ikke lese hele filen.
+5. `mmap()` returnerer startadressen til mappingen.
 
 ![Address Translation](images/FileMappingToVirtualAddress.png){#fig-file-mapping-to-virtual-address width=95% fig-align="center"}
 
----
+**File offset** er plassering i bytes fra filens start. Kernel bruker mappingens startadresse og filoffset til å finne riktig file page.
 
-`File Offset` — Plasseringen av en byte inne i filen, målt fra filens start. 
+Eksempel: Mappingen starter på `0x70000000` med file offset 0. Ved tilgang til `0x70001080` blir offset `0x1080` = 4224 bytes. Med 4 KiB pages er dette file page 1, 128 bytes inn i siden.
 
-`Virtual Address` — Adressen programmet bruker for å aksessere denne byten. Kernel må kunne oversette mellom de to.
+$$
+\text{File offset}=\text{Mapping file offset}+\text{VA}-\text{Mapping start}
+$$
 
-Ved en mapping som starter på `0x70000000` og tilsvarer filoffset `0`, vil for eksempel adressen `0x70001080` referere til filoffset `0x1080` (4224 bytes). Med `4 KB pages` ligger dette i **file page 1**, 128 bytes inn i siden.
-
-```text
-Faulting Virtual Address: 0x70001080
-Mapping Start:           0x70000000
-Difference:              0x00001080 = 4224 bytes
-
-Page Number within file:  1
-Offset within page:       128 bytes
-```
-
-I POSIX må `mmap()` sin `offset` inn i selve filen være justert til systemets page size. Programmet kan likevel aksessere vilkårlige bytes **inne i** mappingen etter at den er opprettet.
+Offset-argumentet til `mmap()` må være justert til page size. Programmet kan deretter aksessere individuelle bytes inne i mappingen.
 
 ### Demand Paging — What Happens on First Access?
 
-`Demand Paging` — Pages hentes inn i physical memory `når de faktisk trengs`, fremfor at hele den tilknyttede filen leses inn med en gang.
+Anta at programmet leser `mapped[4096]` og den aktuelle pagen ennå ikke har en resident mapping. I den klassiske hardware-managed TLB-modellen skjer følgende:
 
-Anta at programmet nå utfører:
+1. TLB lookup finner ingen gyldig translation, og hardware undersøker page table.
+2. PTE er not present. CPU utløser en page fault og går til kernel.
+3. Kernel kontrollerer mapping og permissions, og finner backing file og offset.
+4. Hvis file pagen allerede ligger i page cache, kan kernel bruke den eksisterende framen. Ellers skaffes en frame, eventuelt ved eviction.
+5. Kernel starter nødvendig I/O. Mens prosessen venter, kan scheduler kjøre andre threads; completion kan varsles med en interrupt.
+6. Kernel oppdaterer PTE og permissions. Den faulting instruksjonen gjenopptas, og en ny translation kan fylles inn i TLB.
+7. CPU fullfører memory access.
 
-```c
-char value = mapped[4096];  // First byte in file page 1
-```
-
-Hvis den aktuelle file page **ikke er mappet som resident for prosessen**, må kernel håndtere tilgangen. Den klassiske sekvensen er:
-
-1. **TLB Miss:** CPU finner ingen gyldig oversettelse for adressens virtual page i `TLB`.
-2. **Page Table Walk:** Hardware undersøker prosessens `page table`.
-3. **Page Fault:** Den aktuelle `page table entry` er `not present/invalid`; CPU utløser en exception og går til kernel.
-4. **Find Backing File:** Kernel finner hvilken mapping adressen tilhører og regner ut tilhørende `file offset`.
-5. **Obtain Page Frame:** Kernel finner en fysisk page frame til filens data. Ved behov må en annen page erstattes.
-6. **Fetch Page:** Hvis filens page ikke allerede er i `page cache`, starter kernel I/O for å hente nødvendige bytes fra storage til RAM.
-7. **Wait / Schedule:** Mens I/O pågår, kan CPU kjøre andre threads eller prosesser. Ved fullført I/O kan lagringsenheten varsle kernel med en interrupt.
-8. **Update Page Table:** Kernel oppdaterer mappingen til riktig physical page frame og setter nødvendige permissions / valid bits.
-9. **Resume Instruction:** Prosessen fortsetter ved instruksjonen som utløste feilen. Ved behov skjer et nytt TLB lookup og `page table walk` før CPU får den fysiske adressen.
-10. **Return Data:** `mapped[4096]` kan nå leses som en vanlig memory access.
-
-```text
-Application: mapped[4096]
-            │
-            ▼
-     Address Translation
-            │
-            ▼
-  Page Table Entry: Not Present
-            │
-            ▼
-        PAGE FAULT
-            │
-            ▼
-        Kernel Handler
-            │
-            ├── Find file + offset
-            ├── Obtain physical frame
-            ├── Read from storage (if not cached)
-            └── Update page table
-            │
-            ▼
-  Restart Faulting Instruction
-            │
-            ▼
-       Read requested byte
-```
-
-**To viktige presiseringer:**
-
-- En `page fault` betyr **ikke nødvendigvis disk-I/O**. Filens data kan allerede være i kernelens `page cache`, for eksempel fordi en annen prosess nylig leste filen. Da kan kernel mappe en allerede resident page.
-- En `page fault` betyr **ikke automatisk en ugyldig memory access**. En lovlig mapping kan gi en forventet page fault fordi dataene ennå ikke er tilgjengelige. En adresse som ikke tilhører en gyldig mapping, eller en ulovlig access, kan derimot føre til at prosessen mottar et signal som `SIGSEGV`.
-
-**Første tilgang kan være treg, mens senere tilganger kan være raske.** Når page table og TLB har en brukbar translation og dataen er resident, kan programmet fortsette med vanlige memory accesses uten ny page-fault-handling.
+En page fault trenger altså ikke innebære disk-I/O. En gyldig mapping kan gi en forventet fault, mens en ulovlig tilgang kan føre til `SIGSEGV`. Første tilgang kan være dyr, men senere tilganger kan skje uten kernel-involvering så lenge mappingen er brukbar og pagen resident.
 
 ### Page Frame Allocation and Eviction
 
-Hva skjer hvis kernel `ikke har en ledig physical page frame` når en manglende file page skal hentes inn?
+En **core map** holder informasjon om physical frames. Reverse mapping gjør at kernel kan finne virtuelle mappings som refererer til samme frame, også når flere prosesser deler den.
 
-Da brukes mekanismene fra `Replacement Policies`:
+Hvis en victim må erstattes:
 
-```text
-Missing File Page
-       │
-       ▼
-Need Physical Page Frame
-       │
-       ├── Free frame exists ───────────► Use free frame
-       │
-       └── No free frame
-                │
-                ▼
-        Select Victim Page
-                │
-                ▼
-       Find Existing Mappings
-                │
-                ▼
-       Invalidate Old Page Tables
-                │
-                ▼
-          Invalidate Old TLB Entries
-                │
-                ▼
-          Write Back if Dirty
-                │
-                ▼
-          Reuse Physical Frame
-```
+1. Finn relevante mappings til framen.
+2. Hindre videre tilgang gjennom gamle PTEs og invalider tilhørende TLB entries. På andre cores kan dette kreve **TLB shootdown**.
+3. Bevar nødvendige endringer i en dirty page, for eksempel gjennom write-back til backing storage.
+4. Gjenbruk framen og registrer den nye mappingen.
 
-`Core Map` — En kernel-datastruktur som holder oversikt over **physical page frames**, blant annet hvilke `page table entries` som peker til hver physical frame. Dette er spesielt viktig når flere prosesser deler samme fysiske pages.
-
-Når en victim er valgt, må kernel:
-
-1. Finne alle relevante mappings til victim-framen, eksempelvis ved hjelp av `core map` eller en tilsvarende reverse mapping-struktur.
-2. Gjøre gamle `page table entries` utilgjengelige, slik at prosesser ikke fortsetter å bruke framen mens den får nytt innhold.
-3. Invalidate gamle `TLB entries` som fortsatt peker til den tidligere framen. På andre CPU cores kan dette kreve en `TLB shootdown`.
-4. Bevare endringer dersom den gamle pagen er `dirty` og har data som må skrives tilbake til backing storage.
-5. Bruke den frigjorte framen til den nye file page og registrere den nye mappingen.
-
-**Hvorfor er TLB-håndteringen kritisk?** Hvis page table endres, men CPU fortsatt har en gammel oversettelse i TLB, kan den forsøke å bruke en fysisk frame som nå inneholder **helt andre data**.
-
-Dette er også grunnen til at `Page Replacement` er mer omfattende enn bare å kopiere inn en ny page. Kernel må holde **page tables, TLB og physical memory konsistente**.
-
----
+Rekkefølgen må koordineres slik at ingen CPU bruker en gammel translation til en frame som er gjenbrukt, eller skriver til den mens kernel prøver å bevare innholdet. Page replacement handler derfor også om consistency og protection.
 
 ## Tracking and Managing Memory-Mapped Pages {.semantic-numbered}
 
 ### Dirty Bits and Write-Back
 
-En `shared`, skrivbar memory-mapped file kan endres med vanlige `store`-instructions:
+En skrivbar `MAP_SHARED`-mapping kan endres med vanlig store, for eksempel `mapped[0] = 'X'`. En **dirty bit** registrerer at en page er modifisert. Hardware kan lagre dirty-informasjon i TLB eller PTE, avhengig av arkitekturen. Kernel må ta hensyn til alle mappings som peker på samme fysiske page.
 
-```c
-mapped[0] = 'X';  // A memory store, not a write() system call
-```
+| Tilstand | Ved eviction |
+|---|---|
+| Clean | Kan normalt forkastes hvis innholdet kan gjenopprettes fra backing storage. |
+| Dirty | Endringer må bevares før framen gjenbrukes. |
 
-Hvordan vet kernel at filinnholdet nå kan være annerledes enn det som ligger på disk?
-
-`Dirty Bit` — En bit som brukes til å registrere at en memory page er `modifisert siden den sist ble synkronisert med backing storage`.
-
-```text
-Before a store:
-
-Physical Page: [ A B C D ]
-Stored File:   [ A B C D ]
-Dirty Bit:      0  (Clean)
-
-After mapped[0] = 'X':
-
-Physical Page: [ X B C D ]
-Stored File:   [ A B C D ]
-Dirty Bit:      1  (Dirty)
-```
-
-For en arkitektur med hardware-støtte kan en `store` sette `dirty`-informasjon i `TLB`, og/eller `page table entry`, slik at kernel senere kan identifisere pages som trenger write-back. 
-
-Dersom flere virtuelle mappings peker til samme fysiske page, må kernel ta hensyn til modifikasjoner rapportert fra `alle relevante mappings`.
-
-- **Clean Page:** Den cached kopien trenger normalt ingen write-back før framen gjenbrukes.
-- **Dirty Page:** Inneholder endringer som må bevares dersom de skal bli en del av filen eller annen backing storage.
-- **Write-Back:** Kernel overfører modifiserte bytes/pages til `backing storage`, ofte senere enn selve memory-store-operasjonen.
-
-> `En store er ikke automatisk en disk write`. RAM fungerer som en `write-back cache` for filen. 
-
-Dette gjelder filoppdatering gjennom en skrivbar `MAP_SHARED`-mapping; `MAP_PRIVATE` lager private endringer som ikke skrives tilbake til filen.
+RAM fungerer her som en write-back cache for filen. En store er ikke en disk write. Private endringer gjennom `MAP_PRIVATE` skrives ikke tilbake til originalfilen.
 
 ### Background Cleaning and TLB Consistency
 
-Det kan være dyrt å måtte skrive en dirty page til storage `akkurat i det øyeblikket en annen page trenger plass`. Derfor kan kernel jobbe i bakgrunnen for å gjøre pages lettere å erstatte.
+Kernel kan skrive dirty pages tilbake før det oppstår et akutt behov for ledige frames. Dette kalles **background cleaning** og reduserer kostnaden ved senere eviction.
 
-`Background Cleaning` — Kernel velger potensielle `eviction-kandidater` og skriver nødvendige endringer til storage før framen faktisk må gjenbrukes.
-
-```text
-Background Kernel Thread
-          │
-          ▼
-  Find Dirty, Reclaimable Pages
-          │
-          ▼
-  Coordinate Dirty State / TLB
-          │
-          ▼
-  Write Modified Data to Storage
-          │
-          ▼
-  Page Can Become Clean
-          │
-          ▼
-  Future Eviction Can Be Faster
-```
-
-Det er ikke nok å bare nullstille `dirty bit` og starte disk-I/O. Hvis en CPU fortsatt har en `TLB entry` med gammel skrive-/dirty-informasjon, eller programmet skriver på nytt under operasjonen, må kernel kunne oppdage disse nye endringene.
-
-Et typisk prinsipp er derfor å `koordinere dirty-bit reset med TLB-invalidering` og kontrollere om pagen har blitt modifisert igjen. Hvis den er blitt dirty på nytt, kan ikke kernel behandle den som en uendret kopi av innholdet på storage.
-
-`TLB Shootdown` — Mekanismen som sørger for at gamle TLB-translations blir fjernet fra aktuelle CPU cores når mappingen eller dens beskyttelse endres.
+Det er ikke nok å nullstille dirty bit og starte I/O. CPU kan fortsatt ha cached translation med gammel dirty-/permission-informasjon, eller programmet kan skrive på nytt under write-back. Kernel må koordinere dirty tracking, TLB-invalidering og eventuell skrivebeskyttelse, og registrere nye endringer. Ellers kan en modifisert page feilaktig behandles som clean.
 
 ### Tracking Page Usage — Approximating LRU
 
-Kernel må også finne ut **hvilke pages som har vært brukt nylig**, slik at en god `victim page` kan velges.
+Kernel ser eksplisitte `read()`/`write()`-kall, men får ikke beskjed om hver load/store gjennom en mapping. **Use bit / accessed bit** kan indikere om en page har vært brukt siden sist biten ble nullstilt. Kernel bruker dette til Clock eller Nth Chance.
 
-For eksplisitte `read()`/`write()`-system calls ser kernel når et file block blir etterspurt. For en memory-mapped file skjer derimot vanlige `load/store`-instructions `uten at kernel får et system call ved hver access`.
-
-`Use Bit` / `Accessed Bit` — En bit knyttet til en page translation som hjelper kernel å anslå om en page nylig har blitt brukt.
-
-```text
-Page Table Entry
-├── Page Frame Number
-├── Valid / Protection Bits
-├── Dirty Bit  → Has the page been modified?
-└── Use Bit    → Has the page been accessed recently?
-```
-
-Kernel kan periodisk samle inn denne informasjonen, nullstille bitene og se hvilke pages som fortsatt blir brukt. Dette gir grunnlag for `Clock`, `Nth Chance` og andre **approximations of LRU** fra forrige QMD.
-
-En viktig begrensning er at hardware **ikke nødvendigvis oppdaterer use bit ved hver eneste memory access**. For noen arkitekturer registreres aktiviteten når translationen legges inn i TLB. Systemet må derfor håndtere cached translations riktig når det ønsker en ny måleperiode.
+Hardware oppdaterer ikke nødvendigvis PTE ved hver memory access; activity kan registreres i TLB eller ved innlasting av translation. Når kernel starter en ny måleperiode, må den derfor koordinere nullstilling med cached translations.
 
 ### Emulating Dirty and Use Bits
 
-Hva hvis hardware ikke tilbyr en `dirty bit` eller `use bit` på den måten kernel trenger?
+Hvis hardware mangler nødvendig støtte, kan kernel bruke protection og exceptions til å registrere første access i en periode.
 
-Kernel kan bruke **page table permissions** til å få hardware til å utløse en exception på den første relevante accessen.
+**Dirty bit emulation:**
 
-**Emulating a Dirty Bit:**
+1. Gjør en logisk skrivbar page midlertidig read-only, og sørg for at gamle writable TLB entries ikke brukes.
+2. Første store utløser en protection exception.
+3. Kernel registrerer dirty state, gjenoppretter write permission og gjenopptar instruksjonen.
 
-1. Kernel behandler en logisk skrivbar page som midlertidig `read-only`.
-2. Programmet forsøker en `store` til denne pagen.
-3. Hardware utløser en protection exception og går til kernel.
-4. Kernel registrerer at pagen er `dirty`, endrer den effektive beskyttelsen til `read-write`, og fortsetter programmet.
-5. Senere stores kan skje uten ny exception, fram til kernel velger å overvåke pagen på nytt.
+**Use bit emulation:**
 
-**Emulating a Use Bit:**
+1. Gjør en resident page midlertidig not present, og invalider relevant TLB entry.
+2. Første lovlige access utløser en fault.
+3. Kernel registrerer bruk, gjenoppretter mappingen og fortsetter instruksjonen.
 
-1. Kernel markerer en resident page midlertidig som `invalid/not present` i page table.
-2. Neste lovlige access til denne pagen utløser en exception.
-3. Kernel registrerer at pagen er brukt, gjenoppretter den tillatte mappingen og fortsetter prosessen.
-4. Kernel kan senere invalidere mappingen på nytt for å måle bruk i en ny periode.
-
-```text
-Dirty Bit Emulation                 Use Bit Emulation
-
-Clean but logically writable       Resident but temporarily invalid
-           │                                   │
-           ▼                                   ▼
-       First STORE                       First LOAD / STORE
-           │                                   │
-           ▼                                   ▼
-     Protection Trap                       Page Fault
-           │                                   │
-           ▼                                   ▼
-   Kernel records dirty               Kernel records usage
-           │                                   │
-           ▼                                   ▼
-  Restore write permission           Restore valid permissions
-```
-
-Her må kernel skille mellom **de reelle tilgangsrettighetene programmet har**, og **de midlertidige page table-innstillingene som brukes til bookkeeping**. En lovlig, forventet exception kan derfor håndteres og gjenopptas, mens en faktisk ulovlig access fortsatt må avvises.
-
-Dette viser hvordan `Address Translation` også kan brukes til å oppdage memory-aktivitet, ikke bare til å oversette adresser.
-
----
+Det er viktig å skille reelle permissions fra midlertidige PTE-innstillinger for bookkeeping. Kernel skal ikke gi write permission til en page som egentlig er read-only. Emulering gir ekstra traps, men ikke en trap ved hver access.
 
 ## Memory-Mapped Files in C {.semantic-numbered}
 
 ### Using mmap() and munmap()
 
-På Unix/Linux kan et program bruke `mmap()` til å opprette en mapping. Vi starter med et komplett eksempel som `leser første byte fra en fil uten å bruke read()`.
+Programmet under leser første byte i en vanlig, ikke-tom fil uten `read()`. Filstørrelsen må kunne representeres i `size_t`.
 
 ```c
 #include <fcntl.h>
@@ -487,7 +203,7 @@ int main(void) {
     size_t length = (size_t) st.st_size;
 
     char *mapped = mmap(NULL, length, PROT_READ, MAP_PRIVATE, fd, 0);
-    
+
     if (mapped == MAP_FAILED) {
         perror("mmap");
         close(fd);
@@ -507,39 +223,10 @@ int main(void) {
 }
 ```
 
-*Eksempelet forutsetter en vanlig, ikke-tom fil på et system der filstørrelsen kan representeres som `size_t`.*
-
-**Hva gjør de viktigste linjene?**
-
-- `open(..., O_RDONLY)` åpner filen og returnerer en `file descriptor`.
-- `fstat(fd, &st)` henter metadata, blant annet filstørrelsen i `st.st_size`.
-- `mmap(NULL, length, PROT_READ, MAP_PRIVATE, fd, 0)` kobler hele filen til et virtuelt memory-område for lesing.
-- `mapped` er en pointer til starten av den mappede regionen. `mapped[0]` er en **vanlig memory access**, som kan utløse en `page fault` ved første tilgang.
-- `MAP_FAILED` betyr at selve `mmap()`-operasjonen mislyktes; en vellykket mapping betyr ikke nødvendigvis at alle pages allerede finnes i RAM.
-- `munmap(mapped, length)` fjerner mappingen fra prosessens address space. `close(fd)` lukker file descriptoren.
-
-```text
-fd = open("data.txt", O_RDONLY)
-             │
-             ▼
-fstat(fd, &st)  → Determine file size
-             │
-             ▼
-mmap(...)      → Returns pointer to mapped region
-             │
-             ▼
-mapped[0]     → CPU loads byte, kernel handles fault if needed
-             │
-             ▼
-munmap(...)    → Remove virtual mapping
-             │
-             ▼
-close(fd)      → Close file descriptor
-```
-
-På POSIX-systemer er **mappingen og den åpne file descriptoren separate ressurser**. En vellykket mapping kan fortsette å eksistere etter at `fd` er lukket, helt til `munmap()` kalles eller prosessen avsluttes. Eksempelet beholder descriptoren åpen for å gjøre rekkefølgen tydelig.
-
-**Kompilering og kjøring:**
+- `fstat()` henter filstørrelsen; `mmap()` returnerer startadressen eller `MAP_FAILED` ved feil.
+- `PROT_READ` gir read permission. `MAP_PRIVATE` betyr at eventuelle tillatte writes blir private og ikke oppdaterer filen.
+- `mapped[0]` er en vanlig load og kan utløse en page fault.
+- `munmap()` fjerner mappingen; `close()` lukker file descriptoren. En vellykket mapping kan leve videre etter `close(fd)`.
 
 ```bash
 printf 'Hello from mmap!\n' > data.txt
@@ -547,23 +234,15 @@ gcc -Wall -Wextra -std=c11 mapped_read.c -o mapped_read
 ./mapped_read
 ```
 
-Forventet output:
-
-```text
-First byte: H
-```
+Forventet output: `First byte: H`.
 
 ### Shared vs. Private Mappings
 
-Når programmet ønsker å skrive gjennom en mapping, er det viktig å skille mellom `MAP_SHARED` og `MAP_PRIVATE`.
-
-| `MAP_SHARED` | `MAP_PRIVATE` |
+| MAP_SHARED | MAP_PRIVATE |
 |---|---|
-| Endringer i mappingen kan bli synlige for andre prosesser som mapper samme file pages. | Skrivninger gir prosessen private endringer gjennom `copy-on-write`. |
-| Modifiserte, file-backed pages kan skrives tilbake til filen. | Private endringer skrives ikke tilbake til den opprinnelige filen. |
-| Nyttig for delt data og endringer som skal lagres. | Nyttig når programmet vil behandle/endre en privat kopi uten å endre filen. |
-
-**`MAP_SHARED` — et kort skriveeksempel:**
+| Endringer kan bli synlige for andre mappings av samme file pages. | Skrivninger gir private endringer via Copy-on-Write. |
+| Dirty file pages kan skrives tilbake til filen. | Private endringer skrives ikke til originalfilen. |
+| Delt data, IPC og filoppdateringer. | Privat behandling av filinnhold. |
 
 ```c
 int fd = open("data.txt", O_RDWR);
@@ -579,133 +258,23 @@ munmap(mapped, length);
 close(fd);
 ```
 
-*Dette viser hovedmekanismen, men er ikke et selvstendig komplett program: Koden forutsetter at `length` er definert og at alle returverdier kontrolleres i et virkelig program.*
+Dette er et kodefragment som forutsetter gyldig `fd`, lengde og vellykket mapping. `msync(..., MS_SYNC)` ber om synkronisering av endrede data og må feilsjekkes. `munmap()` er ikke en erstatning for `msync()`.
 
-- `PROT_READ | PROT_WRITE` gir mappingen lesetilgang og skrivetilgang.
-- `MAP_SHARED` gjør endringer i mapped pages til endringer i den delte file-backed mappingen.
-- `msync(..., MS_SYNC)` ber OS synkronisere endrede data i mappingen til filens backing storage før kallet returnerer. Feil må sjekkes.
-- `munmap()` fjerner mappingen. Det er **ikke det samme som** å eksplisitt be om synkronisering med `msync()`.
-
-**`MAP_PRIVATE` og Copy-on-Write:**
-
-```text
-Before Private Write:
-
-Process A ──► Shared File Page in RAM ◄── Process B
-
-After Process A writes to its MAP_PRIVATE mapping:
-
-Process A ──► Private Copied Page (modified)
-Process B ──► Original File Page
-File      ──► Original File Contents
-```
-
-Ved en `MAP_PRIVATE`-mapping kan flere prosesser i utgangspunktet dele de samme lesbare fysiske sidene. Når en prosess skriver, kan kernel bruke `copy-on-write` til å gi den en privat kopi. Derfor betyr **ikke `PROT_WRITE` alene** at filen på disk skal endres.
+Med `MAP_PRIVATE` kan prosesser dele lesbare file pages i utgangspunktet. Ved write kan kernel lage en privat kopi. `PROT_WRITE` alene betyr derfor ikke at filen skal endres.
 
 ### mmap() vs. read()/write() — Practical Comparison
 
-Begge I/O-modeller kan dra nytte av kernelens `page cache`, men programmets måte å aksessere dataene på er forskjellig.
-
-| | `read()` / `write()` | `mmap()` |
+| | read()/write() | mmap() |
 |---|---|---|
-| Hvordan hentes data? | Eksplisitte system calls | Vanlige memory accesses etter mapping |
-| User-space buffer | Programmet bruker vanligvis eget buffer | Filens physical pages kan mappes inn i prosessen |
-| Hvem organiserer filområder? | Programmet styrer lesing, filposisjon og buffere | OS kobler virtual pages til file offsets |
-| Typiske kostnader | System calls og kopiering til/fra buffer | Opprette mapping, page faults og address translation |
-| Random access | Kan kreve `lseek()/fseek()` og lesing | Kan uttrykkes med pointer-/array-indeksering |
-| Oppdatering av originalfil | Eksplisitt `write()` | Mulig gjennom skrivbar `MAP_SHARED` og write-back |
+| Tilgang | Eksplisitte system calls | Vanlige loads/stores etter mapping |
+| Buffer | Eget user buffer | Direkte mapping av file pages |
+| Kostnad | Syscalls og kopiering | Mapping, faults og translation |
+| Random access | `lseek()`/`fseek()` og lesing | Pointer-/array-indeksering |
 
-**Eksempel — Sequential vs. Random Access:**
+Begge kan utnytte page cache og sequential readahead. Ved små tilfeldige oppslag kan `mmap()` unngå mange eksplisitte I/O-kall, men disk-I/O kan fortsatt dominere hvis pages ikke er resident.
 
-```text
-Sequential:
-Read page 0 → page 1 → page 2 → page 3 → ...
-
-Random:
-Read page 40 → page 2 → page 90 → page 13 → ...
-```
-
-Ved `sequential access` kan både `read()` og `mmap()` dra nytte av `readahead/prefetching`. Ved mange små, tilfeldige oppslag kan `mmap()` redusere antall eksplisitte fil-I/O-kall, men page faults og disk-I/O kan fortsatt dominere hvis sidene ikke er resident.
-
-**Praktisk øving — `fileread_multi.c`:**
-
-Bruk kildefilen fra caching-øvingen og sammenlign de fire kombinasjonene:
-
-```bash
-dd if=/dev/zero of=big.bin bs=1M count=256
-gcc -O2 -o fileread_multi fileread_multi.c
-
-time ./fileread_multi big.bin syscalls sequential > /dev/null
-time ./fileread_multi big.bin syscalls random     > /dev/null
-time ./fileread_multi big.bin mmap sequential     > /dev/null
-time ./fileread_multi big.bin mmap random         > /dev/null
-```
-
-På Linux kan man undersøke system call-aktiviteten med `strace`:
-
-```bash
-strace -c ./fileread_multi big.bin syscalls sequential > /dev/null
-strace -c ./fileread_multi big.bin mmap sequential     > /dev/null
-```
-
-`strace -c` teller og oppsummerer system calls. `time` viser blant annet `real`, `user` og `sys` time. Output sendes til `/dev/null` for at terminalutskrift ikke skal dominere målingen.
-
-**Viktig for tolkningen:** En andre kjøring kan bli raskere fordi filens data allerede finnes i `page cache`. Derfor er én tidsmåling ikke nok til å slå fast at `mmap()` alltid er raskere enn `read()`; vi må kontrollere `access pattern`, størrelsen på filen og om dataene er cachet.
-
----
+Bruk `fileread_multi.c` fra Canvas for å sammenligne sequential og random access. Oppsett, `time`, `strace` og warm/cold page cache er gjennomgått i `08-practical.qmd`. Det er ikke nok å sammenligne én cold kjøring med én warm kjøring.
 
 ## Memory-Mapped Files — The Big Picture {.semantic-numbered}
 
-`Memory-Mapped Files` gjør det mulig å bruke **vanlige memory accesses på data som opprinnelig ligger i en fil**. Kernel skjuler mye av arbeidet med `file offsets`, `page faults`, `page frame allocation`, `dirty bits` og `write-back`.
-
-```text
-                    File on Storage
-                           │
-                           ▼
-                mmap() Creates Mapping
-                           │
-                           ▼
-               Virtual Memory Region
-                           │
-                           ▼
-               Application Load / Store
-                           │
-                ┌──────────┴──────────┐
-                ▼                     ▼
-         Page Is Resident       Page Not Resident
-                │                     │
-                │                     ▼
-                │                 Page Fault
-                │                     │
-                │                     ▼
-                │             Kernel Finds File Page
-                │                     │
-                │                     ▼
-                │             Obtain Physical Frame
-                │                     │
-                │                     ▼
-                │             Update Page Table / TLB
-                │                     │
-                └──────────┬──────────┘
-                           ▼
-                  Complete Memory Access
-                           │
-                           ▼
-             Dirty Shared Pages → Write-Back
-```
-
-**Viktig å huske:**
-
-- `read()` henter bytes til et eget user-space buffer. `mmap()` lar programmet bruke pointers mot et område som representerer filen.
-- `mmap()` oppretter **virtual memory mapping**, ikke nødvendigvis alle fysiske pages på forhånd.
-- En `page fault` ved en gyldig mapping lar kernel hente eller finne den manglende siden, oppdatere `page table` og fortsette instruksjonen.
-- En `core map` / reverse mapping hjelper kernel å finne hvilke virtuelle mappings som refererer til en fysisk page frame når den skal erstattes.
-- `dirty bits` identifiserer modifiserte pages, mens `use bits` hjelper med å anslå hvilke pages som nylig har vært brukt.
-- `MAP_SHARED` kan føre endringer tilbake til filen. `MAP_PRIVATE` bruker `copy-on-write` for private endringer.
-- `TLB shootdown` er nødvendig når gamle cached translations ellers kunne gitt tilgang til en frame eller permission som ikke lenger er gyldig.
-
-Vi har nå sett hvordan **en fil kan fungere som backing storage for virtuelle memory pages**. Neste steg er å generalisere prinsippet:
-
-> **Hvis OS kan hente inn file pages ved behov, hvordan kan det da bruke samme mekanisme til å gi prosesser et større virtual address space enn det som fysisk får plass i RAM?**
-
-Dette leder videre til **`07-virtual-memory.qmd` — Demand-Paged Virtual Memory**.
+En mapping knytter virtual addresses til file offsets. Demand paging avgjør når pages må hentes inn, og kernel bruker dirty/use bits, replacement og TLB consistency til å administrere dem. Programmet kan dermed arbeide med en fil gjennom vanlig memory access.

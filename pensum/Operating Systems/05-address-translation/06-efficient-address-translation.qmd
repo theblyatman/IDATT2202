@@ -4,1046 +4,214 @@ title: "Efficient Address Translation"
 
 ## From Multi-Level Translation to Efficient Translation {.semantic-numbered}
 
-I `Multi-Level Translation` gjorde vi translation structures mer space-efficient:
+Multi-level page tables sparer memory, men en page table walk kan kreve flere oppslag før CPU-en får tilgang til instruksjonen eller dataene den trenger. Dette kan gi stor overhead når translation skjer ved instruction fetch, load og store.
 
-```text
-Virtual Address
-      │
-      ▼
-Level 1
-      │
-      ▼
-Level 2
-      │
-      ▼
-...
-      │
-      ▼
-Page Table Entry
-      │
-      ▼
-Physical Address
-```
-
-Dette fungerer godt for `store og sparse address spaces`.
-
-Men det introduserer et nytt problem:
-
-> **En vanlig memory access kan kreve flere ekstra memory accesses bare for address translation.**
-
-For eksempel:
-
-```text
-CPU wants to LOAD data
-        │
-        ▼
-Level 1 Page Table Lookup
-        │
-        ▼
-Level 2 Page Table Lookup
-        │
-        ▼
-Final PTE
-        │
-        ▼
-Physical Address
-        │
-        ▼
-Actual Memory Access
-```
-
-Det gjelder for hver `Fetch`, `Load` og `Store` instruksjon som CPU møter på:
-
-Hvis CPU måtte gjøre en full `page table walk` for hver eneste memory access, ville translation blitt `svært dyrt`.
-
-Men programmer bruker ofte de samme pages gjentatte ganger. For eksempel kan flere instructions bruke samme virtual page:
-
-```text
-Instruction A
-Instruction B
-Instruction C
-Instruction D
-
-        ↓
-
-Same Virtual Page
-```
-
-Da ville CPU ellers gjentatt **nøyaktig den samme translationen** igjen og igjen.
-
-Løsningen er å cache nylige translations.
-
-```text
-Repeated Translation
-        │
-        ▼
-Cache the Result
-        │
-        ▼
-Fast Address Translation
-```
-
-Dette leder til: `Translation Lookaside Buffer (TLB)`.
-
----
+Programmer bruker ofte samme pages flere ganger. Vi kan derfor cache resultatet av en translation i stedet for å gjenta den samme page table walk-en.
 
 ## The Translation Lookaside Buffer {.semantic-numbered}
 
 ::: {.callout-note .semantic-definition title="Definisjon"}
-[Translation Lookaside Buffer (TLB)]{.term} — En liten og svært rask `hardware cache` som lagrer resultatene av nylige virtual-to-physical address translations.
+[Translation Lookaside Buffer (TLB)]{.term} — En liten, rask hardware cache som lagrer nylige virtual-to-physical address translations og tilhørende permissions.
 :::
-
-I stedet for å gjøre:
-
-```text
-VPN -> Multi-Level Page Table -> PFN
-```
-
-for `hver` memory access, kan CPU først prøve:
-
-```text
-VPN -> TLB -> PFN
-```
-
-Hvis translationen allerede `finnes` i TLB-en, `slipper` CPU å gå gjennom page tables.
-
----
 
 ### What the TLB Stores
 
-En TLB entry inneholder conceptually:
-
-```text
-TLB Entry
-├── Virtual Page Number (VPN)
-├── Physical Page Frame Number (PFN)
-└── Access Permissions
-```
-
-For eksempel:
+| Felt | Betydning |
+|---|---|
+| VPN | Hvilken virtual page mappingen gjelder. |
+| PFN | Hvilken fysisk frame siden mapper til. |
+| Permissions | Hvilke operations som er tillatt. |
+| Address-space tag (hvis brukt) | Hvilket address space entry-en tilhører. |
 
 ![Process Abstraction](images/TLBTable.png){#fig-process-abstraction width=95% fig-align="center"}
 
-Dette betyr blant annet:
-
-```text
-VPN 5 → PFN 21
-VPN 8 → PFN 42
-```
-
-TLB `cacher` altså translations, men ikke selve memory dataen.
-
-Det er et viktig skille:
-
-```text
-TLB → caches address translations
-CPU Cache → caches memory contents
-```
-
----
+**TLB cacher translations, ikke innholdet i memory.** En vanlig CPU-cache cacher derimot instruksjoner og data.
 
 ### TLB Hit and TLB Miss
 
-Når CPU genererer en virtual address:
-
-```text
-Virtual Address
-
-[ VPN | Offset ]
-```
-
-brukes `VPN` til å slå opp translationen i TLB.
-
-Det finnes to `mulige resultater`.
-
----
+CPU genererer en VA som deles i VPN og offset. VPN (og eventuell address-space tag) brukes til å finne en cached mapping.
 
 #### TLB Hit
 
-[TLB Hit]{.term} — TLB-en inneholder allerede translationen for den aktuelle virtual page.
+En **TLB hit** betyr at TLB har en matchende translation. CPU trenger ikke utføre page table walk.
 
 ![Process Abstraction](images/TLBHit.png){#fig-tlb-hit width=95% fig-align="center"}
 
-Da trenger vi: `NO Page Table Walk`
-
-Translationen kan brukes direkte. Men permissions må fortsatt kontrolleres.
-
-For eksempel:
-
-```text
-TLB Entry
-
-VPN = 8
-PFN = 42
-Access = R-X
-```
-
-Hvis processen forsøker:
-
-```text
-write()
-```
-
-til denne page-en:
-
-```text
-Write Requested
-      ↓
-Permission = R-X
-      ↓
-Not Allowed
-      ↓
-Protection Exception
-```
-
-TLB gjør altså translation raskere `uten å fjerne memory protection`.
-
----
+Permissions må fortsatt kontrolleres. Hvis TLB-entry-en bare tillater read og execute (`R-X`), kan en store-instruction utløse en protection exception selv om oppslaget er en hit.
 
 #### TLB Miss
 
-`TLB Miss` — Ingen TLB entry matcher VPN-en.
+En **TLB miss** betyr at TLB ikke har en matchende translation. I en hardware-managed TLB skjer normalt følgende:
 
-Da må CPU gjøre den normale translationen:
+1. Hardware utfører en page table walk for VPN.
+2. Hvis mapping og permissions er gyldige, legges translation inn i TLB.
+3. CPU kan bruke PFN og uendret offset til å fullføre tilgangen.
+4. Hvis TLB er full, må en eksisterende entry eventuelt erstattes. Replacement policy er hardware-avhengig.
 
 ![Process Abstraction](images/TLBMiss.png){#fig-tlb-miss width=95% fig-align="center"}
 
-Neste gang samme page brukes:
-
-```text
-same VPN -> TLB Hit
-```
-
-så slipper vi å gjøre `page-table walk på nytt`.
-
-Ved behov må en eksisterende TLB entry erstattes for å gjøre plass til den nye translationen.
-
-Typisk vil hardware forsøke å erstatte en entry `som ikke nylig har vært brukt`.
-
----
+En TLB miss er **ikke det samme som en page fault**. En page kan være resident i RAM selv om translation ikke finnes i TLB. En page fault oppstår når tilgangen ikke kan fullføres gjennom de gjeldende mappings og permissions.
 
 ### TLB Lookup and Translation Cost
 
-En TLB lookup (sjekke om TLB table har relevant VPN) har også en `cost`.
+I en enkel modell der oppslag i TLB alltid utføres først, er gjennomsnittlig translation cost:
 
-Men denne er mye `mindre enn` en full page-table walk.
+$$
+C_{translation}=C_{TLB}+p_{miss}\cdot C_{walk}
+$$
 
-Conceptually:
+Her er $p_{miss}=1-\text{hit rate}$, og $C_{walk}$ er ekstra kostnad ved en miss. Selve data access er ikke inkludert. Modellen ser bort fra blant annet page faults og overlappende oppslag.
 
-```text
-Cost of Address Translation = Cost of TLB Lookup + Probability of TLB Miss × Cost of Full Translation
-```
-
-Hvis TLB hit rate er høy:
-
-```text
-Most Memory Accesses
-        │
-        ▼
-     TLB Hit
-        │
-        ▼
-Cheap Translation
-```
-
-mens:
-
-```text
-Occasional Access
-        │
-        ▼
-     TLB Miss
-        │
-        ▼
-Expensive Page Table Walk
-```
-
-Derfor ønsker vi `High TLB Hit Rate`, slik at `Full Page Table Walk` blir den sjeldne operationen.
-
----
+Eksempel: TLB-oppslag koster 1 ns, ekstra walk koster 100 ns og hit rate er 99 %. Gjennomsnittlig translation cost blir $1+0.01\cdot100=2$ ns. En høy hit rate gjør kostbare walks sjeldne.
 
 ### TLB Organization and the Memory Hierarchy
 
-For at TLB skal hjelpe efficiency,  må `lookup` være svært rask.
+TLB ligger i rask on-chip memory nær CPU-en. Moderne CPU-er kan ha flere levels:
 
-TLB lagres derfor i `Very Fast On-Chip Hardware Memory` nært CPU-en.
-
-Et generelt hardware-prinsipp er:
-
-```text
-Smaller Memory → Faster
-Larger Memory → Slower
-```
-
-Derfor kan moderne CPUs ha flere TLB-levels:
-
-```text
-CPU
- │
- ▼
-L1 TLB
- │
- │ miss
- ▼
-L2 TLB
- │
- │ miss
- ▼
-Page Table Walk
-```
-
-`L1 TLB` er: smaller + faster
-
-`L2 TLB` kan være: larger + slower
-
-men fortsatt `mye raskere` enn en full page-table walk.
-
-L1 kan også være delt i:
-
-```text
-Instruction TLB
-
-Data TLB
-```
-
-slik at instruction fetches og data accesses kan håndteres effektivt samtidig.
-
----
+- **L1 TLB:** Liten og rask, ofte separat for instructions og data.
+- **L2 TLB:** Større, men kan være tregere. En L1 miss trenger derfor ikke føre til en page table walk.
 
 #### Associativity
 
-TLB må finne ut om noen entry matcher den aktuelle `VPN`.
-
-En fully associative TLB kan conceptually sammenligne entries samtidig:
-
-```text
-Requested VPN
-   │
-   ├── compare Entry 0
-   ├── compare Entry 1
-   ├── compare Entry 2
-   ├── compare Entry 3
-   └── ...
-```
-
-
-Dette gir fleksibel plassering av entries, men krever mye hardware.
-
-Noen TLB-er er derfor `Set Associative`, som trenger færre comparators, men kan gi flere misses.
-
-Den detaljerte cache-organiseringen kommer senere i caching-kapittelet.
-
----
+| Organisering | Oppslag og trade-off |
+|---|---|
+| Fully associative | En translation kan ligge i hvilken som helst entry. Mange entries kan sammenlignes parallelt, men det krever mer hardware. |
+| Set associative | En translation plasseres i et bestemt set og kan ligge i en av flere entries i settet. Færre comparators, men mulighet for conflict misses. |
 
 ### Software-Loaded TLB
 
-Så langt har vi antatt:
-
-```text
-TLB Miss -> Hardware performs Page Table Walk
-```
-
-Men dette er ikke den eneste muligheten. I en `Software-Loaded TLB` gjør CPU i stedet:
+Ikke alle CPU-er utfører page table walk selv. Ved en software-loaded TLB fører en miss til en trap til kernel.
 
 ![Process Abstraction](images/SoftwareLoadedTLBMiss.png){#fig-software-loaded-tlb-miss width=95% fig-align="center"}
 
-Sammenligning:
+| Hardware-managed TLB | Software-loaded TLB |
+|---|---|
+| Hardware utfører page table walk. | Kernel utfører oppslag i software structures. |
+| Hardware installerer en gyldig translation. | Kernel installerer translation og gjenopptar programmet. |
+| Unngår normalt kernel entry ved en vanlig TLB miss. | Gir fleksible software structures, men trap/return gir overhead. |
 
-```text
-Hardware-Managed TLB Miss
-
-TLB Miss
-→ Hardware Page Table Walk
-→ Load TLB
-```
-
-mot:
-
-```text
-Software-Loaded TLB Miss
-
-TLB Miss
-→ Kernel Trap
-→ Software Lookup
-→ Load TLB
-→ Resume
-```
-
-Fordelen er at kernel kan bruke sine egne portable memory-management structures.
-
-Ulempen er:
-
-```text
-Trap to Kernel → expensive
-```
-
-og derfor kan software-loaded TLB misses koste betydelig mer enn en hardware page-table walk.
-
----
+I begge tilfeller må en ugyldig memory access håndteres som en exception. En vanlig miss i en software-loaded TLB er ikke nødvendigvis en ulovlig tilgang.
 
 ## Superpages {.semantic-numbered}
 
-TLB har begrenset plass. Anta for eksempel:
-
-```text
-256 TLB Entries
-```
-
-med:
-
-```text
-4 KB Pages
-```
-
-Da kan TLB samtidig representere: 256 × 4 KB = `1 MB` av virtual memory.
-
-Store applications kan bruke langt mer memory enn dette. En løsning er: `Superpages`.
-
----
+En TLB med 256 entries og 4 KiB pages kan samtidig representere $256\cdot4$ KiB = 1 MiB virtual memory, dersom alle entries gjelder slike pages. Store programmer kan ha et mye større working set.
 
 ### Increasing TLB Coverage
 
-`Superpage` — Flere `sammenhengende physical pages` som mapper en tilsvarende sammenhengende virtual-memory region som én større translation unit.
+En **superpage** mapper et stort, sammenhengende virtuelt område til et tilsvarende sammenhengende fysisk område som én større translation unit. I stedet for fire TLB entries for fire 4 KiB pages kan vi for eksempel bruke én entry for en 16 KiB page, dersom hardware støtter denne størrelsen.
 
-Vanlige pages:
+$$
+TLB\ coverage = Number\ of\ entries \cdot Page\ size
+$$
 
-```text
-Virtual Memory
-
-[ 4 KB ][ 4 KB ][ 4 KB ][ 4 KB ]
-```
-
-kan i stedet representeres som:
-
-```text
-Superpage
-
-[             16 KB             ]
-```
-
-Med vanlige pages kan vi trenge: `4 TLB Entries`,
-
-mens superpage kan representeres med: `1 TLB Entry`
-
-Dermed:
-
-```text
-Larger Mapping per TLB Entry
-        │
-        ▼
-Greater TLB Coverage
-        │
-        ▼
-Potentially Fewer TLB Misses
-```
-
-Superpage brukes typisk bare når OS har en stor, sammenhengende region hvor dette er `fordelaktig`.
-
-Små regions kan fortsatt bruke vanlige pages. På x86 finnes for eksempel store mappings som `2MB` og `1GB`, i tillegg til vanlige smaller pages.
-
----
+På x86 kan større mappings for eksempel være 2 MiB eller 1 GiB. Et system kan bruke forskjellige page sizes for forskjellige memory regions.
 
 ### Superpage Tradeoffs
 
-Superpages forbedrer TLB coverage:
-
-```text
-Fewer TLB Entries -> Represent More Memory
-```
-
-men gjør `physical memory allocation` vanskeligere.
-
-OS må nå kunne finne stor sammenhengende physical regions, og håndtere flere allocation sizes.
-
-Tradeoffen er derfor:
-
-```text
-Superpage
-
-✓ fewer TLB entries
-✓ higher TLB coverage
-
-✗ harder physical allocation
-✗ larger contiguous regions required
-```
-
----
+- Større coverage gir potensielt færre TLB misses og walks.
+- Kernel må finne en stor sammenhengende og riktig aligned fysisk region. Dette er vanskeligere når memory er fragmented.
+- Store pages kan gi mer internal fragmentation og gjør fine-grained protection og memory management mindre fleksibelt.
 
 ## TLB Consistency {.semantic-numbered}
 
-TLB er en **cache** av page-table information. Det betyr at vi nå har samme information på to steder (dataduplisering):
-
-```text
-Page Table
- └── authoritative mapping
-
-TLB
- └── cached copy
-```
-
-`stale TLB entry` - Hvis page table `endres`, kan TLB fortsatt `inneholde en gammel mapping`, dette er stale TLB entry. Kernel må derfor sørge for at TLB og page tables er consistent.
-
----
+Page table inneholder gjeldende mapping som hardware skal bruke, mens TLB har en cached kopi. Hvis kernel endrer en PTE uten å håndtere TLB, kan en **stale TLB entry** gi feil fysisk adresse eller feil permissions.
 
 ### Context Switches and Tagged TLBs
 
-Hver process har sitt eget address space.
-
-For eksempel:
-
-```text
-Process A:
-VPN 5 → PFN 20
-
-Process B:
-VPN 5 → PFN 91
-```
-
-Anta at Process A kjører først:
-
-```text
-TLB
-VPN 5 → PFN 20
-```
-
-Så skjer:
-
-```text
-Context Switch
-Process A → Process B
-```
-
-Hvis TLB entry-en beholdes uten ytterligere information:
-
-```text
-Process B
-VPN 5 -> TLB -> PFN 20
-```
-
-ville B fått A sin translation.
-
-Det er feil og bryter `process isolation`.
-
----
+Anta at process A har VPN 5 → PFN 20, mens process B har VPN 5 → PFN 91. Hvis B bruker A sin cached entry etter en context switch, kan B få tilgang til A sitt memory. Dette bryter process isolation.
 
 #### Solution 1 — Flush the TLB
 
-En enkel løsning:
-
-```text
-Context Switch -> Discard all TLB Entries -> Empty TLB
-```
-
-Dette er korrekt. Men etter context switch får vi mange `TLB Misses`, mens TLB varmes opp igjen til å støtte process B.
-
----
+Kernel invaliderer relevante gamle TLB entries ved bytte av address space. Dette hindrer feil translation, men gir flere misses mens TLB fylles opp igjen.
 
 #### Solution 2 — Tagged TLB
 
-En bedre løsning er å lagre process identity i hver entry.
+En tagged TLB identifiserer både VPN og address space (for eksempel ASID). En entry for A kan derfor beholdes når B kjører, uten å bli brukt ved B sine oppslag.
 
-```text
-TLB Entry
-├── Process ID
-├── VPN
-├── PFN
-└── Permissions
-```
+| Tag | VPN | PFN |
+|---|---:|---:|
+| A | 5 | 20 |
+| B | 5 | 91 |
 
-Lookup blir:
-
-```text
-Current Process ID + VPN -> TLB
-```
-
-En TLB hit krever dermed:
-
-```text
-Process ID matches AND VPN matches
-```
-
-Da kan `entries fra flere processes eksistere samtidig`:
-
-```text
-TLB
-
-Process A | VPN 5 | PFN 20
-Process B | VPN 5 | PFN 91
-Process C | VPN 3 | PFN 42
-```
-
-Dette kalles en: `Tagged TLB`.
-
----
+Ved gjenbruk av en tag må kernel sørge for at gamle mappings med denne taggen ikke brukes. Tagged TLB reduserer behovet for flushing ved context switch, men løser ikke alle consistency-problemer ved endring av mappings.
 
 ### Page Table Changes and Permission Reduction
 
-Context switching er ikke eneste consistency-problem. Kernel kan også `endre en eksisterende page-table entry`.
-
-Anta:
-
-```text
-Page Table
-VPN 5 → PFN 20, RW
-
-TLB
-VPN 5 → PFN 20, RW
-```
-
-Så endrer kernel page table til `VPN 5 → PFN 20, R-`
-
-Hvis gammel TLB entry fortsatt brukes (VPN 5 → PFN 20, RW), kan processen fortsatt skrive til memory selv om page table sier `Read-Only`.
-
----
-
 #### Adding Permissions
 
-Boka skiller mellom å **legge til** og **redusere** permissions.
-
-For eksmpel:
-
-```text
-Invalid → Valid
-Read-Only → Read-Write
-```
-
-Dette gir processen `flere` permissions. En stale TLB entry gir da ikke processen mer tilgang enn den gamle mappingen tillot.
-
-Derfor trenger den gamle entry-en normalt `ikke fjernes umiddelbart`.
-
----
+Hvis kernel endrer en mapping fra read-only til read/write, kan en gammel read-only TLB entry fortsatt begrense tilgangen. Den gir ikke programmet mer tilgang enn det skal ha, men kan føre til en unødvendig exception. I pensumets modell kan invalidation derfor ofte utsettes dersom kernel håndterer slike faults og oppdaterer translation; arkitekturens regler må følges.
 
 #### Reducing Permissions
 
-Eksempel:
+Ved endring fra read/write til read-only eller fra valid til invalid kan en gammel entry gi for mye tilgang. Kernel må derfor invalidere den før den reduserte tilgangen skal håndheves. Det samme gjelder ved remapping til en annen fysisk frame.
 
-```text
-Read-Write → Read-Only
-
-Valid → Invalid
-```
-
-Her kan gammel TLB information gi processen `for mye` tilgang. Derfor må kernel:
-
-```text
-Change Page Table
-      ↓
-Invalidate Old TLB Entry
-      ↓
-Resume Process
-```
-
-Dette er spesielt viktig ved:
-
-`Copy-on-Write`.
-
-```text
-Before fork():
-Page → Read-Write
-
-
-After fork():
-Page → Read-Only
-```
-
-Hvis `gammel TLB entry` fortsatt sier: Read-Write, vil write-en ikke føre til trap til kernel, og Copy-on-Write-mekanismen bryter sammen.
-
-Moderne architectures kan derfor invalidate `individual TLB entries` i stedet for å måtte tømme hele TLB-en.
-
----
+**Eksempel — Copy-on-Write:** Etter `fork()` gjør kernel de relevante writable private mappings read-only. Hvis parent beholder en gammel writable TLB entry, kan den skrive direkte til en delt frame uten å utløse CoW. Derfor er invalidation nødvendig, også når den fysiske framen i PTE-en ikke endres.
 
 ### TLB Shootdown on Multicore Systems
 
-På et multicore-system finnes flere TLB-er:
-
-```text
-CPU 0 → TLB 0
-CPU 1 → TLB 1
-CPU 2 → TLB 2
-CPU 3 → TLB 3
-```
-
-Flere cores kan ha cached samme translation.
-
-Anta at CPU 0 endrer en PTE (page table entry):
-
-```text
-RW -> R-
-```
-
-CPU 0 kan `invalidate` sin egen TLB entry.
-
-Men:
-
-```text
-CPU 1 TLB
-CPU 2 TLB
-CPU 3 TLB
-```
-
-kan fortsatt inneholde gammel `RW` mapping
-
-Kernel må derfor sørge for at gammel translation fjernes fra `alle relevante processors`.
-
-Dette kalles:
-
-`TLB Shootdown`.
+Flere CPU cores kan kjøre threads som deler samme address space og ha hver sin cached kopi av en mapping. Å invalidere TLB på bare én CPU er da ikke nok.
 
 ![Process Abstraction](images/TLBShootdown.png){#fig-tlb-shootdown width=95% fig-align="center"}
 
-Original processor kan først fortsette når de andre processors har` bekreftet at den gamle translationen er borte`.
+En typisk **TLB shootdown** skjer slik:
 
-Dette er en relativt dyr operation. Med mange CPU cores:
+1. Kernel oppdaterer PTE-en og invaliderer lokal cached translation.
+2. Kernel varsler andre relevante CPU-er, ofte med inter-processor interrupts (IPI).
+3. De aktuelle CPU-ene invaliderer den gamle translationen og bekrefter at dette er gjort.
+4. Kernel kan fullføre endringen og eventuelt gjenbruke en gammel frame når det er trygt.
 
-```text
-More Processors -> More TLBs to Invalidate -> Higher Shootdown Cost
-
-```
-
-Operating systems kan derfor `batche flere TLB invalidations sammen` for å redusere overhead.
-
----
+Shootdown krever koordinering mellom cores og kan være kostbart. Kernel kan derfor batche flere invalidations for å redusere overhead. Det må fortsatt være trygt å bruke eller frigjøre memory underveis.
 
 ## Caches and Address Translation {.semantic-numbered}
 
-TLB cacher:
-
-```text
-Virtual → Physical translations
-```
-
-men CPU bruker også `vanlige hardware caches` for:
-
-```text
-Instructions + Data
-```
-
-Spørsmålet blir:
-
-> **Skal cache-en slås opp med virtual address eller physical address?**
-
-Begge deler er mulig.
-
-Dette gir:
-
-```text
-Virtually Addressed Cache
-Physically Addressed Cache
-```
-
----
+Vanlige CPU-caches lagrer instruksjoner og data. Spørsmålet er om de bruker VA eller ferdig oversatt PA til cache lookup.
 
 ### Virtually Addressed Caches
 
-En `Virtually Addressed Cache` bruker virtual address direkte som lookup key.
-
-```text
-CPU
- │ Virtual Address
- ▼
-Virtual Cache
- ├── HIT → Data
- └── MISS
-```
-
-Fordelen er at CPU kan begynne cache lookup før `full address translation er ferdig`.
-
-```text
-Virtual Address
-      ↓
-Virtual Cache Hit
-      ↓
-     Data
-```
-
-kan derfor være `svært raskt`.
-
-Små caches nær CPU core kan være virtually addressed og ofte deles i:
-
-* Instruction Cache 
-* Data Cache
-
----
+En virtually addressed cache kan starte oppslaget med VA før full translation er ferdig. Dette kan redusere latency, særlig i små caches nær CPU-en.
 
 #### Permissions and TLB Lookup
 
-Selv om cache-en finner data basert på virtual address, må CPU fortsatt `kontrollere permissions`.
-
-En vanlig løsning er å gjøre cache lookup og TLB lookup `parallelt`:
+Cache lookup og TLB lookup kan utføres parallelt:
 
 ```text
-Virtual Address
-     │
-     ├──────→ Virtual Cache
-     │              │
-     │              ▼
-     │             Data
-     │
-     └─────────→ TLB
-                   │
-                   ▼
-               Permissions
+Virtual Address ──┬──→ Virtual Cache → Data
+                  └──→ TLB           → Permissions / Translation
 ```
 
-Data kan brukes når:
-
-```text
-Virtual Cache Hit + TLB Hit (+Valid Permission)
-```
-
-Hvis TLB sier:
-
-```text
-Write Not Allowed
-```
-
-kan ikke CPU bruke en `virtual cache hit` til å `omgå protection`.
-
-Dermed er TLB fortsatt ansvarlig for: `address-translation permissions`
-
-mens virtual cache leverer: `data`
-
----
+En cache hit gir ikke lov til å omgå memory protection. Data kan bare brukes når den aktuelle memory access er kontrollert og tillatt.
 
 #### Memory Address Aliasing
 
-Virtually addressed caches får et spesielt problem når flere virtual addresses refererer til samme physical memory.
+Et **alias** oppstår når flere virtual addresses mapper til samme fysiske data. For eksempel kan process A sin `0x1000` og process B sin `0x9000` mappe til samme frame og offset.
 
-Eksempel:
-
-```text
-Process A
-
-VA 0x1000
-      \
-       \
-        → Physical Frame 42
-       /
-      /
-VA 0x9000
-
-Process B
-```
-
-Dette kalles: `Memory Address Alias`. Vi har:
-
-```text
-different virtual addresses -> same physical memory
-```
-
-En virtual cache kan da conceptually få:
-
-```text
-Cache Entry:
-VA 0x1000 → value X
-
-Cache Entry:
-VA 0x9000 → value X
-```
-
-To cached copies representerer egentlig samme physical data.
-
-Problemet oppstår hvis `én endres`:
-
-```text
-VA 0x1000 → new value
-```
-
-mens den andre cache entry-en fortsatt inneholder den `gamle verdien`:
-
-En vanlig løsning er derfor å også lagre physical-address information sammen med virtual cache entry-en.
-
-```text
-Virtual Cache Entry
-├── Virtual Address
-├── Physical Address
-└── Data
-```
-
-Da kan hardware `identifisere cache entries som refererer til samme physical location`.
-
----
+Hvis en virtual cache lagrer begge som separate entries, kan en write gjennom én adresse gjøre den andre kopien stale. Systemet må kunne identifisere at de refererer til samme fysiske memory, for eksempel ved å bruke physical-address information i cache-organiseringen. Det må også unngå at like VA-er fra forskjellige address spaces forveksles.
 
 ### Physically Addressed Caches
 
-En `Physically Addressed Cache` bruker den ferdig translated physical address.
-
-Flyten blir:
-
-```text
-Virtual Address
-      │
-      ▼
-TLB / Page Table
-      │
-      ▼
-Physical Address
-      │
-      ▼
-Physical Cache
-      ├── HIT -> Data
-      │
-      └── MISS -> RAM
-```
-
-Disse caches kan være større enn den lille cache-en nærmest CPU.
-
-Et system kan conceptually ha:
-
-```text
-CPU
- │
- ▼
-Small Fast Cache
- │
- ▼
-L2 Physical Cache
- │
- ▼
-L3 Physical Cache
- │
- ▼
-Main Memory
-```
-
----
+En physically addressed cache bruker PA til oppslaget. I en enkel modell må address translation derfor være ferdig før cache lookup.
 
 #### Faster Memory Access
 
-Den første fordelen er enkel. Uten cache:
-
-```text
-Physical Address -> RAM
-```
-
-Med physical cache:
-
-```text
-Physical Address
-      ↓
-Physical Cache
-      ├── HIT → Data
-      └── MISS → RAM
-```
-
-En cache hit `unngår den mye tregere RAM-accessen`.
-
----
+Ved cache hit kan CPU bruke data fra cache fremfor å gå helt til RAM. Ved miss må data hentes fra et lavere level i memory hierarchy.
 
 #### Faster Page Table Walks
 
-Physically addressed caches har også en viktig effekt på **address translation**.
-
-Page tables ligger selv i `Physical Memory`
-
-En multi-level page-table walk gjør altså memory accesses til `Page Table Entries`
-
-For eksempel:
-
-```text
-TLB Miss
-   ▼
-Read L1 PTE
-   ▼
-Read L2 PTE
-   ▼
-Read Final PTE
-```
-
-Siden disse PTE-ene ligger i physical memory `kan de også være cached`.
-
-Dermed kan vi få:
-
-```text
-TLB Miss
-      │
-      ▼
-Page Table Walk
-      │
-      ▼
-PTE found in Physical Cache
-```
-
-uten at CPU nødvendigvis må `gå helt til RAM`.
-
-Så physically addressed caches gir to fordeler:
-
-* Faster ordinary memory accesses
-* Faster page-table walks on TLB misses
-
----
+Page tables ligger selv i fysisk memory, så PTE-er kan også ligge i vanlige CPU-caches. Ved TLB miss kan dermed flere av oppslagene under en page table walk være cache hits. En walk betyr ikke nødvendigvis flere faktiske RAM accesses.
 
 ## Putting the Translation Path Together {.semantic-numbered}
 
-Vi kan nå sette sammen hele memory-access pathen.
-
-Conceptually:
-
 ![Process Abstraction](images/TranslationSteps.png){#fig-translation-steps width=95% fig-align="center"}
 
-Den viktigste forskjellen mellom structures er:
+| Structure | Hva lagres? |
+|---|---|
+| Page tables | Hardware-brukbare mappings og permissions. |
+| TLB | Cached translations og permissions. |
+| Virtual cache | Data som kan finnes ved hjelp av VA. |
+| Physical cache | Data som kan finnes ved hjelp av PA, inkludert tabell-data. |
 
-```text
-TLB → caches translations
-Virtual Cache → caches data using virtual addresses
-Physical Cache → caches data using physical addresses
-Page Tables → authoritative virtual-to-physical mappings
-```
-
-Og hele `optimaliseringen` har ett mål:
-
-```text
-Program produces Virtual Address -> Translate Correctly + Translate Quickly
-```
-
-Uansett optimization skal resultatet være det `samme som uten cache`:
-
-```text
-Same Virtual Address -> Same Physical Address
-Illegal Access -> Same Protection Exception
-```
-Optimization skal forbedre `performance`, ikke endre `semantics`.
-
----
+Alle optimaliseringene skal forbedre performance uten å endre semantics. En gyldig adresse skal fortsatt nå riktig memory, og en ulovlig access skal fortsatt stoppes.
 
 ## Hardware Translation to Software Protection {.semantic-numbered}
 
-Vi har nå sett hvordan hardware og kernel sammen kan tilby address translation som er:
-
-```text
-Flexible + Space Efficient + Fast + Protected
-```
-
-Utviklingen har vært:
-
-```text
-Base and Bounds
-      ↓
-Segmentation
-      ↓
-   Paging
-      ↓
-Multi-Level Translation
-      ↓
-TLB + Caches
-```
-
-Så langt har protection i stor grad vært håndhevet av:
-
-```text
-Hardware Translation + Permission Bits + Kernel
-```
-
-Men `hardware address translation` er ikke den eneste måten å isolere untrusted code på.
-
-Det neste spørsmålet blir:
-
-> **Kan software selv brukes til å begrense hvilke instructions og memory locations et program får tilgang til?**
-
-Dette leder til:
-
-```text
-Software Protection
-```
-
----
+Hardware address translation gir effektiv isolation og memory protection mellom address spaces. Noen ganger må vi også beskytte forskjellige deler av kode innenfor samme address space. Det er utgangspunktet for software protection.

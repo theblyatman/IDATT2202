@@ -29,8 +29,6 @@ Dette gir to viktige fordeler:
 `Master File Table (MFT)` — En sentral datastruktur som inneholder **MFT records for filene og directory-ene i et NTFS-volume**. Den har en lignende rolle som inode array i FFS.
 :::
 
-Hver fil representeres av en MFT record som normalt er **1 KiB**. Recorden inneholder en samling `attributes` som beskriver filens metadata og data.
-
 ```text
                Master File Table
 
@@ -47,11 +45,9 @@ Hver fil representeres av en MFT record som normalt er **1 KiB**. Recorden inneh
              └─────────────────┘
 ```
 
-Et `file number` identifiserer hvilken MFT record som representerer filen. Forskjellen fra FFS er at NTFS organiserer metadata som **variable-size attributes**, i stedet for en inode med et fast sett med block pointers.
+En MFT record er normalt 1 KiB og beskriver en fil eller directory. MFT-nummeret, sammen med sequence number i en file reference, identifiserer filen. En stor eller komplisert fil kan bruke flere records.
 
 ### File Attributes
-
-`Attribute` — En struktur i en MFT record som beskriver en bestemt egenskap ved filen, eller inneholder filens data.
 
 | Attribute | Innhold |
 |---|---|
@@ -68,11 +64,7 @@ MFT Record (1 KiB)
 └────────────────┴─────────────┴──────────────┴──────┘
 ```
 
-Hver attribute kan bruke forskjellig mengde plass. Det betyr at NTFS ikke reserverer like mye plass til alle metadatafelter i hver MFT record. Hvis filen er liten, kan også selve filinnholdet få plass i recorden.
-
-`File Name Attribute` inneholder filnavnet og en referanse til parent directory. Dette skiller seg fra FFS, der filename normalt bare ligger i directory entryen og ikke i inode.
-
-NTFS kan også ha flere File Name attributes for samme fil, blant annet ved hard links. Directories brukes fortsatt til å finne filer gjennom pathname lookup.
+NTFS representerer metadata og file data som variable-length attributes. Et attributt kan ligge i recorden selv eller beskrive plassering utenfor den.
 
 ---
 
@@ -82,9 +74,7 @@ NTFS skiller mellom `resident` og `non-resident` attributes. Forskjellen er **om
 
 ### Resident Attributes: Small Files
 
-`Resident Attribute` — En attribute der innholdet lagres direkte inne i MFT recorden.
-
-Hvis en fil er liten nok, kan NTFS lagre file data sammen med metadata i samme MFT record.
+**Resident attribute:** Verdien ligger direkte i MFT recorden. Små fildata kan derfor lagres sammen med metadata uten separat data block.
 
 ```text
              MFT Record (1 KiB)
@@ -94,17 +84,11 @@ Hvis en fil er liten nok, kan NTFS lagre file data sammen med metadata i samme M
 └───────────────┴──────────────┴────────────────┘
 ```
 
-Anta at en fil inneholder 100 bytes. Hvis det er nok ledig plass i recorden, kan NTFS lagre disse bytene direkte der. Filesystemet trenger da ikke allokere en separat data block på for eksempel 4 KiB.
-
-**Resident data reduserer storage overhead for små filer**, og kan også forbedre performance fordi filinnholdet blir tilgjengelig når MFT recorden leses.
-
-Hvor stor en fil kan være før dataene blir non-resident, avhenger av hvor mye plass de andre attributes bruker. Hele MFT recorden på 1 KiB er ikke tilgjengelig for file data.
+Dette sparer plass og I/O for små filer. Hvor mye data som får plass, avhenger av hvor mye plass de andre attributtene bruker.
 
 ### Non-Resident Attributes: Larger Files
 
-`Non-Resident Attribute` — En attribute der innholdet lagres utenfor MFT recorden, mens recorden inneholder informasjon om hvor dataene ligger.
-
-Når file data ikke lenger får plass i MFT recorden, lagres de i egne storage blocks. MFT recorden inneholder da extent information som brukes til å finne dataene.
+**Non-resident attribute:** Selve verdien ligger utenfor recorden. MFT inneholder i stedet mapping-informasjon, for eksempel data runs som beskriver extents på volumet.
 
 ```text
                 MFT Record
@@ -120,7 +104,7 @@ Når file data ikke lenger får plass i MFT recorden, lagres de i egne storage b
          Data Blocks     Data Blocks
 ```
 
-Dette gjør at NTFS kan bruke forskjellige lagringsmetoder for små og store filer, uten å endre hvordan filen ser ut fra programmet sitt perspektiv.
+Når en fil vokser forbi tilgjengelig resident plass, kan data flyttes ut i separate clusters.
 
 ---
 
@@ -128,9 +112,7 @@ Dette gjør at NTFS kan bruke forskjellige lagringsmetoder for små og store fil
 
 ### What Is an Extent?
 
-`Extent` — En **sammenhengende rekke storage blocks** som representeres gjennom en startadresse og en lengde.
-
-Anta at en fil bruker storage blocks 100–103:
+En **extent** er en sammenhengende rekke storage blocks, representert med start block og lengde.
 
 ```text
 Storage Blocks:
@@ -143,17 +125,9 @@ Start Block = 100
 Length      = 4 blocks
 ```
 
-I stedet for fire separate block pointers trenger NTFS bare å lagre startadresse `100` og length `4`.
-
-Dette er særlig effektivt for store contiguous filer. En fil som består av 100 sammenhengende blocks, kan beskrives med én extent, mens FFS normalt trenger en egen block pointer for hver data block.
-
-**Metadata overhead i NTFS avhenger derfor i stor grad av antallet extents, ikke bare av antallet data blocks.**
+Dette reduserer index-størrelsen for store contiguous filer. En fragmented fil trenger flere extents. I NTFS beskrives runs med logical cluster positions og lengder, slik at en logical block kan kobles til riktig fysisk run.
 
 ### Logical File Blocks and Physical Extents
-
-NTFS må fortsatt kunne oversette en logical file block til riktig storage block. Filesystemet finner først hvilken extent som inneholder den logiske blocken, og beregner deretter dens fysiske adresse.
-
-Anta at en fil består av ni logical blocks fordelt på tre extents:
 
 | Extent | Logical Blocks | Start Block | Length |
 |---|---|---:|---:|
@@ -161,22 +135,7 @@ Anta at en fil består av ni logical blocks fordelt på tre extents:
 | B | 4–6 | 210 | 3 |
 | C | 7–8 | 400 | 2 |
 
-```text
-Logical File Blocks:
-
-[0][1][2][3]  [4][5][6]  [7][8]
-      │            │        │
-      ▼            ▼        ▼
-   Extent A     Extent B   Extent C
-
-Storage:
-
- [100–103]     [210–212]  [400–401]
-```
-
-Anta at programmet ønsker **logical file block 5**.
-
-Filesystemet finner at block 5 ligger i extent B, som dekker logical blocks 4–6. Extent B starter på storage block 210, og logical block 5 ligger én block inn i extenten.
+For logical file block 5 finner vi extent B, som starter ved logical block 4 og storage block 210. Beregn offset innenfor extent og legg den til storage-starten:
 
 $$
 \text{Offset Within Extent} = 5 - 4 = 1
@@ -186,11 +145,7 @@ $$
 \text{Storage Block} = 210 + 1 = \boxed{211}
 $$
 
-NTFS kan dermed finne storage block 211 uten å lagre en separat pointer for logical block 5.
-
-**En extent gjør det mulig å beregne plasseringen av hver block innenfor et sammenhengende område.** Dette gir effektiv random access når filen består av relativt få extents.
-
-Hvis filen blir sterkt fragmented, øker antallet extents og dermed mengden metadata filesystemet må administrere.
+Etter lookup av extenten trenger vi ingen traversal gjennom hver enkelt foregående data block. Hvis extent-informasjonen er cached, kan beregningen gjøres uten metadata-I/O.
 
 ---
 
@@ -198,23 +153,11 @@ Hvis filen blir sterkt fragmented, øker antallet extents og dermed mengden meta
 
 ### Why NTFS Uses a Flexible Tree
 
-FFS bruker en `fixed, asymmetric tree` med direct, single, double og triple indirect pointers. NTFS bruker derimot en **flexible tree structure** som kan vokse etter hvor mye metadata filen trenger.
-
-En stor contiguous fil kan ha få extents og dermed en enkel index structure. En mindre, sterkt fragmented fil kan kreve mange extents og flere MFT records.
-
-Dette gir tre sentrale situasjoner:
-
-1. **Small File:** File data lagres resident i MFT recorden.
-2. **Large Contiguous File:** Data lagres non-resident og beskrives med få extents.
-3. **Highly Fragmented File:** Filen trenger flere extent descriptions og eventuelt additional MFT records.
+FFS har et fast sett direct og indirect pointer-felt. NTFS har en mer fleksibel, extent-basert index: en contiguous fil kan beskrives med få runs, mens mange extents kan kreve flere attributter og MFT records. Pensum beskriver denne strukturen som en flexible tree; det betyr ikke at NTFS alltid bruker et ordinært balansert B-tree for file data.
 
 ### Attribute Lists and Multiple MFT Records
 
-Når en fil blir fragmented, kan antallet extents bli så stort at alle beskrivelsene ikke får plass i én MFT record.
-
-NTFS kan da bruke `additional MFT records` til å lagre flere deler av filens metadata.
-
-`Attribute List` — En attribute som forteller **hvilke MFT records som inneholder de forskjellige attributes eller delene av en attribute**.
+Dersom attributtene ikke får plass i én MFT record, kan en **attribute list** referere til extension records med resten av attributtene eller extent-informasjonen.
 
 ```text
 Primary MFT Record
@@ -234,13 +177,7 @@ Extents A   Extents B
 File Data   File Data
 ```
 
-Den første MFT recorden kan inneholde en attribute list som viser hvor de ekstra records finnes. Disse kan igjen inneholde non-resident data attributes med extent information.
-
-Når kernel trenger data fra en bestemt del av filen, kan NTFS følge attribute list til riktig MFT record og finne de relevante extents.
-
-Hvis attribute list selv blir for stor til å være resident, kan også den lagres som en **non-resident attribute** i separate storage blocks.
-
-**Dette er grunnen til at NTFS kalles et flexible tree.** Metadata-strukturen kan vokse når filen trenger flere extent descriptions, i stedet for å bruke et fast antall pointer-nivåer som FFS.
+Dette gjør index-størrelsen avhengig av filens faktiske metadata-behov. Sterkt fragmenterte filer kan kreve flere records og dermed flere oppslag.
 
 ---
 
@@ -304,71 +241,17 @@ Når NTFS trenger en ny extent, bruker filesystemet bitmappen til å finne ledig
 
 ### Best-Fit Allocation
 
-NTFS bruker allocation heuristics som forsøker å bevare spatial locality og redusere fragmentation. En sentral strategi er `best fit`.
+**Best fit** velger det minste sammenhengende ledige området som er stort nok. Hvis ledige områder har lengde 4, 10 og 20 blocks, velger en request på 8 blocks området på 10.
 
-`Best-Fit Allocation` — Filesystemet forsøker å velge **det minste sammenhengende ledige området som er stort nok for allocation requesten**.
-
-Anta at det finnes tre ledige områder på 4, 10 og 20 blocks. Hvis en fil trenger 8 contiguous blocks, vil best fit velge området på 10 blocks.
-
-```text
-Free Regions:
-
-A:  4 blocks
-B: 10 blocks  ← Selected
-C: 20 blocks
-
-Request: 8 contiguous blocks
-```
-
-Dette kan bidra til å bevare større sammenhengende områder til fremtidige allocations.
-
-NTFS kan også utnytte informasjon om forventet filstørrelse dersom programmet oppgir dette tidlig. Da kan filesystemet forsøke å allokere et passende sammenhengende område, i stedet for mange mindre områder etter hvert som filen vokser.
-
-**Målet er å begrense fragmentation og antallet extents som trengs for å representere filen.**
+Dette kan bevare større contiguous områder til fremtidige allocations. NTFS bruker allocation heuristics, blant annet forventet filstørrelse, for å begrense antall extents. Best fit er en forenklet pensummodell, ikke en garanti for hvert reelt NTFS-valg.
 
 ### Reserved MFT Space
 
-Siden MFT må kunne vokse når nye filer opprettes, reserverer NTFS normalt et område til fremtidig `MFT expansion`.
-
-Et klassisk eksempel er omtrent **12,5 % av volumet**. Dette skal redusere risikoen for at MFT blir fragmented når den trenger mer plass.
-
-```text
-NTFS Volume
-
-┌──────────────────┬─────────────────────┐
-│ MFT + MFT Reserve│ General Data Area   │
-└──────────────────┴─────────────────────┘
-```
-
-Hvis vanlig file data fylte opp området rett etter MFT, kunne senere utvidelser blitt tvunget til å bruke spredte blocks. Reserveområdet gir MFT bedre muligheter til å vokse sammenhengende.
-
-Når volumet blir fullt, kan NTFS også tillate at vanlig file data bruker deler av reserveområdet.
-
-**MFT reserveområdet skal først og fremst bevare locality for filesystemets metadata**, ikke reservere plass permanent for bare MFT.
+NTFS reserverer normalt et område for fremtidig MFT growth (klassisk eksempel: omtrent 12,5 % av volumet). Det reduserer risikoen for at file data plasseres rett etter MFT og blokkerer sammenhengende utvidelse. Ved plassmangel kan noe av sonen brukes til vanlig data; det er ikke permanent tapt kapasitet.
 
 ### Fragmentation and Defragmentation
 
-Hvis en fil vokser og området rett etter dens siste extent allerede er opptatt, må NTFS finne ledig plass et annet sted.
-
-```text
-Before Append:
-
-Extent 1: Start = 100, Length = 4
-
-
-After Append:
-
-Extent 1: Start = 100, Length = 4
-Extent 2: Start = 250, Length = 2
-```
-
-Filen fungerer fortsatt normalt, men trenger nå to extent descriptions i stedet for én.
-
-Når en fil får mange extents, øker metadata overhead. På en HDD kan det også føre til flere seeks ved sequential access.
-
-`Defragmentation` — En operasjon som flytter file data slik at de kan plasseres mer sammenhengende. NTFS oppdaterer deretter extent information til de nye plasseringene.
-
-Dette kan redusere både antallet extents og kostnaden ved sequential access.
+Når en fil vokser og neste block er opptatt, må NTFS opprette en ny extent. Flere extents gir større runlist og eventuelt ekstra MFT records. På HDD kan de også gi mer seek. Defragmentation flytter data og oppdaterer extent-mappingene for å redusere antall extents.
 
 ---
 
@@ -438,15 +321,4 @@ Hvis de neste blocks allerede er opptatt, må filesystemet opprette en ny extent
 | **Free-Space Management** | `$Bitmap` |
 | **Spatial Locality** | Extents, best fit og defragmentation |
 
-NTFS har flere viktige fordeler:
-
-- **Small Files:** Resident data gjør at små filer kan lagres uten en separat data block.
-- **Contiguous Files:** Mange blocks kan beskrives gjennom én extent, noe som reduserer metadata overhead.
-- **Flexible Index:** Flere MFT records og attribute lists gjør det mulig å håndtere store og sterkt fragmenterte filer.
-- **Random Access:** NTFS kan finne ønsket extent og beregne riktig storage block.
-
-Begrensningen er at **fragmentation fører til flere extents og mer metadata**. En sterkt fragmented fil kan derfor trenge flere MFT records, samtidig som sequential access på HDD blir mindre effektivt.
-
-NTFS er også mer komplisert å implementere enn FAT på grunn av variable-size attributes, extent mappings og attribute lists. NTFS bruker blant annet journaling for å beskytte viktige metadata-oppdateringer ved crashes, men selve journaling-mekanismen behandles ikke nærmere her.
-
-**Hovedforskjellen mellom FFS og NTFS er at FFS bruker en fixed pointer structure basert på logical file blocks, mens NTFS bruker en flexible structure basert på extents.** En stor, contiguous NTFS-fil kan derfor representeres med få pointers, mens en fragmented fil kan få en større index structure.
+NTFS har fleksibel plassbruk for små og store filer, separate file records, avansert access control og effektiv lookup av extents. Fragmentation øker metadata-behovet og kan redusere sequential performance. NTFS er mer komplekst enn FAT; metadata-journaling bidrar til crash consistency, men er ikke en garanti for at enhver ny file write er durable.

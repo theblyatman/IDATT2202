@@ -6,14 +6,7 @@ toc-depth: 3
 
 ## The File System Abstraction {.semantic-numbered}
 
-En HDD eller SSD lagrer data i blocks med numeriske adresser. Men når et program skal åpne et dokument, er det ikke praktisk å måtte vite hvilke blocks som inneholder dokumentet. Programmet trenger en måte å finne dataene på, selv om de flyttes til andre steder på storage.
-
-Et `File System` gir programmer tilgang til **persistent, named data**. Det betyr at data kan lagres over tid og finnes igjen gjennom et navn, uavhengig av hvor de ligger fysisk. En fil kan derfor åpnes av flere programmer, også etter at programmet som opprinnelig opprettet den, har avsluttet.
-
-File system abstraction bygger på to sentrale begreper:
-
-- `File` — En logisk samling data som programmet kan lese og endre.
-- `Directory` — En samling navn som identifiserer filer og andre directories.
+Filesystemet gir programmer en abstraction over persistent storage: navngitte filer, directories, metadata og tilgangsrettigheter. Programmet arbeider med filnavn og bytes, uten å kjenne plasseringen av fysiske blocks.
 
 ```text
 Application
@@ -30,10 +23,6 @@ File System
 Storage Blocks (SSD / HDD)
 ```
 
-**Det viktigste skillet er mellom den logiske filen og den fysiske lagringen.** For programmet fremstår filen som én sammenhengende samling data. Filesystemet holder orden på hvor disse dataene ligger, selv om de fysisk kan være fordelt på mange forskjellige blocks.
-
-Dette gjør det mulig å arbeide med filer gjennom navn og logiske posisjoner, uten å kjenne storage device sin interne organisering.
-
 ---
 
 ## Files: Data and Metadata {.semantic-numbered}
@@ -42,7 +31,7 @@ En `File` består logisk av to deler: **file data** og **file metadata**. File d
 
 ### File Data: A Sequence of Bytes
 
-I et vanlig Unix filesystem behandles en regular file som **en lineær sekvens av bytes**. Hver byte har en `offset`, som forteller hvor den ligger i forhold til starten av filen. Den første byten har offset `0`, den neste `1`, og så videre.
+En regular file i Unix kan behandles som en sekvens av bytes. Hver byte har en offset fra starten av filen; filesystemet tolker normalt ikke filformatet.
 
 ```text
 File: notes.txt
@@ -52,23 +41,15 @@ Data:     H   e   l   l   o
           └─── 5 bytes ───┘
 ```
 
-Programmet kan bruke offseten til å lese eller skrive en bestemt del av filen. Hvis det ønsker de tre første bytene, gjelder dette offset `0–2`, uavhengig av hvilke fysiske storage blocks som inneholder dem.
-
-**File offset er altså en logisk posisjon i filen, ikke en fysisk diskadresse.** Filesystemet må oversette mellom disse når dataene skal hentes fra storage.
-
 ::: {.callout-note .semantic-definition title="Definisjon"}
 `Untyped Bytes` — Filesystemet behandler vanligvis filinnholdet som bytes uten å tolke hva de betyr. Det er programmet som bestemmer hvordan innholdet skal brukes.
 :::
 
-De samme bytes kan for eksempel tolkes som tekst av en teksteditor eller som en del av et annet dataformat av et annet program. En filendelse som `.txt`, `.png` eller `.pdf` er først og fremst en navnekonvensjon og bestemmer ikke alene hvordan bytes skal tolkes.
-
-Det finnes likevel tilfeller der operativsystemet selv må forstå filformatet. Når kernel starter et executable program, må den for eksempel kjenne igjen hvordan programkode og data er organisert. Linux bruker blant annet `ELF` for executable binaries, mens scripts som starter med `#!`, kan angi hvilken interpreter som skal brukes.
-
-En vanlig fil har én logisk byte-sekvens, men enkelte filesystems støtter også **multiple data streams**. NTFS kan for eksempel lagre flere navngitte streams knyttet til samme fil. Den vanlige Unix-modellen med én byte-sekvens er likevel utgangspunktet vårt.
+Et program kan tolke de samme bytene som tekst, maskinkode eller et binært format. Filendelsen er en navnekonvensjon. Kernel må likevel kjenne executable formats som ELF og interpreter-direktivet `#!`. NTFS kan også ha flere navngitte data streams per fil.
 
 ### File Metadata
 
-[File Metadata]{.term} — Informasjon om filen som filesystemet administrerer. Metadata beskriver blant annet filens størrelse, hvem som eier den, når den ble endret, og hvilke operasjoner forskjellige brukere har lov til å utføre.
+Metadata beskriver filen, mens file data er selve innholdet. I inode-baserte filesystems peker en directory entry fra navn til filidentitet, og metadata lagres separat.
 
 | Metadata | Hva brukes det til? |
 |---|---|
@@ -81,10 +62,6 @@ En vanlig fil har én logisk byte-sekvens, men enkelte filesystems støtter ogs�
 | **Link count** | Antall hard links til filen i et vanlig Unix filesystem |
 | **Block information** | Informasjon som brukes til å finne filens data på storage |
 
-Metadata er nødvendig fordi filesystemet må kunne administrere filen uten å tolke innholdet. Når en process prøver å åpne en fil, kan kernel for eksempel undersøke filens permissions før den gir tilgang.
-
-Det er også viktig å skille **file name** fra **file metadata**. I tradisjonelle Unix filesystems lagres mye av metadataen i en `inode`, mens selve filnavnet ligger i en directory entry som refererer til filen. Dermed kan samme underliggende fil ha flere navn.
-
 ```text
 Directory Entry          File Metadata          File Data
 
@@ -95,21 +72,15 @@ Directory Entry          File Metadata          File Data
                          Block Information
 ```
 
-Dette er en konseptuell modell. Hvordan metadata og block information lagres, varierer mellom FAT, FFS og NTFS. Selve implementasjonen gjennomgås senere.
-
 ### File Permissions and Access Control
 
-Siden lagrede filer kan brukes av forskjellige programmer og brukere, må kernel kontrollere hvem som har tilgang til dem. I Unix brukes blant annet `owner`, `group` og `others` til å bestemme hvilke rettigheter en bruker har.
-
-De tre grunnleggende permission-bitene er:
+Unix skiller mellom permissions for owner, group og others. Betydningen av `r`, `w` og `x` avhenger av filtypen.
 
 | Permission | Regular File | Directory |
 |---|---|---|
 | **r (read)** | Lese filens innhold | Liste navn i directory-en |
 | **w (write)** | Endre filens innhold | Opprette, slette eller endre directory entries, normalt sammen med `x` |
 | **x (execute/search)** | Kjøre filen som program, hvis formatet støttes | Søke gjennom directory-en ved path lookup |
-
-For en regular file kan permissions for eksempel vises slik:
 
 ```text
 -rw-r-----
@@ -120,18 +91,12 @@ r--  → Group: read
 ---  → Others: no access
 ```
 
-Dette betyr at eieren kan lese og endre filen, mens medlemmer av gruppen bare kan lese den. Andre brukere har ingen av disse rettighetene.
-
-På Linux kan metadata undersøkes med:
-
 ```bash
 ls -l notes.txt     # Permissions, owner, group og størrelse
 stat notes.txt      # Mer detaljert metadata om filen
 ```
 
-Kernel bruker blant annet denne informasjonen når en process ber om tilgang til filen. **At en fil finnes på storage, betyr ikke at alle programmer automatisk får lese eller endre den.**
-
-For directories er `x` spesielt viktig fordi en process normalt må ha search permission for å traversere en directory. Detaljene om dette blir tydeligere når vi ser hvordan directories implementeres.
+For å åpne en fil via en path trenger processen search (`x`) på directories langs veien, i tillegg til nødvendig tilgang til selve filen. Directory-permissions styrer navneoperasjoner, ikke direkte innholdet i filene.
 
 ---
 
@@ -139,9 +104,7 @@ For directories er `x` spesielt viktig fordi en process normalt må ha search pe
 
 ### Files and Directories Form a Hierarchy
 
-Hvis alle filer lå i én stor samling med navn, ville det være vanskelig å organisere dem og unngå navnekonflikter. Derfor bruker filesystemet `directories` til å gruppere filer som hører sammen.
-
-`Directory` — En samling entries som kobler navn til filer eller andre directories. Siden directories også kan inneholde andre directories, kan filesystemet organisere data hierarkisk.
+Directories organiserer navn i et hierarki. Root directory (`/`) er utgangspunktet for absolute paths. Hver directory kan inneholde regular files og andre directories.
 
 ```text
 /
@@ -154,22 +117,9 @@ Hvis alle filer lå i én stor samling med navn, ville det være vanskelig å or
             └── report.pdf
 ```
 
-Den øverste directory-en heter `root directory` og representeres med `/`. Under den kan vi opprette nye directories for forskjellige brukere, programmer og prosjekter.
-
-I dette eksempelet ligger `report.pdf` i `projects`, som ligger i `student`, som igjen ligger i `home`. Dette gir filen en logisk plassering i filesystemets **namespace**, uavhengig av hvor dataene faktisk ligger på SSD eller HDD.
-
-`Namespace` — Systemet av navn og paths som brukes til å identifisere filer og directories.
-
 ### Absolute and Relative Paths
 
-En `Path` er en sekvens av directory- og filnavn som forteller filesystemet hvordan en bestemt entry skal finnes. Tegnet `/` skiller de forskjellige delene av pathen.
-
-Vi skiller mellom to typer paths:
-
-- `Absolute Path` — Starter med `/` og tolkes fra root directory.
-- `Relative Path` — Tolkes fra processens `current working directory`.
-
-Anta at en process har `/home/student` som current working directory. Da vil disse to pathene referere til samme fil:
+En **absolute path** starter ved `/`. En **relative path** tolkes fra processens current working directory.
 
 ```text
 Absolute Path: /home/student/projects/report.pdf
@@ -179,18 +129,12 @@ Relative Path: projects/report.pdf
 Current Working Directory: /home/student
 ```
 
-`Current Working Directory (CWD)` — Directory-en en process bruker som utgangspunkt når den oppgir relative paths.
-
-Hver process har en current working directory. Den kan endres med `chdir()` system call, og i et shell bruker vi vanligvis `cd` for å gjøre dette.
-
 ```bash
 pwd                  # Vis current working directory
 cd /home/student     # Gå til directory med absolute path
 cd projects          # Gå til underdirectory med relative path
 cd ..                # Gå til parent directory
 ```
-
-Unix bruker også noen spesielle symboler når vi arbeider med paths:
 
 | Symbol | Betydning |
 |---|---|
@@ -199,11 +143,9 @@ Unix bruker også noen spesielle symboler når vi arbeider med paths:
 | `..` | Parent directory |
 | `~` | Utvides normalt av shellet til brukerens home directory |
 
-Det er viktig å skille `~` fra `.` og `..`. **`~` er vanligvis en shell-utvidelse**, ikke en spesiell directory som kernel automatisk finner. Når vi skriver `cd ~/projects`, erstatter shellet normalt `~` med pathen til home directory før `cd` utføres.
-
 ### How a Path Identifies a File
 
-Når et program bruker en path som `/home/student/notes.txt`, må kernel finne hvilken fil pathen refererer til. Dette gjøres ved å følge directory-navnene i riktig rekkefølge.
+Ved path lookup følger kernel directory entries én komponent om gangen fra root eller current working directory. Hver mellomliggende komponent må kunne brukes som directory og ha nødvendig search permission.
 
 ```text
 Path: /home/student/notes.txt
@@ -217,25 +159,13 @@ Root Directory (/)
                    └── notes.txt
 ```
 
-Hvert navn identifiserer en entry i den aktuelle directory-en. Ved å følge disse referansene kan kernel til slutt finne den underliggende filen.
-
-Dette betyr ikke at kernel søker gjennom alle storage blocks etter teksten `notes.txt`. Filesystemet har egne directory-strukturer som brukes til å finne riktig fil.
-
-**En path beskriver hvordan en fil finnes gjennom namespace, ikke hvor filen ligger fysisk på disk.** Derfor kan filesystemet endre filens fysiske plassering uten at programmet trenger å bruke et annet navn.
-
-Den detaljerte implementasjonen av directory entries, pathname lookup og søk i store directories behandles i `09-directory-implementation.qmd`.
+Pathen er ikke filens fysiske plassering. Den brukes til å finne filidentiteten; index structure finner deretter data blocks.
 
 ---
 
 ## Multiple Names for the Same File {.semantic-numbered}
 
-En fil trenger ikke alltid å være tilgjengelig gjennom bare ett navn. Det kan for eksempel være nyttig at samme dokument finnes gjennom to forskjellige paths, uten at filesystemet må lagre to kopier av innholdet.
-
-Unix støtter særlig to mekanismer for dette:
-
-[Hard Link]{.term} — Et ekstra navn som refererer direkte til den samme underliggende filen. Flere hard links kan derfor dele både file data og metadata.
-
-`Symbolic Link` (`Soft Link`) — En egen entry som inneholder en path til en annen fil eller directory. Når linken følges, bruker filesystemet denne pathen for å finne målet.
+Et navn er ikke det samme som en filidentitet. En **hard link** er et ekstra directory-navn til samme underliggende fil, mens en **symbolic link** inneholder en path til et mål. En symlink kan bli dangling hvis målpathen forsvinner.
 
 ```text
 Hard Links:
@@ -250,39 +180,17 @@ Symbolic Link:
 "shortcut" ──► Path: "name1" ──► File
 ```
 
-Forskjellen blir viktig når et navn fjernes. Hvis en fil har to hard links og det ene navnet slettes, kan filen fortsatt nås gjennom det andre navnet. En symbolic link er derimot avhengig av at pathen den inneholder, fortsatt leder til et gyldig mål.
-
-Hard links kan normalt ikke krysse filesystem-grenser, mens symbolic links kan referere til paths på andre mounted filesystems. Symbolic links kan også peke til directories.
-
-**Hovedforskjellen er at en hard link refererer til file identity, mens en symbolic link refererer til en path.**
-
-Den tekniske sammenhengen mellom directory entries, inodes, link counts, sletting og directory-struktur behandles samlet i `09-directory-implementation.qmd`.
+Dette forklarer hvorfor en fil kan ha flere navn, og hvorfor `unlink()` ikke nødvendigvis frigjør filens data.
 
 ---
 
 ## Volumes and Mounting {.semantic-numbered}
 
-En datamaskin kan ha flere fysiske storage devices, og én disk kan deles opp i flere logiske områder. Derfor trenger vi et skille mellom den fysiske lagringsenheten og området filesystemet administrerer.
-
-`Volume` — En logisk lagringsenhet som et filesystem administrerer. Et volume kan bestå av en hel fysisk disk, en partition på en disk eller lagringsplass som er satt sammen fra flere devices.
-
-`Partition` — Et logisk avgrenset område på en fysisk disk. En partition kan brukes som grunnlag for et volume, men et volume trenger ikke alltid å tilsvare én partition.
-
-`Mounting` — Å koble et filesystem inn i et eksisterende namespace, slik at filene blir tilgjengelige gjennom en bestemt directory. Denne directory-en kalles et `mount point`.
+Et **volume** er et logisk lagringsområde som et filesystem administrerer. Det kan bestå av en hel disk, en partition (avgrenset område på en disk) eller plass fra flere devices. Unix samler flere filesystems i én namespace ved mounting.
 
 ### Mounting a File System
 
-Anta at en USB-disk inneholder et eget filesystem:
-
-```text
-USB File System:
-
-/
-└── Movies/
-    └── vacation.mov
-```
-
-Når operativsystemet monterer filesystemet på `/media/usb`, blir det tilgjengelig som en del av maskinens vanlige directory-hierarki:
+Ved mounting kobles root i et filesystem til en eksisterende directory (*mount point*) i det synlige directory-hierarkiet. En USB-enhet med `/Movies/vacation.mov` kan eksempelvis monteres under `/media/usb`:
 
 ```text
 Computer File System:
@@ -294,19 +202,7 @@ Computer File System:
             └── vacation.mov
 ```
 
-Programmet kan nå bruke:
-
-```text
-/media/usb/Movies/vacation.mov
-```
-
-Selve filen har ikke blitt kopiert til datamaskinens interne disk. **Mounting kobler et annet filesystem inn i det eksisterende namespace**, slik at filene kan nås gjennom vanlige paths.
-
-Den samme USB-disken kan monteres på en annen path på en annen maskin. For eksempel kan den være tilgjengelig som `/Volumes/usb1` på én maskin og `/media/usb` på en annen. Filene på volumet er de samme selv om den fullstendige pathen er forskjellig.
-
-En `mount point` kan dermed betraktes som stedet der directory-hierarkiet går over til et annet filesystem. Ved normal mounting vil innholdet som eventuelt lå under mount point fra før, være skjult frem til filesystemet unmountes.
-
-På Linux kan vi undersøke mounted filesystems med:
+Programmet bruker dermed `/media/usb/Movies/vacation.mov` på samme måte som andre paths. Kernel håndterer overgangen mellom filesystems. Mounting kopierer ikke filene. Eventuelt tidligere innhold under mount point skjules normalt frem til unmount, som fjerner koblingen uten å slette filene.
 
 ```bash
 findmnt          # Vis mounted file systems
@@ -317,9 +213,7 @@ mount            # Vis informasjon om monterte file systems
 
 ## The Abstraction vs. Physical Storage {.semantic-numbered}
 
-File system abstraction gjør at et program kan arbeide med en logisk fil uten å kjenne den fysiske lagringen. Vi kan se forskjellen gjennom et enkelt eksempel.
-
-Anta at `notes.txt` inneholder 10 KiB data. For programmet er dette én byte-sekvens med offsets fra `0` til `10239`. Men filesystemet kan ha lagret innholdet i flere blocks som ikke ligger ved siden av hverandre.
+En fil kan se sammenhengende ut selv om dens data blocks ligger spredt. Filesystemet oversetter file offsets til block-adresser.
 
 ```text
 Application sees:
@@ -337,18 +231,8 @@ Physical Storage:
 [ Block 42 ]  [ Block 105 ]  [ Block 17 ]
 ```
 
-Block-numrene er bare et eksempel. Poenget er at **filens logiske rekkefølge ikke trenger å være den samme som den fysiske rekkefølgen på storage**.
-
-Dette skillet gjør at filesystemet kan flytte data, velge nye blocks og administrere ledig plass uten at programmet må endres.
-
-Vi kan dermed skille mellom tre nivåer:
-
 | Nivå | Hva håndteres? |
 |---|---|
 | **Application** | Filnavn, file offsets og bytes |
 | **File System** | Files, directories, metadata og mapping til data blocks |
 | **Storage Device** | Logiske block-adresser og fysisk lagring |
-
-File system abstraction gir altså programmet en stabil og forståelig måte å arbeide med data på. Programmet trenger å vite **hvilken fil det vil bruke, og hvilke bytes det trenger**, mens kernel og filesystemet håndterer koblingen til lagringsenheten.
-
-Hvordan programmet faktisk utfører operasjoner på disse filene gjennom `open()`, `read()`, `write()` og andre system calls, er neste del av modulen.
