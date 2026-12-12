@@ -1,0 +1,232 @@
+---
+title: "Introduction to C"
+toc-depth: 3
+---
+
+## C as a Programming Language {.semantic-numbered}
+
+C er et compiled, procedural programming language som brukes mye i systemprogrammering.
+
+- **Statisk typing:** Variabler og funksjoner har deklarerte datatyper.
+- **Memory management:** Programmet må selv frigjøre dynamisk allokert memory når det ikke lenger trengs.
+- **Programstruktur:** Funksjoner og data, uten innebygde klasser eller garbage collection.
+
+## Structure of a C Program {.semantic-numbered}
+
+Lagre programmet som `number.c`. Dette eksempelet brukes videre til compilation og debugging.
+
+```c
+#include <stdio.h>
+#define START_VALUE 5
+
+int main(void)
+{
+    int x = START_VALUE;
+    printf("x = %d\n", x);
+    return 0;
+}
+```
+
+```bash
+gcc number.c -o number
+./number
+```
+
+**Output:** `x = 5`
+
+- `#include <stdio.h>` gjør deklarasjonen av `printf()` tilgjengelig.
+- `int main(void)` betyr at `main` returnerer en `int` og ikke tar parametere. C runtime kaller `main` når programmet starter.
+- `int x = START_VALUE;` deklarerer og initialiserer en lokal variabel.
+- `%d` formaterer heltallsverdien til `x`. `\n` gir linjeskift.
+- `return 0;` avslutter programmet med exit status `0` (suksess).
+
+### Basic Syntax
+
+| Syntaks | Eksempel |
+|---|---|
+| Declaration | `int x = 5;` |
+| Function call | `printf("Hello\n");` |
+| Code block | `{ ... }` |
+| Single-line comment | `// comment` |
+| Block comment | `/* comment */` |
+
+C er case-sensitive. Vanlige variabeldeklarasjoner og funksjonskall brukt som egne statements avsluttes med `;`. Funksjonsdefinisjoner avsluttes ikke med semikolon etter `}`. Krøllparenteser avgrenser kodeblokker, ikke innrykk.
+
+## Preprocessor and Header Files {.semantic-numbered}
+
+Preprocessoren behandler directives som starter med `#` før compilation.
+
+### `#include`
+
+```c
+#include <stdio.h>    // Standard/library header
+#include <stdlib.h>   // Standard/library header
+#include "helpers.h"  // Egen header (må finnes)
+```
+
+En header file inneholder typisk function declarations, type definitions og macros.
+
+- **Declaration:** Forteller compileren hvordan en funksjon kan kalles.
+- **Definition:** Inneholder selve implementasjonen.
+
+`stdio.h` deklarerer `printf()`, mens implementasjonen normalt ligger i libc.
+
+### `#define`
+
+```c
+#define START_VALUE 5
+int x = START_VALUE;
+```
+
+Preprocessoren erstatter `START_VALUE` med `5`. En slik macro er ikke en variabel og har ingen egen datatype eller memory location. Preprocessor directives som `#include` og `#define` avsluttes normalt med linjeskift, ikke `;`.
+
+## C Standard Library and libc {.semantic-numbered}
+
+**C standard library** tilbyr standardiserte funksjoner og typer. På Linux leverer libc (f.eks. glibc) disse og i tillegg POSIX-funksjoner.
+
+| Header | Relevante funksjoner |
+|---|---|
+| `<stdio.h>` | `printf()`, `fgets()`, `fopen()` |
+| `<stdlib.h>` | `malloc()`, `free()`, `atoi()` |
+| `<string.h>` | `strlen()`, `strcmp()` |
+| `<unistd.h>` | `fork()`, `read()`, `write()` (POSIX) |
+| `<pthread.h>` | `pthread_create()`, `pthread_join()` (POSIX) |
+
+Funksjonene gjennomgås nærmere i senere kapitler. `printf()` har signaturen `int printf(const char *format, ...);`, der `...` betyr at funksjonen kan ta flere argumenter. Den returnerer antall tegn skrevet ved suksess, eller en negativ verdi ved feil.
+
+En **library function** utfører kode fra et bibliotek, mens en **system call** ber kernel utføre en operasjon. Ikke alle library functions trenger å utføre en system call ved hvert kall. `printf()` kan eksempelvis lagre output i en buffer før libc bruker `write()`.
+
+## Compilation Process {.semantic-numbered}
+
+GCC koordinerer fire steg når C source code oversettes til en executable.
+
+| Steg | Hva skjer? | Output |
+|---|---|---|
+| Preprocessing | Behandler `#include`, `#define` | `.i` |
+| Compilation | Oversetter C til assembly code | `.s` |
+| Assembly | Oversetter assembly til machine code | `.o` |
+| Linking | Kobler object files, libraries og startup code | Executable |
+
+En `.o`-fil kan inneholde referanser til funksjoner som er definert andre steder. Linkeren kobler disse referansene til riktige symbols. Ved dynamic linking lastes nødvendige shared libraries inn ved programstart; enkelte referanser kan løses under kjøring.
+
+### Inspecting Each Stage
+
+Bruk `number.c` fra eksempelet over:
+
+```bash
+gcc -E number.c -o number.i   # Preprocess
+gcc -S number.i -o number.s   # Compile
+gcc -c number.s -o number.o   # Assemble
+gcc number.o -o number       # Link
+./number                     # Run
+```
+
+| Kommando | Bruksområde |
+|---|---|
+| `wc -l number.i` | Antall linjer etter preprocessing |
+| `cat number.s` | Les assembly code |
+| `nm number.o` | Undersøk symbols i object file |
+| `file number` | Filtype (normalt ELF på Linux) |
+| `ldd ./number` | Shared libraries |
+| `size number` | Størrelse på programseksjoner |
+| `objdump -d number` | Disassemble machine code |
+
+`nm` kan vise `U printf` (undefined): funksjonen er referert, men ikke definert i denne object-filen. Det er ikke i seg selv en feil.
+
+I en vanlig GCC-bygget Linux-executable er `_start` normalt entry point. Startup code utfører initialisering før `main()` kalles.
+
+## Compiling and Running with GCC {.semantic-numbered}
+
+```bash
+gcc -Wall -Wextra -g number.c -o number
+./number
+echo $?     # Exit status fra programmet
+```
+
+| Flagg | Betydning |
+|---|---|
+| `-o name` | Navn på output (default: `a.out`) |
+| `-Wall -Wextra` | Aktiverer flere compiler warnings |
+| `-g` | Debugging information |
+| `-O0` | Slår av de fleste optimaliseringer |
+| `-std=c11` | Bruk C11 som språkstandard |
+
+`./number` kjører executable-filen i current directory. CPU-en utfører machine instructions, ikke C source code. Etter endringer i `.c`-filen må programmet kompileres på nytt.
+
+`-std=c11` passer til standard C; enkelte POSIX-eksempler kan kreve ekstra feature-test macros eller compiler-flagg.
+
+## Compiler Errors and Warnings {.semantic-numbered}
+
+| Type | Eksempel |
+|---|---|
+| Compiler error | `printf("Hello\n")` uten `;` |
+| Compiler warning | Deklarert, ubrukt variabel med `-Wall -Wextra` |
+| Linker error | Manglende definisjon av en funksjon som brukes |
+
+Start med første feilmelding og sjekk også linjen før. En warning hindrer ikke nødvendigvis compilation, men kan varsle om feil i programmet. At koden kompilerer, betyr ikke at den fungerer riktig under kjøring.
+
+## Debugging with GDB {.semantic-numbered}
+
+```bash
+gcc -Wall -Wextra -g -O0 number.c -o number
+gdb ./number
+```
+
+```text
+(gdb) break main
+(gdb) run
+(gdb) next
+(gdb) print x
+(gdb) continue
+(gdb) quit
+```
+
+Etter at initialiseringen er utført, skal `print x` vise `5`. `(gdb)` er prompten og skal ikke skrives inn.
+
+| Kommando | Betydning |
+|---|---|
+| `break main` | Sett breakpoint ved `main` |
+| `run` | Start programmet |
+| `next` / `step` | `next` går over funksjonskall; `step` kan gå inn i dem |
+| `print x` | Vis verdien til `x` |
+| `backtrace` | Vis call stack |
+| `continue` / `quit` | Fortsett / avslutt GDB |
+
+GDB undersøker execution og variabler; `strace` viser system calls.
+
+## Documentation with Man Pages {.semantic-numbered}
+
+```bash
+man 1 printf   # Shell command
+man 2 open     # System call interface
+man 3 printf   # C library function
+man 3 malloc
+```
+
+| Del av man page | Hva finner vi? |
+|---|---|
+| `SYNOPSIS` | Header og funksjonssignatur |
+| `DESCRIPTION` | Oppførsel og argumenter |
+| `RETURN VALUE` | Returverdier ved suksess og feil |
+| `ERRORS` | Mulige feil |
+
+Trykk `q` for å avslutte. Manualene må være installert på systemet.
+
+## Exam Relevance {.semantic-numbered}
+
+::: {.callout-important .semantic-exam title="Viktig til eksamen"}
+Kunne skrive et enkelt C-program, velge nødvendige headers, lese funksjonssignaturer og forstå compilation.
+
+Eksamen 2024 (oppgave 22) og 2025 (oppgave 23) viser relevansen av korte, sammenhengende C-programmer. I 2024 ble det gitt manualutdrag; dette er ikke en garanti for neste eksamen.
+:::
+
+## Sources
+
+- `C Programming Exam Study Guide.rtf` – basic layout, syntax og bruk av library functions.
+- `pensum-idatt2202-clean.txt`, `pensum/Background/03-linux-unix/05-compiling-debugging.qmd` – GCC, debugging, shared libraries og arbeidsflyt.
+- `pensum-idatt2202-clean.txt`, `pensum/Operating Systems/02-kernel-abstraction/11-practical.qmd` – library functions og system calls; `03-programming-interface/06-practical.qmd` – man pages.
+- `kernel-exercises-3.pdf`, *The kernel abstraction (part 1)*, §1 – compilation, `nm`, `file` og `ldd`.
+- `01-c-programmering-solution.pdf` (OBL1), §3 – program code, `size`, `objdump` og entry point.
+- `idatt2202-exam-h2024-solutions.pdf.pdf`, oppgave 22, og `idatt2202-exam-h2025-suggested-solution.pdf`, oppgave 23 – korte C-programmer.
+
+Kodeeksempelet er tilpasset originalnotatene og compilation-øvingene.

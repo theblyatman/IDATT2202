@@ -1,0 +1,306 @@
+---
+title: "Data Types and Operators"
+toc-depth: 3
+---
+
+## Variables and Static Typing {.semantic-numbered}
+
+C er **statically typed**: hver variabel har en deklarert type som bestemmer hvilke verdier den kan representere og hvordan operasjoner utføres.
+
+```c
+int count;              // declaration
+int total = 5;          // declaration + initialization
+count = 10;             // assignment
+const int limit = 100;  // read-only variable
+```
+
+Lokale variabler med automatic storage må initialiseres eller tildeles en verdi før de leses. Global og `static` storage initialiseres automatisk til null dersom ingen initialverdi er oppgitt.
+
+## Basic Data Types {.semantic-numbered}
+
+| Type | Typisk størrelse (x86-64 Linux) | Bruk |
+|---|---:|---|
+| `char` | 1 byte | Tegn, små heltall |
+| `short` | 2 bytes | Små heltall |
+| `int` | 4 bytes | Heltall, file descriptors, status codes |
+| `long` | 8 bytes | Større heltall |
+| `long long` | 8 bytes | Heltall med minst 64 bits |
+| `float` | 4 bytes | Floating point |
+| `double` | 8 bytes | Floating point med høyere precision |
+| `bool` | 1 byte | `true` / `false` |
+
+Størrelsene er plattformavhengige. Floating-point-typer har begrenset precision.
+
+### `char`, Characters and Strings
+
+```c
+char letter = 'A';
+char next = letter + 1;
+printf("%c %d\n", next, letter); // B 65 (ASCII)
+```
+
+- `'A'`: character constant. `"A"`: string med tegnene `A` og `\0`.
+- `char` er en integer type og opptar alltid én C-byte (8 bits på Linux).
+- Bruk `signed char` eller `unsigned char` når fortegnet er viktig.
+
+### Boolean Values and `void`
+
+```c
+#include <stdbool.h>
+
+bool ready = false;
+void print_message(void);
+```
+
+- `0` tolkes som false; alle andre heltallsverdier tolkes som true.
+- `void` som return type: funksjonen returnerer ingen verdi.
+- `void` som parameterliste: funksjonen tar ingen argumenter.
+- `void *`: generell object pointer (se Pointers).
+
+## Signed and Unsigned Integers {.semantic-numbered}
+
+| Bitbredde | Signed (two's complement) | Unsigned |
+|---|---|---|
+| 8 | -128 til 127 | 0 til 255 |
+| 32 | -2 147 483 648 til 2 147 483 647 | 0 til 4 294 967 295 |
+
+```c
+int temperature = -5;
+unsigned int pages = 16U;
+long total = 1000000L;
+```
+
+- `U` og `L` angir typen til integer literals (her `unsigned int` og `long`).
+- **Unsigned overflow:** verdien går rundt modulo typens maksimum + 1.
+- **Signed overflow:** undefined behaviour; ikke anta at verdien går rundt.
+
+### Type Sizes and `sizeof`
+
+`sizeof` er en operator som returnerer størrelsen i bytes som `size_t`.
+
+```c
+#include <stdio.h>
+#include <limits.h>
+
+int main(void)
+{
+    int count = 5;
+    printf("Value: %d\n", count);
+    printf("Size: %zu bytes\n", sizeof count);
+    printf("Long: %zu bytes\n", sizeof(long));
+    printf("Int range: %d to %d\n", INT_MIN, INT_MAX);
+    return 0;
+}
+```
+
+```bash
+gcc -std=c11 -Wall -Wextra types.c -o types
+./types
+```
+
+Output på typisk x86-64 Linux:
+
+```text
+Value: 5
+Size: 4 bytes
+Long: 8 bytes
+Int range: -2147483648 to 2147483647
+```
+
+| Format i `printf()` | Type / betydning |
+|---|---|
+| `%d`, `%u` | `int`, `unsigned int` |
+| `%ld` | `long` |
+| `%c` | Tegn |
+| `%f`, `%.1f` | `double`, eventuelt én desimal |
+| `%zu` | `size_t` |
+
+`<limits.h>` gir typegrenser som `INT_MAX`, `UINT_MAX` og `CHAR_BIT` (bits per byte). `<stdint.h>` gir typer med fast bitbredde som `uint32_t` og `int64_t` når de støttes.
+
+### Types Used in System Programming
+
+| Type | Header | Bruk |
+|---|---|---|
+| `size_t` | `<stddef.h>` | Størrelser og byte counts (unsigned) |
+| `ssize_t` | `<sys/types.h>` | Signed byte count, `read()` / `write()` |
+| `pid_t` | `<sys/types.h>` | Process ID, `fork()` |
+| `off_t` | `<sys/types.h>` | File offset, `lseek()` |
+| `mode_t` | `<sys/types.h>` | File permissions og mode |
+| `pthread_t` | `<pthread.h>` | Thread identifier |
+
+```c
+// Fragment: fd og buffer finnes allerede; read() fra <unistd.h>
+size_t capacity = 1024;
+ssize_t n = read(fd, buffer, capacity);
+```
+
+`read()` bruker `ssize_t` fordi den må kunne returnere både antall bytes og `-1` ved feil. Bruk typen API-et forventer; `pthread_t` er heller ikke nødvendigvis en `int`.
+
+## Arithmetic and Assignment Operators {.semantic-numbered}
+
+| Operator | Eksempel | Resultat / betydning |
+|---|---|---|
+| `+`, `-`, `*` | `5 + 3` | 8 |
+| `/` | `7 / 2` | 3 (integer division) |
+| `%` | `7 % 2` | 1 (remainder) |
+| `=` | `x = 5` | Assignment |
+| `+=`, `-=`, `*=`, `/=`, `%=` | `x += 2` | Oppdaterer `x` |
+| `++`, `--` | `x++` | Øker / reduserer med 1 |
+
+```c
+int x = 5;
+int a = x++; // a = 5, x = 6 (postfix: gammel verdi)
+int b = ++x; // b = 7, x = 7 (prefix: ny verdi)
+```
+
+- Integer division kutter desimaldelen mot null. `double d = 7 / 2;` gir derfor `3.0`, mens `7.0 / 2` gir `3.5`.
+- `x++ + x++` gir undefined behaviour (unsequenced modifications).
+- `counter++` er ikke i seg selv atomic; shared counters krever synchronization ved samtidige oppdateringer.
+
+## Comparison and Logical Operators {.semantic-numbered}
+
+| Operator | Betydning | Eksempel |
+|---|---|---|
+| `==`, `!=` | Lik / ulik | `fd == -1` |
+| `<`, `<=`, `>`, `>=` | Sammenligning | `count > 100` |
+| `&&` | Logical AND | `count >= 0 && count <= 100` |
+| `\|\|` | Logical OR | `a < 0 \|\| b < 0` |
+| `!` | Logical NOT | `!ready` |
+
+Comparison og logical operators gir en `int` med verdien `0` eller `1`. `&&` og `||` bruker **short-circuit evaluation**: høyre operand evalueres bare når den er nødvendig.
+
+```c
+int denominator = 0;
+bool valid = denominator != 0 && 10 / denominator > 2;
+// false: division med null blir ikke utført
+```
+
+`if (x = 5)` setter `x` til 5 og blir true. Bruk `if (x == 5)` for sammenligning. Integer division med null gir undefined behaviour.
+
+## Type Conversions and Casting {.semantic-numbered}
+
+Implicit conversion skjer automatisk; explicit conversion bruker `(type)expression`.
+
+```c
+#include <stdio.h>
+#include <stdbool.h>
+
+int main(void)
+{
+    int total = 7, count = 2;
+    double average = (double)total / count;
+    bool valid = count > 0 && total >= 0;
+
+    printf("%d\n", total / count); // 3
+    printf("%d\n", total % count); // 1
+    printf("%.1f\n", average);     // 3.5
+    printf("%d\n", valid);         // 1
+    printf("%d\n", (int)-3.9);     // -3
+    return 0;
+}
+```
+
+- Cast før division for å få floating-point arithmetic.
+- Cast fra floating point til integer kutter mot null, ikke rounding. Hvis resultatet er utenfor måltypens representerbare område, kan dette gi undefined behaviour.
+- `char` og `short` blir normalt promoted til `int` før arithmetic.
+- Ved sammenligning av `int error = -1;` og `unsigned int length = 10U;` blir `error < length` false: `-1` konverteres til `UINT_MAX`. Sjekk signed return values for feil før konvertering til `size_t`.
+
+## Number Bases and Bitwise Operators {.semantic-numbered}
+
+| Base | C literal | Decimal value |
+|---|---|---:|
+| Decimal | `10` | 10 |
+| Octal | `012` | 10 |
+| Hexadecimal | `0xA` | 10 |
+
+Ledende `0` betyr octal (`010` = 8). Binary literals (`0b1010`) er standard fra C23, men ikke i portabel C11.
+
+### Bitwise Operations
+
+Bitwise operators arbeider på individuelle bits, ikke på true/false som logical operators.
+
+| Operator | Betydning | Eksempel (a = 1010, b = 1100) |
+|---|---|---|
+| `&` | AND | `a & b` = `1000` |
+| `\|` | OR | `a \| b` = `1110` |
+| `^` | XOR | `a ^ b` = `0110` |
+| `~` | NOT | Inverterer alle bits i typen |
+| `<<` | Left shift | `1U << 2` = 4 |
+| `>>` | Right shift | `8U >> 1` = 4 |
+
+`^` er XOR, ikke exponentiation. `&x` betyr address-of og `*p` kan bety pointer dereferencing; betydningen av `&` og `*` avhenger av konteksten.
+
+### Flags and Bit Masks
+
+Et **flag** kan lagres i ett bit. Bit masks gjør at flere flags kan kombineres, testes og endres i samme integer.
+
+```c
+#include <stdio.h>
+
+#define FLAG_READ  (1U << 0)
+#define FLAG_WRITE (1U << 1)
+#define FLAG_EXEC  (1U << 2)
+
+int main(void)
+{
+    unsigned int flags = FLAG_READ | FLAG_WRITE;
+    printf("Flags: %u\n", flags);                     // 3 (011)
+    printf("Can write: %d\n", (flags & FLAG_WRITE) != 0U); // 1
+
+    flags &= ~FLAG_WRITE; // clear: 011 -> 001
+    flags |= FLAG_EXEC;   // set:   001 -> 101
+    printf("Flags after update: %u\n", flags);         // 5
+    return 0;
+}
+```
+
+| Operasjon | Syntaks |
+|---|---|
+| Kombiner flags | `A \| B` |
+| Test flag | `(flags & MASK) != 0U` |
+| Sett flag | `flags \|= MASK` |
+| Fjern flag | `flags &= ~MASK` |
+
+Bruk helst unsigned types ved bitwise operations. Shift count må være ikke-negativ og mindre enn bitbredden til den promoted venstre operanden.
+
+**Eksempel fra File I/O:**
+
+```c
+// Fragment: <fcntl.h>
+int fd = open("notes.txt", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+```
+
+- `|` kombinerer access mode og flags. `||` gir bare `0` eller `1`.
+- `0644` er octal permissions. `O_TRUNC` kan tømme en eksisterende fil ved vellykket åpning.
+- Access modes er ikke nødvendigvis uavhengige bits (`O_RDONLY` er 0 på Linux). De kan ikke alle testes som vanlige flags.
+
+## Operator Precedence {.semantic-numbered}
+
+| Uttrykk | Resultat / gruppering |
+|---|---|
+| `2 + 3 * 4` | 14 |
+| `(2 + 3) * 4` | 20 |
+| `(flags & FLAG_WRITE) != 0U` | Korrekt bit-test |
+| `flags & FLAG_WRITE != 0U` | `flags & (FLAG_WRITE != 0U)` |
+
+Bruk parenteser når du blander operatorer. Precedence bestemmer grupperingen, ikke nødvendigvis evalueringsrekkefølgen.
+
+## Exam Relevance {.semantic-numbered}
+
+::: {.callout-important .semantic-exam title="Viktig til eksamen"}
+Prioriter declarations, typevalg, expressions, conditions, casting og lesing av C-kode. Kjenn igjen `size_t`, `ssize_t`, `pid_t`, bitwise flags og octal permissions i systemprogrammering. Du trenger ikke memorere alle typestørrelser eller hele precedence-tabellen som et eget mål.
+
+Se eksamen 2025, oppgave 21–23, og 2023, oppgave 10, for praktisk anvendelse.
+:::
+
+## Sources
+
+- `C Programming Exam Study Guide.rtf` – basic data types, control flow og bruk av library functions.
+- `pensum-idatt2202-clean.txt`, `pensum/Background/03-linux-unix/03-permissions.qmd` – octal permissions; `pensum/Operating Systems/10-file-systems/03-file-system-api.qmd` og `16-storage-and-io-practical.qmd` – file descriptors, flags, byte counts og typevalg.
+- `kernel-exercises-2-1.pdf`, *The kernel abstraction (part 2)*, §§2–4 – arithmetic, conditions, argument validation og system call return values.
+- `01-c-programmering-solution.pdf` (OBL1), §§1–2 – integer arguments, variabeldeklarasjoner og C memory layout.
+- `caching-and-virtual-memory-exercises-2 (1).pdf`, §1 – unsigned constants, `long`, `double` og beregning av kjøretid.
+- `storage-systems-exercises-1 (1).pdf`, §2 – file operations, flags og return values; `Operativsystemer_alle_quizer_oppdatert.pdf`, Quiz 07 – synchronization som bakgrunn for shared counters.
+- `exam-h2023-solutions.pdf.pdf`, oppgave 10; `idatt2202-exam-h2025-suggested-solution.pdf`, oppgave 21–23 – kalibrering av nivået på declarations, expressions og korte C-programmer.
+
+Kodeeksemplene er egenproduserte, med `open()`-fragmentet hentet fra file system-pensumet. Forklaringene om C11-typer, integer conversions, overflow og operator precedence er supplerende C-språkkunnskap for å forstå pensumkoden, ikke separate dokumenterte eksamenskrav.
