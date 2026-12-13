@@ -5,21 +5,21 @@ toc-depth: 3
 
 ## Deadlock Avoidance {.semantic-numbered}
 
-I forrige del så vi hvordan **deadlock prevention** hindrer deadlock ved å begrense hvilke ressurser threads får holde og i hvilken rekkefølge de kan ta dem. Men slike regler kan være upraktiske. En thread vet kanskje ikke nøyaktig hvilke ressurser den kommer til å trenge, og å reservere alle på forhånd kan føre til at mye memory eller andre ressurser blir stående ubrukt.
-
 ::: {.callout-note .semantic-definition title="Definisjon"}
-`Deadlock avoidance` — Systemet **undersøker hver resource request før den godkjennes**. Målet er ikke å forby all venting, men å unngå tildelinger som kan føre systemet inn i en situasjon der deadlock ikke lenger kan unngås.
+`Deadlock avoidance` — Systemet **undersøker hver resource request før den godkjennes**. Målet er ikke å forby all venting, men å unngå tildelinger som gjør systemet unsafe, slik at fullføring ikke lenger kan garanteres ut fra maksimumsbehovene.
 :::
+
+Avoidance kan gi mer fleksibel ressursbruk enn faste regler eller full reservasjon på forhånd.
 
 ### Prevention vs. Avoidance
 
-Forskjellen er *når* systemet tar avgjørelsen. Med **prevention** setter vi faste regler for programmet, for eksempel at alle threads alltid må ta locks i samme rekkefølge. Med **avoidance** får threads be om ressurser under kjøring, men systemet kontrollerer om hver tildeling er trygg ut fra ressursene som allerede er tildelt, og det maksimale behovet til hver thread.
+**Prevention** begrenser hvilke acquisition orders eller ressurskombinasjoner programmet kan bruke. **Avoidance** vurderer derimot hver request under kjøring ut fra gjeldende tildelinger og fremtidige ressursbehov.
 
-En enkel løsning ville vært å kreve at hver thread får **alle ressursene den noen gang kan trenge**, før den får starte. Da slipper den å vente på nye ressurser mens den holder gamle. Ulempen er at en thread kan få reservert mye mer enn den faktisk bruker. **Banker's algorithm** lar oss i stedet tildele ressurser gradvis, så lenge vi fortsatt kan finne en trygg måte å fullføre alle threads på.
+Å reservere alle nødvendige ressurser før en thread starter, unngår hold and wait, men kan la mye memory stå ubrukt. Banker's algorithm tillater gradvise tildelinger så lenge systemet beholder en safe state.
 
 ### Safe, Unsafe and Deadlocked States
 
-`State` beskriver her hvor mange ressurser som finnes, hvem som holder dem, og hvor mye hver thread fortsatt kan trenge.
+En state beskriver tilgjengelige ressurser, tildelinger og gjenværende maksimumsbehov.
 
 | State | Hva betyr det? |
 |---|---|
@@ -27,34 +27,15 @@ En enkel løsning ville vært å kreve at hver thread får **alle ressursene den
 | **Unsafe** | Systemet kan ikke garantere en slik rekkefølge. Enkelte fremtidige resource requests kan føre til deadlock. |
 | **Deadlocked** | Minst én gruppe threads er allerede låst fast og kan ikke komme videre fordi de venter på hverandres ressurser. |
 
-En **unsafe state er ikke nødvendigvis en deadlock**. Det kan fortsatt hende at threads ber om færre ressurser enn maksimum, blir ferdige og frigjør det de holder. Problemet er at systemet ikke lenger kan garantere at alle får fullføre hvis de ber om det maksimale de har oppgitt.
+En **unsafe state er ikke nødvendigvis deadlocked**. Threads kan fortsatt fullføre dersom de trenger mindre enn sitt maksimum. Systemet kan bare ikke lenger garantere fullføring ved de oppgitte maksimumsbehovene. En *doomed state* er sterkere: alle mulige videre forløp innenfor modellen fører til deadlock.
 
-`Doomed state` — En tilstand der **alle mulige videre hendelsesforløp fører til deadlock**. Det er sterkere enn en vanlig unsafe state, der enkelte videre forløp fortsatt kan lykkes.
-
-```text
-SAFE STATE
-    │
-    ├── Grant a safe request ───────────────► SAFE STATE
-    │
-    └── Grant an unsafe request ────────────► UNSAFE STATE
-                                               │
-                                               ├── Some executions may finish
-                                               └── Others may reach DEADLOCK
-
-Banker's algorithm blocks the unsafe request.
-```
-
-**En safe state betyr ikke at ingen threads trenger å vente.** Systemet kan måtte utsette en forespørsel *selv om ressursen er ledig*, fordi det å gi den bort nå ville gjort den videre situasjonen unsafe.
-
----
+En safe state betyr heller ikke at alle requests kan godkjennes umiddelbart; selv en ledig ressurs kan måtte holdes tilbake.
 
 ## Resource Requirements and Safe Sequences {.semantic-numbered}
 
-Banker's algorithm forutsetter at hver thread oppgir **sitt maksimale ressursbehov før oppgaven begynner**. Den trenger ikke be om alle ressursene samtidig, men systemet må kjenne den øvre grensen for å kunne avgjøre om en ny tildeling er trygg.
+Banker's algorithm forutsetter at hver thread oppgir sitt maksimale ressursbehov på forhånd. Den trenger ikke be om alle ressursene samtidig.
 
 ### Maximum, Allocation, Available and Need
-
-En `resource manager` holder oversikt over følgende verdier:
 
 | Variable | Betydning |
 |---|---|
@@ -63,80 +44,43 @@ En `resource manager` holder oversikt over følgende verdier:
 | `Available` | Antall ledige ressurser som systemet kan tildele nå. |
 | `Need` | Hvor mange flere ressurser threaden maksimalt kan trenge før den kan fullføre. |
 
-Vi regner ut den siste verdien slik:
-
 ```text
 Need = Maximum - Allocation
 ```
 
-Hvis Thread A maksimalt trenger `4` memory pages og allerede holder `3`, er `Need[A] = 1`. Dette betyr **ikke** at A må be om én page umiddelbart. Det betyr at **hvis A trenger sin fulle kapasitet for å fullføre, kan én ekstra page være nok**.
+Hvis A maksimalt trenger 4 pages og allerede holder 3, er `Need[A] = 1`. Det er et øvre gjenværende behov, ikke nødvendigvis en request som allerede er fremsatt.
 
-De samme verdiene kan brukes for flere ressurstyper, for eksempel memory pages og I/O-devices. Da lagres `Available` som et array, mens `Maximum`, `Allocation` og `Need` lagres for hver thread og ressurstype. I eksempelet nedenfor bruker vi bare én ressurstype for å se mekanismen tydeligere.
+Med flere ressurstyper er `Available` en vektor, mens `Maximum`, `Allocation` og `Need` er matriser med én rad per thread og én kolonne per ressurstype. Sammenligninger og regneoperasjoner gjøres komponentvis.
 
 ### How a Safe Sequence Is Found
 
-`Safe sequence` — En tenkt rekkefølge der systemet kan gi én thread nok ressurser til at den kan fullføre, få tilbake ressursene dens og deretter gjøre det samme for neste thread.
+En **safe sequence** er en mulig fullføringsrekkefølge, ikke en plan scheduler nødvendigvis følger.
 
-Det er viktig at dette er **en test av hva som er mulig**, ikke en påstand om hvilken thread scheduler faktisk kommer til å kjøre først.
+1. Sett `Work = Available` og marker alle threads som uferdige.
+2. Finn en uferdig thread med `Need <= Work` for hver ressurstype.
+3. Simuler at threaden får resten av sitt behov, fullfører og frigjør alle ressursene sine. Sett `Work += Allocation[thread]` og marker den ferdig. De ekstra ressursene lå allerede i `Work` før simuleringen.
+4. Gjenta til alle er ferdige (safe) eller ingen gjenværende thread kan velges (unsafe).
 
-Slik kan vi undersøke en state:
-
-1. Begynn med de ledige ressursene: `Work = Available`.
-2. Finn en thread som ennå ikke er regnet som ferdig, og der `Need <= Work`.
-3. Anta at denne threaden får det den trenger, fullfører og frigjør ressursene den allerede holder. Legg derfor `Allocation` tilbake i `Work`.
-4. Gjenta til alle threads kan fullføre, eller til ingen av de gjenværende kan få de ressursene de trenger.
-
-Hvis vi finner en rekkefølge som lar **alle** threads bli ferdige, er tilstanden safe. Hvis vi stopper med threads som fortsatt ikke kan fullføre, er den unsafe.
-
-Merk forskjellen mellom **faktisk** og **simulert** tildeling. Under testen flyttes ingen virkelige memory pages. Vi regner bare ut om systemet *kunne* fullført alle threads ved å prioritere dem i en passende rekkefølge.
-
----
+Ingen fysiske ressurser flyttes under safety test. Flere safe sequences kan finnes.
 
 ## Banker's Algorithm {.semantic-numbered}
 
-`Banker's algorithm` — En deadlock-avoidance-algoritme som **bare godkjenner en resource request dersom den resulterende tilstanden fortsatt er safe**.
-
-Navnet kommer fra en bank som har begrensede penger, men flere kunder med hver sin maksimumskreditt. Banken trenger ikke å ha nok penger til å betale ut alle kundenes maksimum samtidig. Den må bare sørge for at det finnes en rekkefølge der kundene kan få nok penger til å fullføre arbeidet sitt og betale tilbake, slik at andre kunder kan få lån etterpå.
+**Banker's algorithm** godkjenner bare en resource request dersom tilstanden etter tildeling fortsatt er safe. Som en bank med begrenset kapital trenger systemet ikke å dekke summen av alle maksimumsbehov samtidig, bare sikre at alle kan fullføre og levere tilbake ressursene i en mulig rekkefølge.
 
 ### Checking a Resource Request
 
-Når Thread A ber om flere ressurser, gjør resource manager følgende:
+For en request fra thread `i`:
 
-1. **Kontroller forespørselen:** A kan ikke be om mer enn sitt gjenværende `Need` eller få mer enn systemet har `Available` akkurat nå.
-2. **Simuler tildelingen:** Reduser `Available` og øk `Allocation[A]` midlertidig.
-3. **Utfør safety test:** Prøv å finne en safe sequence for alle threads i den nye tilstanden.
-4. **Bestem resultatet:** Hvis testen lykkes, behold tildelingen. Hvis den feiler, angre den simulerte oppdateringen og la A vente.
+1. Hvis `Request[i] > Need[i]` for en ressurstype, avvis forespørselen som ugyldig. Hvis `Request[i] > Available`, må threaden vente.
+2. Simuler tildelingen: `Available -= Request[i]`, `Allocation[i] += Request[i]`, `Need[i] -= Request[i]`.
+3. Utfør safety test på den simulerte tilstanden.
+4. Hvis safe, behold tildelingen. Hvis unsafe, rull tilbake simuleringen og la threaden vente.
 
-```text
-Thread A requests 1 page
-           │
-           ▼
-   Is the request valid
-     and available?
-       │         │
-      YES        NO ─────────► Reject invalid request / wait for availability
-       │
-       ▼
-  Simulate allocation
-       │
-       ▼
-   Run safety test
-       │
-    ┌──┴──┐
-   SAFE  UNSAFE
-    │      │
-    ▼      ▼
-  GRANT  UNDO simulation
-                │
-                ▼
-           WAIT and retry
-```
-
-Det avgjørende er at systemet ikke bare undersøker **om en page er ledig nå**, men også om det finnes en mulig vei videre etter at den er gitt bort.
+Det avgjørende er om systemet fortsatt kan fullføre alle threads etter tildelingen, ikke bare om ressursen finnes akkurat nå.
 
 ### The Safety Test
 
-Her er et kort C-eksempel som utfører safety test for **tre threads og én ressurstype**. Det bruker samme `Maximum`, `Allocation` og `Available` som i eksempelet lenger ned. For flere ressurstyper må testen sammenligne arrays i stedet for enkelttall.
+C-eksempel med tre threads og én ressurstype. For flere ressurstyper må `Need <= Work` testes for alle komponenter.
 
 ```c
 #include <stdbool.h>
@@ -170,13 +114,13 @@ bool is_safe(const int maximum[THREADS],
 }
 ```
 
-Når en thread har `Need <= Work`, antar vi at den kan få eventuelle ekstra ressurser den trenger, fullføre og frigjøre hele sin tildeling. Derfor øker vi `Work` med `allocated[chosen]`. De ekstra ressursene den midlertidig fikk, ligger allerede i `Work` og trenger ikke legges til én gang til.
+`work += allocated[chosen]` representerer netto frigjøring ved simulert fullføring. Vi legger ikke til hele maksimumsbehovet fordi de ekstra ressursene først måtte tas fra `Work`.
 
-**I en faktisk resource manager må denne kontrollen utføres under synchronization**, for eksempel en mutex som beskytter `Available`, `Allocation` og `Maximum`. Ellers kan to threads begge undersøke samme gamle state og godkjenne requests som ikke er trygge sammen.
+I en faktisk resource manager må sjekk, simulering og eventuell godkjenning skje under synchronization. Ellers kan samtidige requests godkjennes hver for seg på grunnlag av samme gamle state, selv om kombinasjonen er unsafe.
 
 ### Waiting for State to Change
 
-Hvis en request ville gjort systemet unsafe, må threaden vente på at andre threads fullfører eller frigjør ressurser. Da kan resource manager bruke en **condition variable** sammen med mutexen.
+En condition variable kan brukes når en gyldig request foreløpig ikke kan godkjennes:
 
 ```text
 Request(resource):
@@ -195,13 +139,11 @@ Release(resource):
     release(resourceManagerLock)
 ```
 
-Når `wait()` kalles, frigjøres resource manager-mutexen mens threaden venter. Dermed kan en annen thread komme inn og returnere ressurser. Når den ventende threaden våkner, tar den mutexen igjen og **gjentar safety test**, fordi andre threads kan ha endret state i mellomtiden.
-
----
+`wait()` frigjør resource manager-mutexen atomisk mens threaden venter. Andre threads kan dermed returnere ressurser. Ved wakeup tar threaden mutexen igjen og gjentar både tilgjengelighetskontroll og safety test; state kan ha endret seg. Ugyldige requests må avvises, ikke vente i løkken.
 
 ## Worked Example: Eight Memory Pages {.semantic-numbered}
 
-Anta at systemet har **8 physical memory pages** som ikke kan tas tilbake fra threads mens de bruker dem. Tre threads, `A`, `B` og `C`, oppgir følgende maksimumsbehov:
+Systemet har 8 physical memory pages som ikke kan preemptes. Tre threads oppgir følgende maksimumsbehov:
 
 | Thread | Maximum pages |
 |---|---:|
@@ -209,11 +151,9 @@ Anta at systemet har **8 physical memory pages** som ikke kan tas tilbake fra th
 | B | 5 |
 | C | 5 |
 
-Summen av maksimumsbehovene er `14`, selv om systemet bare har `8` pages. Det er likevel mulig å kjøre alle tre, fordi de **ikke trenger å ha sine maksimale tildelinger samtidig**. Når én thread blir ferdig, kan dens pages gis videre til de andre.
+Summen er 14 pages. Likevel kan alle fullføre ved å gjenbruke pages etter hvert som threads blir ferdige.
 
 ### A Safe Initial State
-
-Vi starter etter at noen pages allerede er tildelt:
 
 | Thread | Maximum | Allocation | Need |
 |---|---:|---:|---:|
@@ -228,7 +168,7 @@ Allocated = 3 + 2 + 2 = 7
 Available = 8 - 7 = 1
 ```
 
-Selv om bare én page er ledig, er tilstanden **safe**. A trenger maksimalt én page til for å bli ferdig. Deretter kan A frigjøre sine pages, og de andre kan fullføre etter tur.
+Safety test:
 
 | Simulated step | Work before | Thread that can finish | Work after completion |
 |---|---:|---|---:|
@@ -236,11 +176,11 @@ Selv om bare én page er ledig, er tilstanden **safe**. A trenger maksimalt én 
 | 2 | 4 | B: Need = 3 | 4 + 2 = 6 |
 | 3 | 6 | C: Need = 3 | 6 + 2 = 8 |
 
-Vi fant altså en **safe sequence: `A → B → C`**. `Work` viser hvor mange pages vi kunne hatt tilgjengelig etter at hver thread var ferdig. Tallene er fra en simulering, ikke fra faktiske `malloc()`- eller scheduler-operasjoner.
+`A → B → C` er en safe sequence (også `A → C → B` fungerer). `Work` viser tilgjengelige pages i simuleringen, ikke faktiske allocations.
 
 ### Available Does Not Always Mean Safe
 
-Tenk nå at **C ber om én ekstra page**. Den finnes fysisk: `Available = 1`. Hvis vi godkjenner forespørselen, får vi:
+C ber om den ene ledige page-en. Simulert tildeling:
 
 | Thread | Allocation after grant | Need after grant |
 |---|---:|---:|
@@ -255,15 +195,11 @@ Need[B] = 3
 Need[C] = 2
 ```
 
-Ingen av threadene har `Need <= Available`. Vi klarer derfor ikke å finne noen thread som **garantert kan fullføre hvis den trenger hele sitt maksimum**. Tilstanden er unsafe, og Banker's algorithm **utsetter C sin forespørsel**, selv om den ene page-en var ledig.
-
-Dette betyr ikke at systemet allerede er deadlocked. C kunne for eksempel blitt ferdig uten å be om flere pages og frigjort dem den holder. Men systemet kan ikke lenger love at alle tre får fullført dersom de faktisk trenger sine oppgitte maksimum.
+Ingen thread har `Need <= Work`, så safety test feiler. C må vente selv om ressursen var ledig. Tilstanden etter tildelingen ville vært unsafe, men ikke nødvendigvis deadlocked: C kan for eksempel fullføre med mindre enn sitt maksimum.
 
 ### Granting a Safe Request
 
-Vi går tilbake til den opprinnelige safe staten, med `Available = 1`. Denne gangen er det **A som ber om én ekstra page**.
-
-Etter en simulert tildeling har A fått alle sine `4` pages, mens `Available = 0`. Safety test gir nå:
+Gå tilbake til starttilstanden med `Available = 1`. A ber i stedet om én page. A får midlertidig allocation 4, need 0, og `Work = 0`:
 
 ```text
 Step 1: A needs 0 more → A can finish
@@ -278,29 +214,19 @@ Step 3: C needs 3 more → C can finish
 Safe sequence: A → B → C
 ```
 
-Systemet kan derfor **godkjenne A sin forespørsel**. Når A faktisk blir ferdig, frigjør den sine pages. Deretter kan systemet gi B og C de ressursene de fortsatt trenger, én etter én.
-
-**Forskjellen mellom de to requests:** Begge ba om én ledig page. Men A sin request bevarte en safe sequence, mens C sin request fjernet muligheten til å garantere at noen kunne fullføre. Det er nettopp denne forskjellen Banker's algorithm prøver å oppdage.
-
----
+A sin request kan godkjennes fordi alle fortsatt kan fullføre. Den samme ledige ressursen kunne altså ikke tildeles trygt til C.
 
 ## Applying and Evaluating Banker's Algorithm {.semantic-numbered}
 
 ### Dining Philosophers and Multiple Locks
 
-Den samme tankegangen kan brukes med **Dining Philosophers**. En philosopher trenger to chopsticks for å spise. En tildeling kan være trygg hvis den gjør at minst én philosopher har begge og kan spise ferdig, eller hvis det fortsatt er en chopstick tilgjengelig slik at systemet kan unngå å låse alle fast. I stedet for bare å spørre «er denne chopsticken ledig?», spør vi altså «kan systemet fortsatt få noen ferdige etter at vi gir den bort?».
-
-Tenk også på to threads som må ta locks `A` og `B` i motsatt rekkefølge. Et enkelt avoidance-prinsipp er å **ikke la begge få hver sin første lock**. Hvis én thread allerede holder `A`, kan systemet utsette den andre threadens forsøk på å ta `B`, slik at den første kan få `B`, gjøre seg ferdig og frigjøre begge. Dette er en enklere, problemspesifikk bruk av samme tanke som i Banker's algorithm.
+En resource manager kan vurdere om tildeling av en spisepinne fortsatt gjør det mulig å få en philosopher ferdig, før den lar noen ta pinnen. Med to threads som trenger locks A og B i motsatt rekkefølge kan manager for eksempel utsette tildeling av B til den andre threaden, slik at den første, som holder A, kan få begge og fullføre. Dette er et eksempel på avoidance basert på kjente ressursbehov.
 
 ### Cost and Limitations
 
-Banker's algorithm kan tillate mer gradvis ressursbruk enn å reservere alt på forhånd, men kommer med noen krav:
+- **Kjent maksimum:** Garantien forutsetter at threads ikke overskrider oppgitt behov.
+- **Kostnad:** Resource manager må holde konsistent state og utføre safety test før godkjenning.
+- **Redusert concurrency:** Ledige ressurser kan bli holdt tilbake for å bevare en safe state.
+- **Ingen scheduling-garanti:** Threads må få CPU-tid, faktisk fullføre og frigjøre ressursene.
 
-- **Maximum må være kjent:** Hver thread må oppgi hvor mye den maksimalt kan trenge. Hvis den trenger mer enn lovet, holder ikke garantien.
-- **Requests må kontrolleres:** Resource manager må holde en konsistent oversikt over tildelinger og ledige ressurser, og gjøre safety test før en request godkjennes.
-- **En ledig ressurs kan bli holdt tilbake:** Dette kan redusere concurrency akkurat nå, men hindrer at systemet mister muligheten til å fullføre alle threads senere.
-- **Algoritmen gir ikke en scheduling-garanti:** En safe sequence viser at det finnes en mulig fullføringsrekkefølge. Threads må fortsatt få CPU-tid, fullføre arbeidet sitt og faktisk frigjøre ressursene.
-
-Den fullstendige algoritmen er relativt komplisert og brukes sjelden uendret i vanlige programmer. Ofte er **global lock ordering** eller andre enkle prevention-regler lettere å implementere. Men prinsippet bak Banker's algorithm er viktig: **En resource request skal vurderes ut fra hvilken tilstand den etterlater systemet i, ikke bare om ressursen er ledig akkurat nå.**
-
----
+Banker's algorithm kan utnytte ressurser bedre enn å reservere alle på forhånd, men er ofte mer komplisert enn en fast global lock ordering.

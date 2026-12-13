@@ -5,61 +5,36 @@ toc-depth: 3
 
 ## What Is a Shared Object? {.semantic-numbered}
 
-I forrige del så vi at flere threads kan lese og endre `samme variabel`, og at resultatet kan bli feil hvis operasjonene `skjer uten synchronization`. 
-
-Men i et større program har vi gjerne mange `variabler som hører sammen`. 
-
-> *Da blir det vanskelig å holde oversikt hvis hver thread selv må passe på når den kan lese eller skrive til hver enkelt variabel.*
-
 ::: {.callout-note .semantic-definition title="Definisjon"}
-[Shared Object]{.term} — En samling av `shared state` og `funksjoner` som flere threads kan bruke på en trygg måte. Objektet organiserer dataene og håndterer synchronization internt, slik at threads ikke trenger å koordinere hver eneste memory access selv.
+[Shared Object]{.term} — En samling av shared state og funksjoner som håndterer synchronization internt, slik at flere threads kan bruke objektet trygt.
 :::
 
----
+Når data som hører sammen er tilgjengelige fra mange threads, blir det vanskelig å koordinere hver tilgang separat. Et shared object samler ansvaret på ett sted.
 
 ### Shared State vs. Shared Objects
 
-`Shared state` - er `data` som `flere threads` kan få tilgang til. Det kan for eksempel være:
-
-- en global variabel 
-- eller en blokk på heap som flere threads har en pointer til.
-
-`Shared object` - er måten vi organiserer denne tilgangen på: Vi samler data som hører sammen, og bestemmer hvilke funksjoner som får lese eller oppdatere dem.
-
-Tenk på en bankkonto med en `balance`. Hvis alle threads endrer `balance` direkte, må hver del av programmet vite hvordan den skal beskyttes. Hvis vi i stedet lager et `BankAccount`-objekt, kan threads bruke funksjoner som `deposit()` og `get_balance()`. Da ligger reglene for synchronization på ett sted.
+**Shared state** er data flere threads kan nå, f.eks. globale variabler eller et delt område på heap. Et shared object organiserer tilgangen til disse dataene. En `BankAccount` kan tilby `deposit()` og `get_balance()` fremfor at alle threads endrer `balance` direkte.
 
 ### Public Methods and Encapsulation
 
-[Encapsulation]{.term} — Å samle data og operasjonene som bruker dem bak et tydelig `interface`. Andre deler av programmet skal bruke dette interfacet i stedet for å endre objektets interne data direkte.
-
----
+[Encapsulation]{.term} — Å skjule interne data bak et tydelig interface. Threads bruker objektets public methods, som koordinerer tilgangen internt.
 
 ![Process Abstraction](images/PublicMethodsAndEncapsulation.png){#fig-process-abstraction width=75% fig-align="center"}
 
----
-
-Begge threads kan kalle de samme funksjonene på det samme objektet. **Funksjonene sørger for at tilgangen til `balance` blir koordinert.** 
-
-Threadene trenger bare å vite hva `deposit()` gjør, ikke alle detaljene om hvordan den beskytter dataene. Dette er den samme tanken som når vi `skjuler interne detaljer bak funksjoner` i et vanlig program. 
-
-Forskjellen er at et Shared Object også må være korrekt når `flere threads` bruker samlingen `samtidig`. Denne måten å organisere shared state på kalles også ofte en `monitor`, særlig i programmeringsspråk som har innebygget støtte for synchronization.
-
----
+En thread trenger å vite hva `deposit()` gjør, ikke hvordan synchronization implementeres. Denne organiseringen ligner en **monitor**, særlig i språk med innebygd støtte for synchronization.
 
 ## Internal Structure of a Shared Object {.semantic-numbered}
 
-Shared Objects - inneholder vanligvis `to typer variabler`, i tillegg til `funksjonene` som opererer på dem:
+| Variabler | Oppgave |
+|---|---|
+| **State variables** | Objektets data, f.eks. `balance`, array eller kø |
+| **Synchronization variables** | Koordinerer tilgangen, f.eks. lock og condition variable |
 
-- `State variables` - De faktiske dataene objektet lagrer, for eksempel `balance`, en array eller en queue.State variables forteller oss `hva objektet inneholder`
-- `Synchronization variables` - Variabler som brukes til å koordinere tilgangen til state, for eksempel en `lock` eller en `condition variable`. Synchronization variables hjelper oss med å bestemme `når en thread kan bruke eller endre innholdet`.
-
-Begge ligger i memory som vanlige felt i objektet, men har forskjellige oppgaver.
+Begge ligger i minnet som felt i objektet, men har ulike oppgaver.
 
 ### Shared Objects in C
 
-I C kan vi bruke en `struct` til å samle state og synchronization variables i `én Shared Objekt` (BankAccount). 
-
-Deretter lager vi `funksjoner` som er den planlagdte måten å bruke objektet på.
+I C samler vi dataene i en `struct` og lar funksjonene ta en pointer til objektet:
 
 ```c
 #include <pthread.h>
@@ -83,61 +58,29 @@ int account_get_balance(BankAccount *account) {
 }
 ```
 
-Når en thread kaller `account_deposit()`, får funksjonen en pointer til bankkontoen. Funksjonen **tar først objektets lock**, endrer `balance` og slipper locken etterpå. Hvis en annen thread samtidig prøver å lese kontoen gjennom `account_get_balance()`, må den vente dersom den samme locken allerede holdes. Slik beskyttes både lesing og skriving av `balance`.
+Samme mutex beskytter både lesing og skriving av `balance`. Før bruk initialiseres den med `pthread_mutex_init(&account.lock, NULL)`; etter bruk kan den frigjøres med `pthread_mutex_destroy()` når ingen bruker objektet lenger. Saldoen må også initialiseres.
 
-En `BankAccount` må få initialisert mutexen sin med for eksempel `pthread_mutex_init(&account.lock, NULL)` før funksjonene brukes. Mutexen kan frigjøres med `pthread_mutex_destroy()` når ingen threads bruker kontoen lenger. Vi går gjennom disse funksjonskallene i neste QMD om locks.
-
-**Viktig skille:** En `struct` blir ikke automatisk thread-safe. Det er funksjonene og riktig synchronization som gjør den trygg å bruke. C hindrer heller ikke andre deler av programmet i å skrive direkte til `account.balance`. Derfor må vi selv følge regelen om å **gå gjennom objektets funksjoner** hver gang shared state skal brukes.
-
----
+En `struct` er ikke automatisk thread-safe, og C hindrer ikke direkte tilgang til feltene. Vi må derfor følge objektets interface og locking-regler. Ulike `BankAccount`-objekter har hver sin saldo og mutex, så uavhengige kontoer trenger ikke konkurrere om samme lock.
 
 ## Synchronization Abstraction Layers {.semantic-numbered}
 
-For å lage et shared object trenger vi en mekanisme som kan koordinere flere threads. I stedet for å bygge dette direkte med vanlige memory operations, deler vi løsningen inn i **abstraction layers**. Hvert lag bruker mekanismene i laget under og gir et enklere interface til laget over.
-
----
+Synchronization bygges i lag. Hvert lag gir et enklere interface til laget over:
 
 ![Process Abstraction](images/SynchronizationAbstractionLayers.png){#fig-synchronization-abstraction-layers width=85% fig-align="center"}
 
----
-
 ### Shared Object Layer
 
-Dette er laget `programmet jobber direkte med`. 
-
-En thread kaller for eksempel `account_deposit()` uten å måtte kjenne alle stegene som trengs for å beskytte `balance`. 
-
-Shared objects kan være en bankkonto, en bounded buffer eller en barrier, avhengig av hva programmet skal gjøre.
+Programmet bruker funksjoner på f.eks. en bankkonto, bounded buffer eller barrier uten å håndtere synchronization direkte.
 
 ### Synchronization Variable Layer
 
-Dette laget inneholder `mekanismene` som `shared objects bruker internt`. :
-
-- `lock` kan hindre flere threads i å endre samme state samtidig. 
-- `condition variable` - kan la en thread vente til en bestemt tilstand i objektet har endret seg.
-
-I stedet for å skrive kompliserte synchronization-regler på nytt for hvert objekt, kan vi bruke de samme veldefinerte mekanismene i forskjellige shared objects. Hvordan de fungerer, ser vi i de neste delene.
+Locks beskytter state, og condition variables lar threads vente på endringer. Disse mekanismene kan gjenbrukes i ulike objekter.
 
 ### Atomic Instruction Layer
 
-Men hvordan kan selve synchronization variables fungere trygt? Hvis to threads samtidig forsøker å ta en ledig lock, må vi unngå at `begge tror de fikk den`.
-
-`Atomic read-modify-write instructions` - en slik CPU-instruction kan lese, endre og lagre en memory location som én atomic operasjon. Andre threads kan ikke observere en delvis utført update av den samme lokasjonen. `Test-and-set` er et eksempel på en slik mekanisme.
-
-Selve implementasjonen av disse lavnivåmekanismene kommer i `07-implementing-synchronization.qmd`.
-
----
+For å implementere en lock må sjekk og oppdatering av lockens state være atomisk. **Atomic read-modify-write instructions**, f.eks. test-and-set, utfører dette som én operasjon. Implementasjonen gjennomgås i `07-implementing-synchronization.qmd`.
 
 ## Why This Structure Matters {.semantic-numbered}
 
-`Uten shared objects` må hver thread vite  
+Encapsulation gjør det lettere å kontrollere hvilke operasjoner som må holdes samlet og hvilken lock som beskytter dataene. Det reduserer risikoen for ubeskyttede tilganger og lar oss resonnere om objektets metoder og invariants fremfor alle interleavings i programmet.
 
-- hvilke `variabler som deles` 
-- hvilke `operasjoner som må holdes samlet`
-- og hvordan `de skal synkroniseres`. 
-
-Hvis bare én del av programmet `glemmer synchronization`, kan hele den delte tilstanden bli feil.
-
-Med shared objects flytter vi dette ansvaret inn i funksjonene som håndterer dataene. Da kan vi **resonnere om én funksjon om gangen**, og threads kan bruke et enkelt interface uten å måtte tenke på alle mulige interleavings inni objektet.
-
-Neste steg er å se nærmere på den første synchronization-mekanismen som gjør denne strukturen mulig: **locks og mutual exclusion**.

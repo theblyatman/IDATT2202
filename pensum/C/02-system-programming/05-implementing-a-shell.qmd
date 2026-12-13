@@ -5,15 +5,11 @@ toc-depth: 3
 
 ## A Shell Is a C Program
 
+Shell kombinerer C string/input-funksjoner og POSIX process/descriptor API. Den starter eksterne executables, ikke kernel code. Eksemplene bygger på laboppgave 2 og Programming API exercises §2.
+
 ::: {.callout-note .semantic-definition title="Definisjon"}
 En shell er et user-level program som leser commands fra brukeren, starter andre programs og konfigurerer hvordan de kommuniserer. Det er ikke shell-en som implementerer `ls`, `grep` eller `cat`. Disse er separate executables som shell-en kan starte gjennom process API-et.
 :::
-
-I dette kapittelet setter vi sammen mekanismene fra Process Management og Pipes and Redirection til et fungerende C-program. Vi starter med samme enkle modell som i laboppgave 2 og Programming API exercises, før vi utvider den med command-line arguments, built-ins, redirection og én pipeline.
-
-```text
-Read command → Parse → Configure processes → Execute → Wait → Repeat
-```
 
 | Responsibility | Function / mechanism |
 |---|---|
@@ -25,13 +21,11 @@ Read command → Parse → Configure processes → Execute → Wait → Repeat
 | Wait for foreground child | `waitpid()` |
 | Change shell's working directory | `chdir()` |
 
-Input og string processing bruker standard C. Process management, file descriptors og `chdir()` bruker POSIX API-et. Vi trenger ikke skrive kernel code for å implementere denne funksjonaliteten.
-
 ## Stage 1 — A Minimal Shell
 
 ### Reading a Command
 
-Først trenger shell-en en loop som skriver en prompt, leser en linje og starter programmet. `fgets()` lagrer normalt også newline-tegnet hvis det er plass i bufferet. Derfor må vi fjerne dette før vi bruker linjen som pathname til en executable.
+`fgets()` kan beholde newline; `strcspn(line, "\n")` finner newline eller stringens slutt. Flush prompten før input.
 
 ```c
 char line[256];
@@ -40,31 +34,13 @@ if (fgets(line, sizeof line, stdin) != NULL) {
 }
 ```
 
-`strcspn()` returnerer antall tegn før første `\n`, eller string length hvis newline ikke finnes. Dermed kan vi erstatte newline med null terminator uten å risikere å fjerne det siste ordinære tegnet. `fflush(stdout)` gjør at prompten blir sendt videre fra libc-bufferet selv om den ikke avsluttes med newline.
-
 ### Creating and Executing a Child
 
-Vi bruker `fork()` for å opprette en child process. Child kaller `execve()` og blir erstattet av det nye programmet, mens parent venter. Hvis shell-en hadde kalt `execve()` direkte uten `fork()`, ville shell-programmet selv blitt erstattet, og vi ville ikke kommet tilbake til neste prompt.
-
-```text
-                  Shell
-                    |
-                  fork()
-              /             \
-       Parent shell         Child
-       waitpid(pid, ...)    execve(...)
-              |              New program
-              |                  |
-              +---- exits -------+
-              |
-          Next prompt
-```
-
-`execve()` tar en pathname, et array av string pointers med argumentene og et array med environment variables. En absolutt path som `/bin/ls` fungerer, og en relativ path som `./myprogram` kan også fungere. `execve()` søker ikke i `PATH`, så `ls` alene fungerer ikke som kommando med mindre en passende executable faktisk finnes relativt til current working directory. Dette er en presisering av forenklingen om at `execve()` krever en absolutt path i labmaterialet.
+Child kjører exec, parent venter. Direkte exec i parent erstatter shell-en. `execve()` krever en pathname (absolutt eller relativ), søker ikke `PATH`.
 
 ### Complete Example: minimal.c
 
-Dette eksempelet er en egenprodusert, litt mer defensiv variant av laboppgave 2 og Programming API exercises §2.1. Det forutsetter korte inputlinjer med én pathname, ingen mellomrom eller argumenter. `exit` avslutter shell-en. Vi antar at standard descriptors 0, 1 og 2 er åpne, som ved vanlig oppstart fra en terminal.
+Egen demonstrasjon basert på laboppgave 2 og Programming API exercises §2.1: én pathname per linje, ingen argumenter/spaces, `exit` avslutter. `environ` viderefører environment; argv avsluttes med `NULL`. Ved exec-feil bruker child `_exit(127)` slik at den ikke fortsetter shell-loop-en. Wait gjentas ved `EINTR`. Standard descriptors antas åpne.
 
 ```c
 #define _POSIX_C_SOURCE 200809L
@@ -127,8 +103,6 @@ gcc -std=c11 -Wall -Wextra minimal.c -o minimal
 ./minimal
 ```
 
-Eksempel på kjøring (pathnames og output avhenger av systemet):
-
 ```text
 mini> /bin/echo
 
@@ -137,15 +111,11 @@ mini> /bin/pwd
 mini> exit
 ```
 
-`extern char **environ` gir tilgang til processens environment, som videreføres til det nye programmet. `args[0]` er programnavnet/pathen, og `args[1]` er `NULL`. Hvis `execve()` lykkes, kommer child aldri tilbake til neste linje. Hvis det feiler, skriver child en feilmelding og avslutter med `_exit(127)`, slik at child ikke ved et uhell begynner å kjøre shell-loop-en videre.
-
-`waitpid(pid, NULL, 0)` venter på akkurat denne child-en. Vi trenger ikke exit status i dette første eksempelet, så vi bruker `NULL`. Dersom ventingen avbrytes med `EINTR`, prøver vi på nytt. Dette er supplerende POSIX-feilhåndtering, ikke hovedpoenget i den opprinnelige laboppgaven.
-
 ## Stage 2 — Parsing Command-Line Arguments
 
 ### From a String to argv
 
-En linje som `ls -l /tmp` er ikke en pathname. Shell-en må skille programnavnet fra argumentene før den starter programmet. Det nye programmet skal motta følgende argumentliste:
+`strtok()` endrer `line` ved å sette `\0` mellom tokens. Første kall får `line`, senere kall `NULL`. `argv` er et array med string pointers og avsluttes med `NULL` (ikke `\0`).
 
 ```text
 args[0] -> "ls\0"
@@ -154,11 +124,9 @@ args[2] -> "/tmp\0"
 args[3] = NULL
 ```
 
-`args` er et array av `char *`. `NULL` avslutter arrayet, mens `\0` avslutter hver enkelt C string. Denne forskjellen er viktig for å forstå `execvp()` og eksamen 2025, oppgave 22.
-
-`strtok()` kan splitte en mutable string på whitespace. Den skriver null terminators inn i originalbufferet og returnerer pointers til starten av hvert token. Ved første kall sender vi inn `line`; ved senere kall sender vi `NULL` slik at funksjonen fortsetter fra forrige posisjon.
-
 ### Complete Example: parse.c
+
+Pointers peker inn i `line`, som må leve så lenge argv brukes. Reserver én plass til `NULL`; capacity må være minst 1. Ved tom input (`args[0] == NULL`) hopp til neste prompt.
 
 ```c
 #include <stdio.h>
@@ -212,21 +180,15 @@ args[1] = hello
 args[2] = world
 ```
 
-Vi kopierer ikke stringene. Etter parsing peker `args[i]` inn i `line`, som derfor må fortsette å eksistere mens vi bruker argumentene. Vi må også reservere én plass til `NULL`. Funksjonen forutsetter at `capacity` er minst 1 og at arrayet faktisk har så mange plasser; ellers er lengdekontrollen ikke gyldig.
-
-Ved tom input blir `args[0] == NULL`. Da skal shell-en gå videre til neste prompt i stedet for å forsøke `execvp(NULL, args)`.
-
 ### Using execvp()
 
-Når vi har bygget et gyldig argument-array, kan vi erstatte `execve()`-kallet i Stage 1 med:
+Fragmentet brukes i child etter parsing og fork. `execvp()` søker PATH ved navn uten `/` og arver environment. Whitespace-tokenisering støtter ikke quotes, escaping, variable expansion eller operators.
 
 ```c
 execvp(args[0], args);
 perror(args[0]);
 _exit(127);
 ```
-
-Dette fragmentet hører hjemme i child-delen av shell-en, etter parsing og `fork()`. `execvp()` søker i `PATH` dersom programnavnet ikke inneholder `/`, og bruker processens eksisterende environment. Den tar derfor ikke et eksplisitt `envp`-argument.
 
 | User input | `args[0]` | Remaining arguments |
 |---|---|---|
@@ -235,11 +197,9 @@ Dette fragmentet hører hjemme i child-delen av shell-en, etter parsing og `fork
 | `echo hello world` | `echo` | `hello`, `world`, `NULL` |
 | `/bin/pwd` | `/bin/pwd` | `NULL` |
 
-`strtok()` med whitespace som delimiter er ikke en full shell parser. Den kjenner ikke quotes, escaping, variable expansion eller shell operators som `|`. For eksempel vil den splitte `echo "hello world"` på mellomrommet inni quotes. Vi utvider parseren med noen få operators senere, men full shell grammar er utenfor dette kapittelet.
-
 ## Stage 3 — Built-in Commands
 
-Ikke alle commands skal startes som separate executables. Noen commands endrer tilstanden til shell-en selv. `cd` er et godt eksempel: current working directory er en del av processens tilstand, og en child som kaller `chdir()` endrer bare sin egen directory, ikke parentens.
+`cd` og `exit` må utføres i parent-shell-en, siden en child ikke kan endre parentens working directory eller avslutte parent-loop-en. `chdir()` (`<unistd.h>`) returnerer 0/-1. Fragmentet forutsetter en ikke-tom argv og ingen pipe/redirection. `pwd` kan kjøres eksternt.
 
 ```c
 if (strcmp(args[0], "cd") == 0) {
@@ -252,23 +212,15 @@ if (strcmp(args[0], "cd") == 0) {
 }
 ```
 
-Dette fragmentet forutsetter en ikke-tom, null-terminated argumentliste og at koden ligger inni shell-loop-en. Det er kun ment for en enkel `cd` uten redirection eller pipeline. `exit` er også en built-in, fordi den skal avslutte parent-shell-en i stedet for bare en child.
-
-`pwd` trenger derimot ikke endre shell-ens tilstand, og kan kjøres som et vanlig eksternt program. En child arver current working directory fra parent, slik at `pwd` etter `cd /tmp` normalt viser `/tmp` (eller tilsvarende fysisk path).
-
 ## Stage 4 — Parsing Redirection and Pipelines
 
 ### Separating Syntax from Arguments
 
-Ta denne kommandoen:
+Bruk én `Command` struct per command med argv, argc og redirection-felter. `{0}` nullinitialiserer members; `cmd->` endrer aktuell struct. Parseren under krever whitespace rundt operators, maks to commands, og avviser tomme commands, manglende filnavn, gjentatt redirection og for mange argumenter.
 
 ```bash
 cat < input.txt | grep hello > output.txt
 ```
-
-En shell må tolke operatorene og filnavnene som instrukser til shell-en, ikke som vanlige argumenter til `cat` eller `grep`. Shell-en bør først bygge en representasjon av hele kommandoen, deretter opprette processes. Da kan vi oppdage syntaksfeil før vi starter programmer eller oppretter/truncater filer.
-
-Vi bruker en `struct` per command, med `args`, `argc`, `input`, `output` og `append`. For eksempelet over får vi:
 
 | Member | commands[0] | commands[1] |
 |---|---|---|
@@ -278,13 +230,9 @@ Vi bruker en `struct` per command, med `args`, `argc`, `input`, `output` og `app
 | `output` | `NULL` | `"output.txt"` |
 | `append` | `0` | `0` |
 
-`Command commands[2] = {0};` initialiserer alle members til nullverdier av riktig type. Vi bruker bare de elementene vi trenger. En `Command *cmd` gjør at parseren kan endre riktig struct via `cmd->args`, `cmd->input` og så videre.
-
-Parseren vår skiller mellom ord, `<`, `>`, `>>` og `|`. Den krever mellomrom rundt operatorer, tillater maksimalt to commands og avviser tomme commands, manglende filenames, gjentatt redirection av samme stream og for mange argumenter. Dette er en bevisst forenklet grammar, ikke en påstand om hva Bash tillater.
-
 ### Configuring Redirection
 
-Etter `fork()`, men før `execvp()`, kan child åpne filen og bruke `dup2()` til å konfigurere riktig standard descriptor. Parent-shell-en beholder sin egen descriptor table, så neste prompt går fremdeles til terminalen.
+I child, før exec: `open()` → `dup2()` → `close()` av ekstra descriptor. `0666` ved opprettelse gir read/write før `umask`. Parentens descriptor table beholdes.
 
 | Operator | Target descriptor | open flags |
 |---|---|---|
@@ -292,30 +240,15 @@ Etter `fork()`, men før `execvp()`, kan child åpne filen og bruke `dup2()` til
 | `> file` | `STDOUT_FILENO` | `O_WRONLY \| O_CREAT \| O_TRUNC` |
 | `>> file` | `STDOUT_FILENO` | `O_WRONLY \| O_CREAT \| O_APPEND` |
 
-Med `O_CREAT` oppgir vi også mode. Vi bruker `0666`, som betyr read/write permissions for owner, group og others før `umask` eventuelt fjerner rettigheter. Ved `dup2()` får standard descriptoren en reference til den åpne filen. Den ekstra descriptoren kan lukkes, mens standard descriptoren blir med videre gjennom `execvp()`.
-
 ### Configuring a Pipeline
 
-Ved to commands lager parent en pipe **før** begge `fork()`-kallene. Left child kobler `p[1]` til stdout, og right child kobler `p[0]` til stdin. Begge lukker originaldescriptorene etterpå. Parent lukker begge pipe ends før den venter på de to children.
-
-```text
-Parent: pipe(p), fork left, fork right, close both, wait for both
-
- left child                                        right child
- stdin <- input.txt                                stdout -> output.txt
- stdout -> p[1] ---- [ kernel pipe ] ---- p[0] -> stdin
- execvp(cat, ...)                                  execvp(grep, ...)
-```
-
-Det er ikke parent som leser fra `cat` og sender bytes videre til `grep`. Kernel håndterer pipe bufferet. Begge children må opprettes før parent venter, ellers kan producer blocke fordi pipe bufferet blir fullt før consumer er startet. Dersom parent lar en write end være åpen, kan consumer også bli stående og vente på EOF.
-
-I implementeringen under setter vi opp pipe descriptors først, og anvender commandens egne file redirections etterpå. Derfor kan en eksplisitt redirection overstyre pipe-forbindelsen på samme descriptor. Den forenklede parseren lagrer ikke rekkefølgen mellom input- og output-redirection; den åpner alltid input først og output etterpå. En full shell håndterer redirections i oppgitt rekkefølge.
+Opprett pipe før begge forks, koble left stdout/right stdin, lukk originals i children og parent. Vent først når begge er startet. Implementasjonen setter pipe først, deretter file redirections som kan overstyre pipe. Den håndterer input før output, ikke full venstre-til-høyre shell-semantikk.
 
 ## Stage 5 — Complete Mini Shell
 
 ### Implementation: minishell.c
 
-Dette er et sammenhengende, egenprodusert program basert på de tidligere mekanismene. Det er lengre enn shell-koden i eksamen 2025 fordi det kombinerer flere av extension-oppgavene fra Programming API exercises §2.5. Les det gjerne funksjon for funksjon i stedet for å prøve å memorere hele programmet.
+Komplett, egenprodusert eksempel som kombinerer extension-oppgavene fra Programming API exercises §2.5. Les funksjonene separat; eksamensoppgaven krever ikke at du memorerer hele parseren.
 
 ```c
 #define _POSIX_C_SOURCE 200809L
@@ -553,12 +486,12 @@ int main(void)
 
 ### Compiling and Testing
 
+Test i egen arbeidsmappe. Ved scripted input bør external commands ikke lese shellens stdin uten eksplisitt redirection/pipe. `_IONBF` hindrer libc read-ahead, men child kan fortsatt konsumere neste command fra samme stdin.
+
 ```bash
 gcc -std=c11 -Wall -Wextra -Werror -pedantic minishell.c -o minishell
 ./minishell
 ```
-
-Prøv kommandoene i en egen testdirectory, slik at du ikke overskriver filer du trenger. Forventet kjøring (det kan være variasjoner i output fra eksterne programmer):
 
 ```text
 mini> echo hello world
@@ -579,8 +512,6 @@ Invalid command
 mini> exit
 ```
 
-Du kan også teste shell-en uten terminalprompt ved å gi den commands fra en vanlig shell:
-
 ```bash
 printf 'echo hello\nexit\n' | ./minishell
 ```
@@ -589,9 +520,9 @@ printf 'echo hello\nexit\n' | ./minishell
 hello
 ```
 
-For script-lignende input bør commands ikke lese fra shell-ens egen stdin, med mindre stdin eksplisitt redirectes eller kobles til en pipe. Ellers kan child konsumere linjer som var ment som neste shell-command. Vi bruker `setvbuf()` med `_IONBF` for å unngå at libc leser flere command-linjer på forskudd, men det løser ikke problemet med at child og parent deler stdin. En full shell har mer omfattende håndtering av input sources og job control.
-
 ### Understanding the Functions
+
+`run_command()` returnerer ikke til `execute()` (exec lykkes eller `_exit()`); derfor oppretter bare parent right child. `reap()` håndterer `EINTR` og signal termination; 126/127 er valgte konvensjoner. `main()` godtar maks 255 bytes før newline og 31 argumenter inkl. programnavn per command, avviser for lange linjer og sjekker `ferror(stdin)`. Ved fork-feil i pipeline lukkes descriptors, og allerede startet child reapes.
 
 | Function | Responsibility |
 |---|---|
@@ -604,13 +535,9 @@ For script-lignende input bør commands ikke lese fra shell-ens egen stdin, med 
 | `is_builtin()` | Gjenkjenne commands som må håndteres av parent |
 | `main()` | Lese input, validere syntaks, kjøre built-ins eller external commands |
 
-Det viktigste i `execute()` er at left child ikke kan nå right `fork()`-kallet. `run_command()` erstatter child dersom `execvp()` lykkes, eller avslutter med `_exit()` hvis noe feiler. Dermed er det kun parent som oppretter right child. Vi antar at standard descriptors er åpne, slik at de nye pipe descriptors ikke overlapper 0, 1 eller 2.
-
-`reap()` bruker `waitpid()` med den PID-en som parent fikk fra `fork()`. Ved normal exit fjerner ventingen childens zombie state; hvis child terminerer på grunn av et signal, rapporterer vi signalnummeret. Denne shell-en lagrer ikke siste exit status i en variabel som `$?`. Vi har heller ikke forsøkt å implementere full Bash exit-code semantics. De valgte exit codes 126 og 127 brukes til å skille typiske startfeil, men er en forenkling.
-
-`main()` avviser en for lang inputlinje i stedet for å tolke resten som en ny kommando. Vi godtar maksimalt 255 bytes tekst før newline, og maksimalt 31 argumenter inkludert programnavnet per command. Vi forutsetter vanlig tekstinput uten embedded null bytes. `ferror(stdin)` kontrolleres når input-loop-en avsluttes. Hvis et nytt `fork()` feiler under pipeline-oppsettet, lukkes pipe ends og parent venter på den child-en som faktisk ble startet. En slik child kan fortsatt ta tid å avslutte.
-
 ### Supported Syntax and Limitations
+
+Dette er en begrenset parser, ikke Bash, sikkerhetsfilter eller sandbox. Vanlig tekstinput uten embedded null bytes; standard descriptors åpne. Full job control, Ctrl+C og separate process groups er ikke implementert.
 
 | Supported | Not implemented |
 |---|---|
@@ -622,29 +549,14 @@ Det viktigste i `execute()` er at left child ikke kan nå right `fork()`-kallet.
 | `ls | grep txt` | Pipelines med mer enn to commands |
 | Enkle kombinasjoner av pipe og file redirection | `&`, `;`, `&&`, `||`, globbing og variable expansion |
 
-Den avviser flere vanlige shell metacharacters i stedet for å late som om de behandles som Bash-syntaks. Dette er en pedagogisk parser for et begrenset command language, ikke et sikkerhetsfilter eller en sandbox. Eksterne programmer kjører med brukerens vanlige permissions. Kjør derfor bare commands du stoler på. Ctrl+C, signal disposition, process groups og bakgrunnsjobber er heller ikke implementert; signaler kan blant annet avslutte både shell-en og child når de deler foreground process group.
-
 ## Background Processes and Signals
 
-Programming API exercises §2.5 foreslår `&`, en liste over background PIDs, `jobs` og signal handling som videre extensions. For en foreground command venter shell-en normalt før neste prompt. For en background command skal shell-en kunne gå videre mens child kjører.
-
-Det holder ikke bare å fjerne `waitpid()`. Når en background child avsluttes, må parent etter hvert samle opp exit status for å unngå zombies. `waitpid(-1, &status, WNOHANG)` kan brukes til å sjekke om en child har avsluttet uten å blocke når ingen er ferdige. En mer komplett shell trenger også en strategi for process groups og terminal signals. Disse mekanismene tas opp senere; vi implementerer ikke bakgrunnsjobber i dette kapittelet.
+Foreground: parent venter før prompt. Background: parent fortsetter, men må reap terminerte children med f.eks. `waitpid(-1, &status, WNOHANG)`. `&`, `jobs` og signal handling er videre extensions i Programming API exercises §2.5, ikke implementert her.
 
 ## Exam Relevance
+
+Prioriter read–parse–fork–exec–wait, NULL-terminert argv og enkel redirection/pipeline. Full parser og detaljert job control er supplerende.
 
 ::: {.callout-important .semantic-exam title="Viktig til eksamen"}
 Eksamen 2025, oppgave 22 (`process.shell`, 10 poeng), viser en simple shell med `parse_command()`, `strtok()`, `fork()`, `execvp()` og `waitpid()`, der manglende keywords skal plasseres i kildekoden. Den opprinnelige oppgaven har ikke et krav om å implementere full parser, redirection eller pipelines. Laboppgave 2 krever den grunnleggende read–fork–execve–wait-loop-en, mens Programming API exercises §2.5 foreslår de mer avanserte utvidelsene.
 :::
-
-For eksamen bør du selvstendig kunne forklare og skrive den grunnleggende shell-loop-en, velge riktig parent/child branch, bygge en `NULL`-terminated argumentliste, plassere `execvp()` i child og vente på riktig PID. Du bør også kunne lese og forklare hvordan `open()`, `dup2()`, `pipe()` og `close()` kombineres for redirection og en enkel pipeline. Den større `Command`-parseren og all detaljert syntaksvalidering er supplerende implementasjonskunnskap; du trenger ikke memorere denne varianten linje for linje.
-
-## Sources
-
-- `C Programming Exam Study Guide` — shell structure, input, process management og system API.
-- `pensum/Operating Systems/03-programming-interface/03-implementing-a-shell.qmd` — composition of mechanisms, child configuration, redirection og pipelines.
-- `pensum/Operating Systems/03-programming-interface/06-practical.qmd` — process management og minimal shell med extensions.
-- `programming-api-exercises-2.pdf`, §2.1–2.5 — minimal shell skeleton, `execve()`/`execvp()` og extensions.
-- `lab-øvinger-idatt2202.pdf`, laboppgave 2, *Write a simple shell in C* — prompt, input, fork, execve og wait.
-- `idatt2202-exam-h2025-suggested-solution.pdf`, oppgave 22 — eksamensrelevant shell og argument parsing.
-
-Alle de komplette programmene er egenproduserte demonstrasjoner, ikke ordrette løsningsforslag. Robust feilhåndtering, `cd`, begrenset syntax validation, input-lengdekontroll og organisering med `Command` er supplerende C/POSIX-kunnskap som bygger på tidligere kapitler.

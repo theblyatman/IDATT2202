@@ -4,1147 +4,184 @@ title: "Virtual Machines"
 
 ## Virtual Machines {.semantic-numbered}
 
-Så langt har vi sett hvordan operating system lager en abstraction mellom applications og physical hardware:
-
-```text
-Application
-     ↑
-Process Abstraction
-     ↑
-Operating System
-     ↑
-Physical Hardware
-```
-
-En `Virtual Machine` tar denne ideen ett steg videre.
-
-I stedet for bare å gi en application illusionen av sin egen process, kan operating system gi **et helt operating system illusionen av sin egen computer**.
-
-```text
-Guest Applications
-        ↑
-Guest Operating System
-        ↑
-Virtual Machine
-        ↑
-Host Operating System
-        ↑
-Physical Hardware
-```
+Process abstraction gir et program illusjonen av eget execution environment. En virtual machine tar dette videre ved å gi et helt operating system illusjonen av en egen maskin.
 
 ::: {.callout-note .semantic-definition title="Definisjon"}
-[Virtual Machine (VM)]{.term} — En abstraction som får et Guest Operating System til å oppføre seg som om det kjører på sin egen physical machine.
+[Virtual Machine (VM)]{.term} — En abstraction som lar et guest operating system oppføre seg som om det kjører på sin egen physical machine.
 :::
 
-Fra Guest OS sitt perspektiv:
-
 ```text
-"I control the CPU"
-
-"I control memory"
-
-"I control devices"
-
-"I am running on real hardware"
+Guest applications
+       ↓
+Guest operating system
+       ↓
+Virtual hardware
+       ↓
+Host / VMM
+       ↓
+Physical hardware
 ```
 
-Men i virkeligheten:
-
-```text
-Guest OS
-   ↓
-Host OS
-   ↓
-Physical Hardware
-```
-
-Host Operating System beholder den faktiske kontrollen over maskinen.
-
----
+Originalen bruker en forenklet **hosted trap-and-emulate-modell**, der host kontrollerer fysisk hardware og simulerer privileged guest operations. Dette er en pedagogisk modell. Moderne hardware-assisted virtualization kan kjøre guest kernel i en særskilt guest mode med egne virtual privilege levels, og trenger ikke gå til host for hver guest system call.
 
 ## What Is a Virtual Machine? {.semantic-numbered}
 
-For å forstå virtual machines må vi skille mellom to operating systems.
-
 ### Host Operating System
 
-`Host Operating System` — Operating system som faktisk kontrollerer physical hardware og tilbyr Virtual Machine abstractionen.
-
-```text
-Physical Hardware
-       ↑
-Host Operating System
-```
-
-Host har den virkelige kontrollen over:
-
-```text
-CPU
-Physical Memory
-Disk
-Network
-I/O Devices
-```
-
----
+Host OS, eller en Virtual Machine Monitor (VMM/hypervisor), kontrollerer fysiske ressurser og håndhever isolation mellom VMs. I bokas modell er dette host kernel.
 
 ### Guest Operating System
 
-`Guest Operating System` — Operating system som kjører inne i Virtual Machine.
-
-```text
-Guest Applications
-        ↑
-Guest Operating System
-        ↑
-Virtual Machine
-```
-
-Guest OS oppfører seg omtrent som om:
-
-```text
-Virtual Machine
-=
-Physical Machine
-```
-
-Det kan derfor:
-
-```text
-boot
-
-start processes
-
-handle system calls
-
-manage memory
-
-handle interrupts
-
-access devices
-```
-
-uten nødvendigvis å vite at hardware egentlig er virtualisert.
-
----
+Guest OS kjører inne i en VM og administrerer det den oppfatter som CPU, memory og devices. Den kan boote, starte egne processes, håndtere interrupts og tilby system calls på vanlig måte.
 
 ### Virtual Hardware
 
-Host må gi Guest OS en abstraction av hardware.
-
-```text
-Guest OS
-   ↓
-Virtual Hardware
-   ↓
-Host OS
-   ↓
-Physical Hardware
-```
-
-Guest OS kan dermed se resources som:
-
-```text
-Virtual CPU
-Virtual Memory
-Virtual Disk
-Virtual Network
-```
-
-selv om disse egentlig implementeres av Host OS.
-
----
+Host tilbyr virtual CPU, virtual memory, virtual disk og virtual network. Det er grensesnittet guest forventer, men den faktiske implementasjonen kan være forskjellig fra ekte hardware.
 
 ## The Virtualization Illusion {.semantic-numbered}
 
-Hovedoppgaven til Host OS er å opprettholde illusionen:
-
-> **Guest Operating System skal kunne oppføre seg som om det kontrollerer en ekte machine.**
-
-Dette gjelder flere typer hardware.
-
----
-
 ### Virtual Disk
 
-Guest OS kan tro at det kommuniserer med en fysisk disk:
-
-```text
-Guest OS
-   ↓
-Virtual Disk
-```
-
-men Host OS kan implementere denne disken som for eksempel en file på physical disk:
-
-```text
-Guest OS
-    ↓
-Virtual Disk
-    ↓
-Host OS
-    ↓
-File on Physical Disk
-```
-
-Guest trenger ikke vite hvordan host faktisk implementerer storage.
-
----
+En virtual disk kan implementeres som en fil på host sin disk. Guest sender block requests som om det var en fysisk disk; host oversetter dem til operasjoner på disk image eller annen backing storage.
 
 ### Virtual Network
 
-Det samme gjelder network.
-
-```text
-Guest OS
-    ↓
-Virtual Network Device
-    ↓
-Host OS
-    ↓
-Physical Network
-```
-
-Guest sender og mottar packets gjennom et virtual network interface.
-
-Host oversetter dette til operations på det faktiske networket.
-
----
+Guest sender og mottar packets via et virtual network interface. Host håndterer routing eller bridging til et fysisk eller virtuelt nettverk.
 
 ### Virtual Memory and Protection
 
-Guest OS tror også at det administrerer memory og memory protection på maskinen.
-
-```text
-Guest Process
-      ↓
-Guest Virtual Memory
-      ↓
-Guest OS
-      ↓
-Host OS
-      ↓
-Physical Memory
-```
-
-Men Host OS må fortsatt beskytte:
-
-```text
-Host Kernel
-
-other Virtual Machines
-
-other Host Processes
-```
-
-fra Guest OS.
-
-Guest får altså illusionen av å kontrollere memory uten å få unrestricted tilgang til physical memory.
-
-Detaljene om hvordan address translation virtualiseres kommer senere i pensum.
-
----
+Guest OS administrerer guest processens virtuelle adresser og det den oppfatter som fysisk minne. Host må fortsatt begrense hvilke fysiske ressurser VM-en får bruke. Det kan derfor være to nivåer med address translation: guest virtual address til guest physical address, og videre til host physical address. Dette beskytter host og andre VMs mot guest.
 
 ## Booting a Virtual Machine {.semantic-numbered}
 
-En Virtual Machine må også boot-e.
-
-Men her finnes det allerede et Host Operating System som kjører.
-
-Boot-flowen blir derfor:
-
-```text
-Host Operating System
-        ↓
-Guest Bootloader
-        ↓
-Guest Kernel
-        ↓
-Guest Process
-```
-
-Dette ligner veldig på normal booting, men physical machine er erstattet av Host OS sin virtual machine abstraction.
-
----
-
 ### Host Loads the Guest Bootloader
 
-Host starter Virtual Machine ved å laste Guest sitt bootloader fra den virtuelle disken.
-
-```text
-Host OS
-   ↓
-Virtual Disk
-   ↓
-Guest Bootloader
-   ↓
-start execution
-```
-
-Fra Guest sitt perspektiv ser dette ut som vanlig booting.
-
----
+Host starter VM-en og dens virtuelle firmware/boot environment. I den forenklede modellen lastes guest bootloader fra virtual disk.
 
 ### Guest Bootloader Loads Guest Kernel
 
-Guest Bootloader gjør deretter omtrent samme jobb som en vanlig bootloader:
-
-```text
-Guest Bootloader
-       ↓
-locate Guest Kernel
-       ↓
-load Guest Kernel
-       ↓
-start Guest Kernel
-```
-
-Forskjellen er at:
-
-```text
-Guest Disk
-Guest Memory
-Guest CPU
-```
-
-alle egentlig er abstractions levert av Host OS.
-
----
+Guest bootloader finner guest kernel image på den virtuelle disken og laster det i guest memory. Guest opplever en boot chain tilsvarende den på en fysisk maskin.
 
 ### Guest Initializes Interrupt Vector Table
 
-Når Guest Kernel starter må den initialisere sin egen `Interrupt Vector Table`.
-
-```text
-Guest Kernel
-     ↓
-Guest Interrupt Vector Table
-     ↓
-Guest Interrupt Handlers
-```
-
-Dette betyr at vi nå kan ha **to forskjellige Interrupt Vector Tables**:
-
-```text
-Host IVT
-→ Host Kernel Handlers
-
-Guest IVT
-→ Guest Kernel Handlers
-```
-
-På samme måte kan både Guest og Host ha sine egne interrupt stacks.
-
----
+Guest kernel initialiserer sine egne virtual interrupt structures. Host har separate protected structures for de virkelige hardware interrupts og exceptions. En guest kan altså konfigurere sin egen virtual IVT uten å endre host sin faktiske IVT.
 
 ### Guest Starts a Process
 
-Guest Kernel kan deretter starte en user process på samme måte som vi tidligere lærte:
-
-```text
-Guest Kernel
-     ↓
-load Guest Program
-     ↓
-create Guest Process
-     ↓
-prepare Initial CPU State
-     ↓
-attempt to enter Guest User Mode
-```
-
-Det er her virtualization begynner å bli interessant.
-
----
+Guest kernel oppretter PCB, address space og initial CPU state for en guest process og gjør en virtual return til guest user mode.
 
 ## Virtualizing Dual-Mode Operation {.semantic-numbered}
 
-På en normal machine har CPU-en:
-
-```text
-User Mode
-Kernel Mode
-```
-
-og operating system kernel kjører i ekte `Kernel Mode`.
-
-Men i en Virtual Machine kan ikke Guest Kernel få unrestricted physical kernel privileges.
-
-Ellers kunne Guest Kernel kontrollert:
-
-```text
-Host Kernel
-
-other Virtual Machines
-
-Physical Hardware
-```
-
-Host må derfor virtualisere dual-mode operation.
-
----
-
 ### Real Kernel Mode vs. Virtual Kernel Mode
 
-Fra Guest sitt perspektiv:
+I den klassiske trap-and-emulate-modellen kjører guest code med begrensede fysiske privileges, også når guest OS tror at det kjører i kernel mode. Host vedlikeholder derfor VM-ens virtual privilege state:
 
-```text
-Guest User Process
-      ↓
-Guest User Mode
+| Guest view | Physical view i den forenklede modellen |
+|---|---|
+| Guest User Mode | Unprivileged guest code |
+| Guest Kernel Mode | Unprivileged guest code, med virtual kernel privileges |
+| Host Kernel | Real kernel privileges |
 
-Guest Kernel
-      ↓
-Guest Kernel Mode
-```
-
-Men fra physical CPU sitt perspektiv må Host beholde den virkelige kontrollen:
-
-```text
-REAL HARDWARE
-
-Real Kernel Mode
-→ Host Kernel
-
-User-Level Execution
-→ Guest Kernel
-→ Guest Processes
-```
-
-Host må derfor holde rede på en **virtual privilege state**:
-
-```text
-Virtual User Mode
-
-or
-
-Virtual Kernel Mode
-```
-
-Guest Kernel kan dermed tro at den kjører privileged, mens Host fortsatt kontrollerer den ekte CPU-en.
-
----
+Guest kernel skal ikke kunne endre ekte protection registers, kontrollere andre VMs eller deaktivere host sin timer.
 
 ### Privileged Instructions
 
-Dette skaper et problem.
-
-Guest Kernel er skrevet som et vanlig operating system og vil derfor forsøke å execute `privileged instructions`.
-
-For eksempel kan Guest Kernel forsøke å:
-
-```text
-modify protection state
-
-change privilege level
-
-return from interrupt
-
-control devices
-```
-
-Men Guest Kernel har ikke ekte hardware privileges.
-
-Dermed:
-
-```text
-Guest Kernel
-      ↓
-Privileged Instruction
-      ↓
-Processor Exception
-      ↓
-Host Kernel
-```
-
-Host får control.
-
----
+Når guest kernel forsøker å utføre en privileged instruction som ikke er tillatt direkte, oppstår en trap til host. Eksempler kan være endring av virtual interrupt configuration eller virtual memory state.
 
 ### Host Simulates the Operation
 
-Host Kernel undersøker hva Guest Kernel forsøkte å gjøre.
+Host undersøker VM-ens virtual state og hva guest forsøkte å gjøre. Hvis operasjonen er tillatt i guest kernel mode, oppdaterer host den virtualiserte tilstanden eller utfører en kontrollert operasjon på vegne av VM-en. Deretter kan guest fortsette.
 
-Hvis operationen er valid:
-
-```text
-Guest Kernel
-      ↓
-Privileged Instruction
-      ↓
-trap to Host Kernel
-      ↓
-Host validates operation
-      ↓
-Host simulates requested effect
-      ↓
-Guest execution continues
-```
-
-Host gir altså ikke Guest direkte kontroll.
-
-Den **simulerer resultatet** Guest forventer fra physical hardware.
-
-Dette er en sentral virtualization-idé:
-
-```text
-Guest requests privileged operation
-            ↓
-Host traps request
-            ↓
-Host validates
-            ↓
-Host emulates expected behavior
-```
-
----
+Dette kalles **trap and emulate**. Illusjonen bevares fordi guest ser resultatet av en privileged instruction uten å få faktisk ubegrenset tilgang til physical hardware. Operasjoner som kan utføres trygt, kan kjøres direkte for bedre performance.
 
 ## Guest Mode Transfer {.semantic-numbered}
 
-Anta at Guest Kernel vil starte eller resume en Guest Process.
-
-På ekte hardware ville kernel for eksempel bruke en instruction som:
-
-```text
-return from interrupt
-```
-
-for å gå:
-
-```text
-Kernel Mode
-    ↓
-User Mode
-```
-
-Guest Kernel forsøker derfor det samme.
-
-```text
-Guest Kernel
-      ↓
-attempt Guest Kernel → User transfer
-      ↓
-Privileged Instruction
-      ↓
-Host Kernel
-```
-
-Host Kernel simulerer transition-en Guest ønsket.
-
-Den kan restore:
-
-```text
-Program Counter
-
-Stack Pointer
-
-Processor Status
-```
-
-til state Guest Kernel hadde forberedt.
-
-Men Host må også kontrollere at Guest ikke forsøker å bruke mechanismen til å hoppe inn i protected Host Kernel code.
-
-```text
-Guest Requested State
-        ↓
-Host Validation
-        ↓
-valid?
-├── yes → simulate transfer
-└── no  → reject
-```
-
----
+Guest kernel kan forsøke å returnere til guest user mode. I den forenklede modellen fanger host opp denne operasjonen, sjekker guest privilege state og return address, oppdaterer VM-ens virtual mode og gjenoppretter guest processens context. Host må forhindre at en konstruert return state gir tilgang til host kernel.
 
 ## System Calls Inside a Virtual Machine {.semantic-numbered}
-
-System calls viser veldig tydelig hvordan virtualization fungerer.
-
-Anta at en Guest Process gjør:
 
 ```c
 read(fd, buffer, 100);
 ```
 
-Guest Process tror flow-en er:
-
-```text
-Guest Process
-      ↓
-System Call
-      ↓
-Guest Kernel
-```
-
-Men physical CPU kjenner bare én ekte kernel:
-
-```text
-Host Kernel
-```
-
-Trap-instructionen går derfor først til Host Kernel.
-
----
+I den klassiske modellen forventer guest process at trap går til guest kernel. Den fysiske CPU-en overfører i stedet control til host. Host må simulere den mode transfer guest ville fått på ekte hardware.
 
 ### Guest Process Executes Trap
 
-```text
-GUEST USER MODE
-
-Guest Process
-     ↓
-System Call
-     ↓
-Trap
-```
-
-Hardware utfører mode transfer til:
-
-```text
-HOST KERNEL
-```
-
-ikke direkte til Guest Kernel.
-
----
+Guest process setter opp arguments og system call number etter guest ABI, og utfører trap-instructionen.
 
 ### Hardware Enters Host Kernel
 
-Host Kernel mottar system call trap-en.
-
-Men system call-en var ikke ment for Host OS.
-
-Den var ment for Guest OS.
-
-Host må derfor simulere hva som ville skjedd dersom Guest OS faktisk kjørte direkte på hardware.
-
----
+Host mottar trap og identifiserer at forespørselen tilhører VM-en. Den skal ikke automatisk utføre guest syscall som en vanlig host syscall.
 
 ### Host Saves Guest User State
 
-Host Kernel saver Guest Process sin execution state.
-
-Dette inkluderer blant annet:
-
-```text
-Program Counter
-Processor Status
-User Stack Pointer
-```
-
-State-en plasseres slik Guest Kernel forventer at en normal mode transfer ville gjort.
-
----
+Host bevarer guest PC, SP, processor status og registers. Den simulerer den context og stack state guest forventer ved entry til guest kernel.
 
 ### Host Redirects Execution to Guest Kernel
 
-Host finner riktig Guest Kernel handler gjennom Guest sin virtualized execution state.
-
-```text
-Host Kernel
-     ↓
-Guest Interrupt Vector Table
-     ↓
-Guest System Call Handler
-```
-
-Guest Kernel får deretter execution control.
-
-Men Guest Kernel kjører fortsatt uten ekte host-level kernel privileges.
-
-```text
-Guest Kernel
-→ Virtual Kernel Mode
-
-Host Kernel
-→ Real Kernel Mode
-```
-
----
+Host finner guest handler gjennom den virtualiserte entry-konfigurasjonen og setter virtual mode til guest kernel mode. Guest handler får execution, men ikke ubegrensede host privileges.
 
 ### Guest Kernel Handles the System Call
 
-Guest Kernel kan nå håndtere system call-en slik den normalt ville gjort:
-
-```text
-Guest System Call Handler
-        ↓
-save Guest User State
-        ↓
-locate arguments
-        ↓
-validate arguments
-        ↓
-perform operation
-```
-
-Fra Guest Kernel sitt perspektiv ser dette ut som normal operating system execution.
-
----
+Guest kernel validerer arguments og utfører den forespurte operasjonen. Dersom operasjonen krever virtual I/O eller en annen privileged operation, håndterer host den delen ved behov.
 
 ### Returning to the Guest Process
 
-Når Guest Kernel er ferdig forsøker den å returnere til Guest User Mode.
+Guest kernel forbereder return state og forsøker å returnere til guest user mode. Host simulerer overgangen og gjenoppretter riktig guest context. Fra guest processens perspektiv oppfører system call seg normalt.
 
 ```text
-Guest Kernel
-      ↓
-return-from-interrupt instruction
-      ↓
-Processor Exception
-      ↓
-Host Kernel
+Guest user → trap → Host
+                    ↓
+        Simulate guest kernel entry
+                    ↓
+              Guest kernel
+                    ↓
+             Virtual return → Host
+                                ↓
+                         Guest user resumes
 ```
 
-Host Kernel får igjen control.
-
-Deretter:
-
-```text
-Host Kernel
-     ↓
-restore Guest Process State
-     ↓
-Guest User Mode
-     ↓
-Guest Process continues
-```
-
-Hele system call flow-en blir:
-
-```text
-GUEST PROCESS
-     ↓
-System Call
-     ↓
-
-HOST KERNEL
-     ↓
-simulate Guest mode transfer
-     ↓
-
-GUEST KERNEL
-     ↓
-handle System Call
-     ↓
-attempt return
-     ↓
-
-HOST KERNEL
-     ↓
-simulate Guest return
-     ↓
-
-GUEST PROCESS
-```
-
----
+Med hardware-assisted virtualization kan guest user-to-kernel transfer ofte utføres direkte innenfor guest, uten VM exit. Host får fortsatt kontroll ved relevante privileged events.
 
 ## Processor Exceptions {.semantic-numbered}
 
-Processor exceptions i en VM krever at Host finner ut **hvem som egentlig forårsaket exceptionen**.
-
-Det finnes to viktige cases.
-
----
-
 ### Exception from Guest Process
 
-Anta at Guest Process gjør en invalid operation:
-
-```text
-Guest Process
-      ↓
-Processor Exception
-      ↓
-Host Kernel
-```
-
-Dette er egentlig en exception Guest Kernel skal håndtere.
-
-Host forward-er derfor eventen:
-
-```text
-Host Kernel
-      ↓
-Guest Kernel
-      ↓
-Guest Exception Handler
-```
-
-Konseptuelt:
-
-```text
-Guest Process
-      ↓
-Exception
-      ↓
-Host Kernel
-      ↓
-forward
-      ↓
-Guest Kernel
-```
-
----
+En ulovlig memory access fra guest user code er i utgangspunktet en event som guest kernel skal håndtere. Host kan derfor levere en virtual exception til guest, med riktig saved state.
 
 ### Exception from Guest Kernel
 
-Et annet tilfelle er at Guest Kernel selv prøver en privileged instruction.
-
-```text
-Guest Kernel
-      ↓
-Privileged Instruction
-      ↓
-Processor Exception
-      ↓
-Host Kernel
-```
-
-Denne exceptionen skal **ikke** forward-es som en normal Guest Process exception.
-
-Host må i stedet simulere den privileged operationen.
-
-```text
-Guest Kernel Exception
-        ↓
-Host Kernel
-        ↓
-Emulate Operation
-        ↓
-Resume Guest Kernel
-```
-
-Host må derfor vite om VM-en befant seg i:
-
-```text
-Virtual User Mode
-
-or
-
-Virtual Kernel Mode
-```
-
-da exceptionen oppstod.
-
----
+Hvis guest kernel får en trap fordi den prøvde en emulert privileged operation, skal host i stedet simulere operasjonen. Ikke alle guest kernel exceptions er av denne typen: reelle feil i guest kernel må også kunne rapporteres til guest. Host må skille årsaken og VM-ens virtual privilege state.
 
 ## Virtual Interrupts {.semantic-numbered}
 
-Hardware interrupts går også først til den ekte Host Kernel.
-
-```text
-Physical Hardware
-       ↓
-Interrupt
-       ↓
-Host Kernel
-```
-
-Men noen interrupts må Guest OS oppleve som sine egne virtual interrupts.
-
----
-
 ### Timer Interrupts
 
-Timer interrupts er litt spesielle fordi Guest sin oppfatning av tid ikke nødvendigvis er identisk med Host sin.
-
-```text
-Physical Timer
-      ↓
-Host Kernel
-```
-
-Host vurderer om nok **virtual time** har gått til at Guest også skal få et timer interrupt.
-
-```text
-Physical Timer
-      ↓
-Host Kernel
-      ↓
-Guest timer due?
-      │
-      ├── no  → continue
-      │
-      └── yes
-           ↓
-      Guest Timer Handler
-```
-
-Guest Kernel kan deretter for eksempel velge å switch-e mellom Guest Processes.
-
----
+Host kontrollerer physical timer. Den vedlikeholder også virtual time og leverer virtual timer interrupts til guest når det er relevant. Guest kan da preempt sine egne processes. Host kan samtidig preempt hele VM-en.
 
 ### I/O Interrupts
 
-Virtual I/O trenger ikke implementeres på samme måte som ekte physical hardware.
-
-Anta at Guest bruker en Virtual Disk:
-
-```text
-Guest Kernel
-     ↓
-Virtual Disk Request
-     ↓
-Host Kernel
-```
-
-Host kan implementere requesten med:
-
-```text
-Physical Disk I/O
-
-or
-
-Normal File Operations
-```
-
-Når operationen er ferdig simulerer Host det interruptet Guest forventer:
-
-```text
-Host completes operation
-        ↓
-Virtual I/O Interrupt
-        ↓
-Guest Disk Handler
-```
-
-Fra Guest sitt perspektiv:
-
-```text
-Virtual Disk
-     ↓
-operation completes
-     ↓
-Interrupt
-```
-
-Guest trenger ikke vite hvordan Host faktisk utførte operationen.
-
----
+Guest sender en request til virtual disk eller virtual network device. Host kan utføre I/O på backing storage eller nettverket. Når operasjonen er ferdig, oppdaterer host virtual device state og leverer et virtual interrupt til guest. Guest handler reagerer som ved vanlig I/O completion. I eksamensmodellen (H2023, oppgave 3) er en host upcall til en virtual machine player analog med et hardware interrupt til en CPU: begge gir beskjed om et event uten at mottakeren nødvendigvis ber om det i øyeblikket. Delivery må ta hensyn til guest sin virtual interrupt masking.
 
 ## Host and Guest Interrupt Structures {.semantic-numbered}
 
-En nyttig samlet modell er:
+| Structure | Host | Guest |
+|---|---|---|
+| Interrupt vector | Styrer ekte hardware entry | Angir virtual handlers |
+| Stack/context | Protected host state | Guest state beskyttet innenfor VM |
+| Interrupt mask | Ekte hardware state | Virtual interrupt state |
 
-```text
-PHYSICAL HARDWARE
-       ↓
-Host Interrupt Vector Table
-       ↓
-HOST KERNEL
-       ↓
-Virtualized Event
-       ↓
-Guest Interrupt Vector Table
-       ↓
-GUEST KERNEL
-```
-
-Både Host og Guest kan altså ha:
-
-```text
-Interrupt Vector Table
-Interrupt Handlers
-Interrupt Stack
-```
-
-men bare Host Kernel kontrollerer den ekte physical machine.
-
----
+Host håndhever grensen mellom nivåene. Guest kan ikke endre host sin beskyttelse ved å endre egne structures.
 
 ## Complete Virtual Machine Model {.semantic-numbered}
 
-Vi kan nå samle abstractionen:
-
-```text
-GUEST APPLICATION
-
-        ↓
-
-Guest User Mode
-
-        ↓
-System Call / Exception
-        ↓
-
-GUEST OPERATING SYSTEM
-
-Virtual Kernel Mode
-        ↓
-Privileged Operation
-        ↓
-
-════════════════════════════
-      VIRTUAL MACHINE
-        BOUNDARY
-════════════════════════════
-
-        ↓
-
-HOST OPERATING SYSTEM
-
-Real Kernel Mode
-        ↓
-
-PHYSICAL HARDWARE
-```
-
-Fra Guest sitt perspektiv:
-
-```text
-Guest Application
-        ↓
-Guest Operating System
-        ↓
-Hardware
-```
-
-Fra den virkelige maskinen sitt perspektiv:
-
-```text
-Guest Application
-        ↓
-Guest Operating System
-        ↓
-Virtual Hardware
-        ↓
-Host Operating System
-        ↓
-Physical Hardware
-```
-
-Host opprettholder illusionen ved å virtualisere:
-
-```text
-CPU Privileges
-Memory
-Disk
-Network
-System Calls
-Exceptions
-Interrupts
-```
-
----
+Guest OS kan administrere egne processes og ressurser ved hjelp av samme abstractions som på en fysisk maskin. Host kontrollerer hvilke fysiske ressurser som faktisk er tilgjengelige, og virtualiserer CPU state, privilege levels, memory, devices og interrupts.
 
 ## Main Idea {.semantic-numbered}
-
-Virtual Machines bygger videre på `Illusionist`-rollen til operating system.
-
-I stedet for:
-
-```text
-Application
-→ illusion of private process
-```
-
-får vi:
-
-```text
-Operating System
-→ illusion of private machine
-```
-
-Den sentrale modellen er:
-
-```text
-Guest Applications
-        ↑
-Guest Operating System
-        ↑
-Virtual Hardware
-        ↑
-Host Operating System
-        ↑
-Physical Hardware
-```
-
-Guest Kernel kan oppføre seg omtrent som en ekte kernel:
-
-```text
-boot
-
-start processes
-
-handle system calls
-
-handle exceptions
-
-handle interrupts
-
-control devices
-```
-
-men den faktiske control-en ligger hos Host Kernel.
-
-```text
-Guest Kernel
-→ believes it controls hardware
-
-Host Kernel
-→ actually controls hardware
-```
 
 ::: {.callout-important .semantic-exam}
 ## Viktig til eksamen
 
-**Virtual Machine**
-: En abstraction som får et Guest Operating System til å oppføre seg som om det kjører på sin egen physical machine.
-
-**Host Operating System**
-: Operating system som faktisk kontrollerer physical hardware og implementerer Virtual Machine abstractionen.
-
-**Guest Operating System**
-: Operating system som kjører inne i Virtual Machine.
-
-**Virtual Hardware**
-: Simulated hardware resources som Guest OS bruker som om de var physical resources.
-
-**Virtual Kernel Mode**
-: Guest Kernel sin illusion av kernel privileges. Host beholder den ekte physical Kernel Mode.
-
-Når Guest Kernel utfører en privileged instruction:
-
-```text
-Guest Kernel
-      ↓
-Privileged Instruction
-      ↓
-Processor Exception
-      ↓
-Host Kernel
-      ↓
-Validate + Simulate
-```
-
-Når Guest Process gjør en system call:
-
-```text
-Guest Process
-      ↓
-Trap
-      ↓
-Host Kernel
-      ↓
-Guest Kernel Handler
-      ↓
-Host Kernel
-      ↓
-Guest Process
-```
-
-Host må også virtualisere:
-
-```text
-Processor Exceptions
-Timer Interrupts
-I/O Interrupts
-```
-
-Hovedideen:
-
-> **Guest OS får illusionen av å eie en machine, mens Host OS beholder den faktiske kontrollen over physical hardware.**
+Forklar hvorfor guest kernel ikke kan få ubegrensede host privileges, hvordan virtual privilege state brukes i trap-and-emulate-modellen, og hvordan guest system calls, exceptions og virtual interrupts håndteres. Skill denne modellen fra hardware-assisted virtualization, der mange guest operations kan utføres uten host-intervensjon.
 :::

@@ -5,21 +5,15 @@ toc-depth: 3
 
 ## Reducing Lock Contention Through Design {.semantic-numbered}
 
-I forrige del så vi at en **shared lock** kan begrense ytelsen selv om programmet kjører på mange CPU cores. Når flere threads må ta samme lock, blir deler av arbeidet utført etter tur. I tillegg kan CPU-ene bruke tid på å koordinere shared cache lines.
-
-Vi kan prøve å gjøre selve locken raskere, men ofte er det bedre å endre **hvordan shared state er organisert**. Målet er at threads skal få gjort mest mulig arbeid uavhengig av hverandre, slik at de sjeldnere må vente på samme lock.
+Det er ofte bedre å endre hvordan shared state er organisert enn å optimalisere selve locken.
 
 ::: {.callout-note .semantic-definition title="Definisjon"}
 `Lock design patterns` — Måter å organisere data og arbeid på for å **redusere lock contention** uten å miste korrekt synchronization. Fire sentrale patterns er **fine-grained locking**, **per-processor data structures**, **ownership** og **staged architecture**.
 :::
 
-Det er som regel best å begynne med **én lock per shared object**. Det gir en enkel og forståelig løsning. Hvis målinger senere viser at denne locken er en bottleneck, kan vi dele opp objektet eller endre måten threads bruker det på. Flere locks gir ikke automatisk bedre ytelse; de gjør også programmet vanskeligere å kontrollere.
-
+Start normalt med én lock per shared object. Del opp beskyttelsen dersom målinger viser contention; flere locks gjør correctness vanskeligere å kontrollere.
 
 ![Process Abstraction](images/LockContentionDesingPatterns.png){#fig-process-abstraction width=85% fig-align="center"}
-
-
----
 
 ## Fine-Grained Locking {.semantic-numbered}
 
@@ -27,7 +21,7 @@ Det er som regel best å begynne med **én lock per shared object**. Det gir en 
 
 ### One Lock vs. Multiple Locks
 
-Tenk på en webserver som lagrer cached web pages i en **hash table**. En hash table bruker en hash-funksjon til å finne hvilken `bucket` en oppføring tilhører. Med én lock rundt hele tabellen må alle `get()`, `put()` og `remove()`-operasjoner vente på hverandre, selv når de bruker forskjellige buckets.
+Med én lock rundt hele en hash table må alle `get()`, `put()` og `remove()`-operasjoner utføres etter tur. Med én lock per bucket kan threads arbeide parallelt i forskjellige buckets.
 
 ```text
 Coarse-grained locking
@@ -43,11 +37,11 @@ Thread B ─────> [ Lock 1 ] ──> [ Bucket 1 ]
 Thread C ─────> [ Lock 2 ] ──> [ Bucket 2 ]
 ```
 
-I den andre løsningen trenger Thread A og Thread B ikke å vente på hverandre hvis de bruker forskjellige buckets. Men dersom begge skal bruke `Bucket 0`, konkurrerer de fortsatt om `Lock 0`. **Fine-grained locking fjerner altså ikke behovet for locks, men reduserer hvor mange operasjoner som må bruke samme lock.**
+Operasjoner på samme bucket må fremdeles synkroniseres.
 
 ### Fine-Grained Locking in C
 
-I C kan vi legge en `pthread_mutex_t` i hver bucket. Dette er et forenklet eksempel der hver bucket bare lagrer en teller, slik at vi kan fokusere på synchronization:
+I dette forenklede eksempelet har hver bucket en teller og sin egen mutex:
 
 ```c
 #include <pthread.h>
@@ -73,17 +67,11 @@ void increment_bucket(HashTable *table, unsigned key) {
 }
 ```
 
-Når en thread kaller `increment_bucket()`, beregner den først hvilken bucket nøkkelen tilhører. Deretter tar den **bare locken til denne bucketen**, øker telleren og frigjør locken. En annen thread kan samtidig øke telleren i en annen bucket. Alle bucket-lockene må initialiseres med `pthread_mutex_init()` før bruk og frigjøres med `pthread_mutex_destroy()` når ingen threads bruker tabellen lenger.
-
-I en vanlig hash table lagrer hver bucket flere oppføringer, og funksjonene bruker en hash-funksjon til å finne riktig bucket. Locking-prinsippet er likevel det samme.
+`increment_bucket()` finner bucketen ut fra nøkkelen og låser bare denne. Alle mutexes må initialiseres med `pthread_mutex_init()` før bruk og destrueres med `pthread_mutex_destroy()` etter at ingen threads lenger bruker tabellen. I en virkelig hash table brukes samme locking-prinsipp for flere oppføringer per bucket.
 
 ### The Problem with Resizing
 
-Fine-grained locking blir mer komplisert når en operasjon må bruke **flere buckets samtidig**. En hash table kan for eksempel måtte utføre `resize()` når den fylles opp. Da må den endre antall buckets og flytte oppføringer til nye plasseringer. Samtidig kan andre threads prøve å utføre `get()` og `put()`.
-
-Med én lock rundt hele tabellen er dette enkelt: `resize()` tar locken og arbeider alene. Med én lock per bucket må vi også beskytte **selve strukturen til tabellen**, ikke bare innholdet i hver bucket.
-
-Tre mulige løsninger er:
+Når `resize()` endrer antall buckets og flytter oppføringer, holder det ikke å beskytte innholdet i hver enkelt bucket. Threads må også beskyttes mot endringer i selve tabellstrukturen.
 
 | Løsning | Hvordan fungerer den? | Ulempe |
 |---|---|---|
@@ -91,7 +79,7 @@ Tre mulige løsninger er:
 | **Acquire every bucket-lock** | `resize()` tar alle bucket-lockene før tabellen endres. | Resizing blir dyrere og lockene må tas i en konsekvent rekkefølge. |
 | **Divide into regions** | Hver region har sin egen lock og kan vokse uavhengig av andre regioner. | Mer komplisert struktur og valg av regionstørrelse. |
 
-En løsning med readers/writers lock kan forenklet organiseres slik:
+Med en readers/writers table-lock tar vanlige operasjoner først table-locken i read mode, deretter riktig bucket-lock. `put()` kan endre en bucket selv om table-locken er i read mode, fordi den ikke endrer tabellstrukturen. `resize()` tar table-locken i write mode og venter til alle andre er ute.
 
 ```text
 get(key) / put(key)            resize()
@@ -108,11 +96,7 @@ get(key) / put(key)            resize()
  Release table READ
 ```
 
-**Hvorfor bruker `get()` og `put()` read mode på table-locken?** Fordi de trenger å lese *strukturen* til tabellen for å finne riktig bucket, men skal ikke endre antall buckets. Selve innholdet i bucketen kan fortsatt endres av `put()`, og derfor trengs bucket-locken. `resize()` får derimot write mode og venter til de andre er ute før strukturen endres.
-
-Dette viser hovedutfordringen: **Flere locks gir bedre concurrency for vanlige operasjoner, men gjør operasjoner som påvirker hele objektet vanskeligere.** En ekstra shared teller, som antall oppføringer i tabellen, trenger også en tydelig synchronization-regel.
-
----
+Ved alternativet med alle bucket-locks må også gamle pointers og lockenes levetid håndteres trygt under resizing. En felles teller for antall oppføringer trenger sin egen synchronization-regel. Fine-grained locking øker concurrency, men gjør operasjoner på hele objektet vanskeligere.
 
 ## Per-Processor Data Structures {.semantic-numbered}
 
@@ -120,7 +104,7 @@ Dette viser hovedutfordringen: **Flere locks gir bedre concurrency for vanlige o
 
 ### Why Local Data Reduces Contention
 
-Se for deg den samme webserveren. I stedet for én shared hash table med mange bucket-locks kan vi ha **én hash table per CPU**. En thread som kjører på CPU 1, bruker normalt tabellen til CPU 1. En thread som kjører på CPU 2, bruker tabellen til CPU 2.
+En webserver kan ha én cache table per CPU i stedet for én felles tabell. Threads bruker normalt dataene til CPU-en de kjører på, slik at færre cores konkurrerer om samme cache lines og locks. Dette forbedrer også cache locality.
 
 ```text
 CPU 1 / Thread A ──> [ Cache table 1 + Lock 1 ]
@@ -130,29 +114,13 @@ CPU 2 / Thread B ──> [ Cache table 2 + Lock 2 ]
 CPU 3 / Thread C ──> [ Cache table 3 + Lock 3 ]
 ```
 
-Dette reduserer contention fordi threads på forskjellige CPU-er som regel ikke bruker samme data eller lock. Det kan også forbedre **cache locality**: CPU 1 fortsetter å bruke data som allerede ligger i dens cache, i stedet for at cache lines stadig må flyttes mellom cores.
-
-Hver tabell trenger likevel synchronization. Kernel kan utføre et **context switch** midt i en operasjon, slik at en annen thread senere bruker samme CPU og tabell. Dessuten kan en thread flyttes mellom CPU cores. En per-processor data structure er derfor ikke automatisk thread-safe.
-
-For å bevare locality kan scheduler forsøke å kjøre en thread på samme CPU som sist. Dette kalles ofte **processor affinity**, og kan redusere unødvendig flytting av cached data.
+Per-processor data er ikke automatisk thread-safe. En thread kan preemptes midt i en operasjon, og andre threads kan bruke samme CPU senere. Migration kan også gjøre valg av lokal struktur komplisert. Scheduler kan bruke **processor affinity** for å la threads fortsette på samme CPU og bevare locality.
 
 ### Example: Per-Processor Memory Heaps
 
-Samme prinsipp kan brukes på memory allocation. Hvis mange threads kaller `malloc()` og `free()` mot én shared heap, kan en felles lock bli en bottleneck. I stedet kan systemet bruke **en lokal heap per CPU**.
+Én shared heap kan gi contention når mange threads kaller `malloc()` og `free()`. Med en lokal heap per CPU kan allocations ofte håndteres uten global locking. Ved `free()` må blokken returneres til riktig heap eller overføres på en kontrollert måte. Ledig minne kan måtte rebalanseres hvis én heap går tom mens andre har ledig plass.
 
-```text
-malloc() on CPU 1 ──> Heap 1
-malloc() on CPU 2 ──> Heap 2
-malloc() on CPU 3 ──> Heap 3
-```
-
-En allocation kan da håndteres lokalt. Når et memory block frigjøres, må det returneres til riktig heap eller håndteres av en mekanisme for overføring mellom heaps. Hvis én heap går tom mens en annen har mye ledig plass, kan det også bli nødvendig å **rebalansere** memory mellom dem.
-
-Det samme problemet oppstår i webserveren: En cached page kan finnes i tabellen til CPU 1, men en thread på CPU 2 trenger siden. Lokal oppdeling reduserer kommunikasjon og contention, men kan samtidig gjøre data mindre tilgjengelige på tvers av CPU-er.
-
-**Tradeoff:** Per-processor data structures fungerer best når størstedelen av arbeidet skjer lokalt, og når det sjelden er nødvendig å flytte eller dele data mellom CPU cores.
-
----
+Samme tradeoff gjelder en lokal web-cache: en side som ligger hos CPU 1, kan også være nødvendig på CPU 2. Oppdeling fungerer best når størstedelen av arbeidet er lokalt.
 
 ## Ownership Design Pattern {.semantic-numbered}
 
@@ -160,7 +128,7 @@ Det samme problemet oppstår i webserveren: En cached page kan finnes i tabellen
 
 ### Exclusive Ownership and Work Queues
 
-Tenk på en webbrowser som mottar, parser og viser objekter som bilder og HTML. Når et objekt er mottatt, legges det i en **work queue**. En parse-thread tar objektet ut av køen og får da eksklusiv tilgang til det. Når den er ferdig, legger den objektet i neste queue og slutter å bruke det. En render-thread kan senere ta objektet ut og overta ansvaret.
+En browser kan overføre ansvaret for HTML- eller bildeobjekter fra en network-thread til en parse-thread og videre til en render-thread:
 
 ```text
 Network Thread             Parse Thread             Render Thread
@@ -179,40 +147,19 @@ Receive object                   │                         │
                                                        Render object
 ```
 
-**Poenget er hvem som får bruke objektet:** Mens objektet ligger i en queue, skal ingen worker-thread endre det. Når en worker tar objektet ut, er det denne threaden som eier det. Etter at objektet er lagt i neste queue, må den forrige threaden slutte å bruke det.
-
-Køene er fortsatt shared objects og trenger synchronization fordi flere threads kan sette inn og ta ut objekter samtidig. Men **selve objektet trenger ikke en egen lock under behandlingen**, så lenge ownership-regelen faktisk følges.
+Mens objektet ligger i køen, skal ingen worker endre det. Når en worker tar det ut, overtar den eksklusivt ownership. Ved neste overføring må den tidligere eieren slutte å bruke objektet. Shared queues trenger fortsatt synchronization, men objektet trenger ikke en egen lock for hver intern oppdatering.
 
 ### Ownership vs. Shared Access
 
-Med vanlig shared access kan flere threads ha pointers til samme objekt og må koordinere lesing og skriving med locks. Med ownership beholder vi i stedet en tydelig regel om at bare én thread har lov til å arbeide med objektet til enhver tid.
+Ved shared access kan flere threads beholde pointers til samme objekt og må koordinere tilgangen. Ownership gjør objektet privat for én thread om gangen. Hvis en tidligere eier fortsetter å bruke en pointer etter overføring, kan det likevel oppstå data races. C håndhever ikke ownership-regelen automatisk.
 
-```text
-Shared access:     Thread A ─┐
-                             ├──> Shared object + lock
-                   Thread B ─┘
-
-Ownership:         Thread A ──> [ Object ] ──> Thread B
-                       owns it            owns it later
-```
-
-Dette reduserer behovet for locking, men krever at **ownership transfer** gjøres korrekt. Hvis Thread A beholder og bruker en pointer etter at den har overført objektet til Thread B, kan vi få en data race likevel. C hindrer ikke slik tilgang automatisk; regelen må følges i programdesignet.
-
-Et beslektet eksempel er **one heap per thread**. Dersom en thread vanligvis både allokerer og frigjør sine egne objekter, kan den bruke en lokal heap uten at andre threads må konkurrere om samme lock. En global heap kan brukes når den lokale går tom.
+En beslektet løsning er én heap per thread, slik at lokale allocations og frees kan skje uten global contention. En global heap kan brukes når den lokale går tom.
 
 ### Commutative Interface Design
 
-Hvor mye synchronization vi trenger, avhenger også av **hvilke krav interfacet stiller til rekkefølgen på operasjoner**.
+**Commutative operations** kan bytte rekkefølge uten å endre resultatet interfacet må garantere. Jo færre rekkefølgekrav, desto lettere er det å utføre operasjoner parallelt.
 
-`Commutative operations` — Operasjoner der vi kan bytte rekkefølgen uten å endre det resultatet systemet må garantere. Når rekkefølgen ikke spiller noen rolle, blir det enklere å utføre arbeid parallelt.
-
-Tenk på allocation av file descriptors i Unix. `open()` skal gi en ledig file descriptor, og vanlige Unix-regler krever normalt den **lavest nummererte ledige** descriptoren. Dette gjør at allocation må koordineres med andre åpninger og lukkinger i samme process.
-
-Hvis et annet interface i stedet tillot **hvilket som helst unikt handle**, kunne flere CPU-er hente handles fra hver sin lokale samling uten å koordinere om det neste bestemte heltallet. Operasjonene ville dermed hatt større frihet til å kjøre parallelt.
-
-Dette betyr ikke at vi kan endre hvordan `open()` fungerer i Unix. Eksempelet viser at **interface-design kan skape eller fjerne behovet for shared state og locks**, lenge før vi begynner å implementere selve synchronization-mekanismen.
-
----
+Unix `open()` må normalt returnere den lavest nummererte ledige file descriptoren. Allocation må derfor koordineres med andre åpninger og lukkinger i samme process. Et hypotetisk interface som tillot et hvilket som helst unikt handle, kunne allokere fra separate lokale samlinger. Eksempelet viser hvordan interface-design kan skape eller redusere behovet for shared state, uten at vi kan endre de faktiske Unix-reglene.
 
 ## Staged Architecture {.semantic-numbered}
 
@@ -220,7 +167,7 @@ Dette betyr ikke at vi kan endre hvordan `open()` fungerer i Unix. Eksempelet vi
 
 ### How a Staged System Works
 
-En webserver kan deles inn etter hva slags arbeid som skal utføres. Først oppretter serveren en connection. Deretter leser og parser den requesten. Avhengig av requesten kan serveren lese en statisk fil eller generere en dynamisk side, før den sender resultatet tilbake.
+En webserver kan organiseres i stages for connection, parsing, statisk eller dynamisk innhold og sending av response:
 
 ```text
 [ Connect ]
@@ -239,37 +186,19 @@ En webserver kan deles inn etter hva slags arbeid som skal utføres. Først oppr
           [ Send ]
 ```
 
-I en faktisk implementasjon overføres arbeidet mellom stages gjennom queues. Hver stage har én eller flere worker-threads som henter neste oppgave, behandler den og eventuelt sender et nytt message til en annen stage.
-
-Det viktige er at **state tilhører en bestemt stage**. Threads i én stage trenger ikke direkte tilgang til interne variabler i de andre stagene. Dette gir færre steder der threads må dele data, og gjør hver del lettere å forstå og teste.
-
-Dette henger sammen med ownership: Når en worker henter en request fra en queue, kan den overta ansvaret for requesten mens den behandler den. Staged architecture organiserer **hele systemet** rundt slike overganger.
+Hver stage har egne worker-threads og private data. Arbeid overføres gjennom producer-consumer queues; en worker overtar gjerne ownership av requesten når den tas ut av køen. Stages trenger dermed ikke direkte tilgang til hverandres interne state.
 
 ### Performance and Cache Locality
 
-En staged architecture kan gjøre synchronization enklere og bedre cache locality fordi worker-threads ofte bruker den samme typen data om igjen. En parse-thread arbeider for eksempel gjentatte ganger med parserens data i stedet for å hoppe mellom alle delene av serveren.
-
-Men det finnes også en kostnad: Arbeid må legges i queues, hentes ut igjen og noen ganger flyttes mellom CPU cores. Hvis en stage utfører svært lite arbeid per message, kan denne overheaden bli større enn gevinsten.
-
-Hvis **bare én thread bruker en stages private state**, trenger denne state normalt ingen intern lock. Shared queues mellom stages trenger fortsatt synchronization.
+Workers i en stage utfører gjerne samme type arbeid gjentatte ganger, noe som kan forbedre cache locality. Hvis bare én thread bruker privat stage-state, trenger den normalt ingen intern lock. Shared queues må fortsatt synkroniseres. Queue-operasjoner og flytting av data mellom cores kan koste mer enn gevinsten dersom hver oppgave er svært liten.
 
 ### Bottlenecks and Backpressure
 
-En staged architecture kan ikke behandle flere requests per sekund enn den **tregeste nødvendige stage** klarer. Hvis requests kommer inn raskere enn én stage kan behandle dem, begynner køen foran denne stagen å vokse.
+Throughput begrenses av den tregeste nødvendige stagen. Hvis den mottar requests raskere enn den behandler dem, vokser køen. En ubegrenset kø kan bruke opp minnet; en bounded queue må blokkere tidligere stages eller avvise arbeid. **Backpressure** begrenser hvor mye arbeid som sendes videre når kapasiteten er brukt opp.
 
-```text
-[ Fast Stage ] ──> [ Growing Queue ] ──> [ Slow Stage ]
-                      ↑                      │
-                   More work              Bottleneck
-```
-
-Hvis køen får vokse uten grense, kan den bruke opp memory. Hvis den har en fast kapasitet, må tidligere stages enten **vente** eller forkaste arbeid når køen er full. Når tidligere stages må vente, kalles det **backpressure**: en treg stage begrenser hvor mye arbeid resten av systemet kan sende videre.
-
-En mulig løsning er å endre hvor mange worker-threads som arbeider i hver stage. Hvis `Read + Parse` blir en bottleneck, kan systemet gi denne stagen flere workers, så lenge andre ressurser ikke setter en ny grense. Flere workers hjelper derimot ikke hvis alle fortsatt må vente på den samme locken.
+Flere workers kan øke kapasiteten i en treg stage, men ikke hvis alle må vente på samme lock eller en annen begrenset ressurs.
 
 ### Choosing a Design Pattern
-
-De fire mønstrene reduserer contention på forskjellige måter:
 
 | Pattern | Hva endres? | Viktig begrensning |
 |---|---|---|
@@ -278,8 +207,4 @@ De fire mønstrene reduserer contention på forskjellige måter:
 | **Ownership** | Bare én thread får bruke et objekt om gangen. | Overføring av ownership må være korrekt. |
 | **Staged architecture** | Arbeidet deles i stages som kommuniserer gjennom queues. | Queue-overhead og den tregeste stagen begrenser throughput. |
 
-**Hovedideen:** Før vi prøver å optimalisere en lock, bør vi undersøke **hvorfor så mange threads trenger den samme locken**. Noen ganger er løsningen å bruke flere locks. Andre ganger er det bedre å holde data lokalt eller sørge for at bare én thread eier dem om gangen.
-
-Selv etter slike endringer kan en lock fortsatt være mye brukt. I neste del ser vi på **MCS locks**, som er laget for å håndtere høy lock contention mer effektivt.
-
----
+Velg mønster etter hvor contention oppstår og hvilke operasjoner som faktisk må dele state.

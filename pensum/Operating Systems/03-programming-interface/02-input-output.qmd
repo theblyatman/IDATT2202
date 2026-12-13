@@ -4,554 +4,125 @@ title: "Input / Output"
 
 ## Input / Output {.semantic-numbered}
 
-Et operating system må håndtere mange forskjellige typer **input og output devices**:
-
-* Keyboard
-* Mouse
-* Disk
-* USB
-* Network
-* Display
-* Camera
-
-Problemet er at disse device-ene fungerer veldig forskjellig. En disk arbeider med blocks, et keyboard produserer characters, mens et network kan motta data på tidspunkter application ikke selv kontrollerer.En mulig løsning hadde vært å lage et eget interface for hver type device:
-
-```text
-Disk      → disk_read()
-Keyboard  → keyboard_read()
-Network   → network_receive()
-Printer   → printer_write()
-```
-
-Men da måtte programming interface-et utvides hver gang en ny type hardware ble introdusert.
-
-UNIX løser dette med en **felles I/O-abstraction**.
-
----
+Devices fungerer forskjellig: en disk arbeider med blocks, et keyboard produserer characters og et nettverk kan motta data asynkront. UNIX skjuler disse forskjellene bak en felles I/O-abstraction, slik at programming interface ikke må utvides med egne read/write-funksjoner for hver ny device.
 
 ## The UNIX I/O Abstraction {.semantic-numbered}
 
-UNIX I/O bygger på noen få grunnprinsipper:
-
-```text
-Uniformity
-Open before use
-Byte-oriented
-Kernel-buffered I/O
-Explicit close
-```
-
-Disse prinsippene gjør at applications kan bruke samme interface uten å kjenne detaljene til den underliggende resource-en. Kernel skjuler forskjellene bak et uniformt interface.
-
 ![UNIX I/O Model](images/IO-Modell.png){width=75% fig-align="center"}
 
----
+| Prinsipp | Betydning |
+|---|---|
+| Uniformity | Files, devices og communication channels bruker samme grunnleggende interface. |
+| Open before use | Kernel finner ressursen, validerer tilgang og gir process en handle. |
+| Byte-oriented I/O | `read()` og `write()` overfører bytes. |
+| Kernel-buffered I/O | Buffers lar application og device arbeide i forskjellig tempo. |
+| Explicit close | Process gir fra seg sin reference når den er ferdig. |
 
 ### Uniformity
 
-UNIX lager ikke egne calls som:
-
-```text
-read_keyboard()
-read_disk()
-read_network()
-```
-
-I stedet:
-
-> **Files, devices og communication channels bruker det samme grunnleggende I/O-interface-et.**
-
-```c
-read();
-write();
-```
-
-Dette kalles `uniformity`.
-
-Application trenger dermed ikke vite **hvordan resource-en fysisk fungerer**.
-
----
+`read(fd, buffer, size)` kan brukes mot en file, terminal, pipe eller device uten at caller trenger å kjenne dens fysiske implementasjon. Det betyr ikke at alle ressurser støtter identiske operasjoner; eksempelvis kan man normalt ikke bruke `lseek()` på en pipe.
 
 ### Byte-Oriented I/O
 
-UNIX presenterer I/O som **bytes**, selv om den underliggende devicen egentlig arbeider med noe annet.
-
-```text
-Disk Blocks
-Network Data
-Keyboard Characters
-        │
-        ▼
-      Bytes
-        │
-        ▼
- read() / write()
-```
-
-Dermed kan:
-
-```c
-read(fd, buffer, size);
-```
-
-konseptuelt brukes mot:
-
-```text
-File
-Terminal
-Device
-Pipe
-Communication Channel
-```
-
-Dette er en viktig del av `uniformity`.
-
----
+Kernel og driver oversetter mellom den byte-orienterte abstraction og underliggende disk blocks, nettverkspakker eller keyboard characters. En application trenger bare å spesifisere descriptor, buffer og antall bytes for en grunnleggende I/O-operasjon.
 
 ## Opening and Representing Resources {.semantic-numbered}
 
-Før vi kan lese eller skrive må kernel først vite **hvilken resource process-en ønsker å bruke**.
-
-UNIX følger derfor denne modellen:
-
 ```text
-Resource Name
-     │
-   open()
-     ▼
-File Descriptor
-     │
-read() / write()
-     │
-   close()
+Resource name → open() → File descriptor → read() / write() → close()
 ```
 
 ### Open Before Use
-
-Før en process kan bruke en resource må den vanligvis først bruke open(). For eksempel:
 
 ```c
 int fd = open("file.txt", O_RDONLY);
 ```
 
-`open()` gir kernel mulighet til å kontrollere og gjøre noe grunnlegende validering på resource-en før application får bruke den.
-
-```text
-Application
-     │
-     │ open(name)
-     ▼
-Kernel
-     │
-     ├── Find resource
-     ├── Check permissions
-     ├── Check availability
-     └── Create bookkeeping
-             │
-             ▼
-      File Descriptor
-```
-
-Application får altså ikke direkte tilgang til resource-en.
-
-Kernel kontrollerer først om access skal tillates.
-
----
+Kernel finner ressursen, sjekker permissions og tilgjengelighet, og oppretter nødvendig bookkeeping. Ved suksess returnerer `open()` en ikke-negativ descriptor, ellers `-1` med `errno` satt. En pipe eller et arvet descriptor-oppsett trenger ikke åpnes på nytt med `open()`.
 
 ### File Descriptors
 
 ::: {.callout-note .semantic-definition title="Definisjon"}
-[File Descriptor]{.term} — Et lite integer som en process bruker som **handle til en åpen resource i kernel**. Denne brukes som en intern session ID mot ressursen innad user level applikasjonen
+[File Descriptor]{.term} — Et lite integer som en process bruker som **handle til en åpen resource i kernel**. Verdien er en index i processens descriptor table, ikke en pointer direkte inn i kernel memory eller et filnummer på disken.
 :::
-
-```text
-"path/to/file"
-      │
-    open()
-      ▼
-    fd = 3
-```
-
-`fd = 3` betyr ikke:
-
-> "File nummer 3 på disken."
-
-Det betyr omtrent:
-
-> "Kernel, bruk resource-en denne jeg kjenner som descriptor 3."
-
-```text
-Process
-┌──────────────┐
-│ fd = 3       │
-└──────┬───────┘
-       │
-       ▼
-Kernel
-┌──────────────┐
-│ Open Resource│
-└──────┬───────┘
-       │
-       ▼
- File / Device
-```
-
-File descriptor-en er **ikke en pointer direkte inn i kernel memory**.
-
-Den fungerer som en handle/index som kernel bruker til å finne processens åpne resource.
-
----
 
 ### File Descriptor Table
 
-Hver process har sitt eget sett med file descriptors.
+Hver process har sin egen descriptor table. Kernel bruker descriptoren til å finne en reference til en åpen ressurs og håndheve de relevante tilgangsreglene.
 
-Konseptuelt kan vi tenke oss en table:
+| FD | Vanlig betydning |
+|---|---|
+| `0` (`STDIN_FILENO`) | Standard input, ofte terminalens input. |
+| `1` (`STDOUT_FILENO`) | Standard output, ofte terminalen. |
+| `2` (`STDERR_FILENO`) | Standard error, ofte terminalen. |
+| `3` | Eksempel: `file.txt`. |
+| `4` | Eksempel: en annen åpen resource. |
 
-```text
-Process
-
-┌──────┬─────────────────────┐
-│ FD   │ Resource            │
-├──────┼─────────────────────┤
-│ 0    │ Standard Input      │
-│ 1    │ Standard Output     │
-│ 2    │ Standard Error      │
-│ 3    │ file.txt            │
-│ 4    │ another resource    │
-└──────┴─────────────────────┘
-```
-
-UNIX-programmer starter normalt med tre descriptors allerede åpne:
-
-```text
-0 → stdin
-1 → stdout
-2 → stderr
-```
-
-Vanligvis:
-
-```text
-Keyboard
-    │
-    ▼
-stdin (fd 0)
-    │
-    ▼
-Process
-    │
-    ├── stdout (fd 1) ──→ Terminal
-    │
-    └── stderr (fd 2) ──→ Terminal
-```
-
-Dette blir spesielt viktig når vi senere skal forstå **shell redirection**.
-
----
+Descriptorene 0, 1 og 2 er normalt allerede åpne når et program startes fra et shell. De kan omdirigeres uten at programkoden endres. Ved `fork()` kopieres descriptor table, mens flere descriptors kan referere til samme open file description.
 
 ### Atomic `open()`
 
-UNIX har flere operations relatert til files.
+`stat()` henter metadata, `creat()` oppretter eller truncates en file og `open()` åpner en ressurs og kan samtidig opprette den.
 
-Konseptuelt:
+En separat check-then-create-sekvens gir en race condition:
 
 ```text
-stat()
-→ inspect information about a file
-
-creat()
-→ create a file
-
-open()
-→ open a resource
-   and optionally create it
+Process A                    Process B
+checks: file does not exist
+                             creates file
+tries to create file
 ```
 
-Ved første øyekast kunne vi tenkt oss:
+Hvis målet er å opprette filen **bare hvis den ikke allerede finnes**, kan vi kombinere sjekk og opprettelse atomisk:
 
 ```c
-if (!exists(file)) { //Steg 1
-    create(file);    //Steg 2
-}  
-
-open(file);          //Steg 3
+int fd = open("file.txt", O_WRONLY | O_CREAT | O_EXCL, 0644);
 ```
 
-`Problemet` er at en annen process kan endre state mellom operations:
-
-```text
-Process A                     Process B
-
-1.check file
-→ does not exist
-
-                             2.create(file)
-
-3.create(file)
-→ state has changed (2.)
-```
-
-Dette er en **race condition**. UNIX lar derfor `open()` kombinere nødvendige operations atomisk:
-
-```text
-        open()
-          │
-   ┌──────┼──────┐
-   ▼      ▼      ▼
- check  create  open
-   └──────┬──────┘
-          ▼
-     one operation
-```
-
-For eksempel:
-
-```c
-open(path, O_CREAT | ...);
-```
-
-Hovedideen er:
-
-> Operations som må være konsistente bør ikke deles opp slik at andre processes kan endre relevant state mellom dem.
-
-Dette blir viktig senere når vi studerer concurrency.
-
----
+`O_CREAT` alene åpner også en eksisterende fil. `O_CREAT | O_EXCL` gjør at opprettelsen feiler dersom navnet allerede finnes. Poenget er å la kernel utføre operasjoner som må være konsistente som én beskyttet operasjon, fremfor å sjekke state i user space først.
 
 ### Closing Resources
 
-Når process-en er ferdig med en resource:
-
-```c
-close(fd);
-```
-
-forteller den kernel at `descriptor-en ikke lenger skal referere til resource-en`.
-
-```text
-Process
-   │
- close(fd)
-   ▼
-Kernel
-   │
-remove reference
-   │
-   ▼
-resource may be reclaimed
-```
-
-Når ingen nødvendige references til resource-en finnes igjen kan kernel rydde opp interne data structures. Dette er **explicit close**.
-
----
+`close(fd)` fjerner processens reference. Når siste relevante reference er borte, kan kernel frigjøre den åpne ressursens bookkeeping. Andre processes eller descriptors som fortsatt refererer til den, kan bruke den videre. Å lukke en file descriptor er ikke det samme som å slette selve filen.
 
 ## Transferring Data {.semantic-numbered}
 
-Når resource-en først er åpnet og process-en har en file descriptor, brukes hovedsakelig:
-
-```c
-read();
-write();
-```
-
-for å flytte bytes.
-
-```text
-Application
-    │
-read / write
-    │
-    ▼
-File Descriptor
-    │
-    ▼
-Kernel Resource
-```
-
 ### `read()` — Reading Data
 
-`read()` brukes til å hente bytes fra resource-en en file descriptor refererer til.
-
 ```c
-//hvor i process memory skal data legges?
 char buffer[100];
-
-ssize_t n = read(fd, buffer, 100);
+ssize_t n = read(fd, buffer, sizeof(buffer));
 ```
 
-Argumentene:
+Kernel finner ressursen via `fd` og overfører bytes til user buffer. `sizeof(buffer)` angir maksimalt antall bytes som kan legges i bufferet.
 
-```text
-fd
-→ hvilken resource?
+| Return value (`ssize_t`) | Betydning |
+|---|---|
+| `n > 0` | Antall bytes faktisk lest, kan være mindre enn requested size. |
+| `n == 0` | EOF ved lesing med positiv størrelse fra en vanlig file eller pipe. |
+| `n == -1` | Feil; undersøk `errno`. |
 
-buffer
-→ hvor i process memory skal data legges?
-
-100
-→ maksimalt antall bytes
-```
-
-Flyten:
-
-```text
-C Program
-   │
-   │ read(fd, buffer, 100)
-   ▼
-System Call
-   ▼
-Kernel
-   │
-   │ use fd
-   ▼
-Resource / Kernel Buffer
-   │
-   │ copy bytes
-   ▼
-Process Buffer
-```
-
-Det er viktig at:
-
-```text
-requested bytes
-      ≠
-returned bytes
-```
-
-Hvis vi ber om `100` bytes betyr det **opptil 100 bytes**.
-
-Return value forteller hvor mange bytes som faktisk ble lest.
-
-```c
-ssize_t n = read(fd, buffer, 100);
-```
-
-```text
-n = actual number of bytes read
-```
-
----
+`read()` legger ikke automatisk til en null terminator. Lesing av tekst krever derfor ekstra plass og terminering hvis bufferet skal brukes som en C string.
 
 ### `write()` — Writing Data
 
-`write()` gjør det motsatte.
-
 ```c
 char message[] = "Hello\n";
-
-write(fd, message, 6);
+ssize_t n = write(fd, message, 6);
 ```
 
-Application sender bytes til resource-en descriptor-en refererer til.
-
-```text
-Application Buffer
-        │
-      write()
-        ▼
-Kernel
-        ▼
-File / Device / Channel
-```
-
----
+Kernel overfører opptil seks bytes fra user buffer til ressursen. Returverdien angir antall bytes faktisk skrevet eller `-1` ved feil. En partial write må håndteres dersom alle bytes skal overføres. `write()` skriver ikke automatisk null terminatoren i en C string; størrelsen avgjør hva som skrives.
 
 ### Kernel-Buffered I/O
 
-Kernel bruker ofte buffers mellom application og resource.
-
-For `reads`:
-
 ```text
-Keyboard / Network
-        │
-        ▼
-┌──────────────────┐
-│  Kernel Buffer   │
-└────────┬─────────┘
-         │
-       read()
-         ▼
-Application Buffer
+Read:  Device / Channel → Kernel buffer → User buffer
+Write: User buffer → Kernel buffer → Device / Channel
 ```
 
-Hvis data allerede finnes:
+Buffers skiller applicationens tempo fra ressursens. En blocking `read()` kan kopiere allerede tilgjengelige bytes og returnere, eller blokkere dersom ingen data er tilgjengelige og flere kan komme. Når data ankommer, kan kernel vekke process slik at kallet fullføres. EOF er forskjellig fra å vente på nye data.
 
-```text
-read()
-  ↓
-copy bytes
-  ↓
-return
-```
-
-Hvis ingen data finnes:
-
-```text
-read()
-  ↓
-no data
-  ↓
-Process BLOCKED
-```
-
-Når data senere ankommer:
-
-```text
-Device
-   ↓
-Kernel Buffer
-   ↓
-Process A READY
-   ↓
-read() completes
-```
-
----
-
-For writes fungerer buffering motsatt vei:
-
-```text
-Application
-     │
-   write()
-     ▼
-┌──────────────────┐
-│  Kernel Buffer   │
-└────────┬─────────┘
-         │
-         ▼
-       Device
-```
-
-Kernel kan kopiere data inn i bufferet og la application fortsette.
-
-```text
-Fast Application
-      ↓
-Kernel Buffer
-      ↓
-Slow Device
-```
-
-Dette **decoupler application og device**.
-
-Hvis bufferet blir fullt:
-
-```text
-write()
-  ↓
-buffer full
-  ↓
-Process BLOCKED
-```
-
-Dermed kan både `read()` og `write()` **blocke**:
-
----
+En `write()` kan returnere etter at data er akseptert i en kernel buffer, selv om en treg device ennå ikke har fullført operasjonen. Hvis bufferet er fullt, kan writer blokkere. Returnert `write()` er dermed ikke i seg selv en garanti om at data er lagret persistent på disk.
 
 ### Complete I/O Example
 
@@ -560,287 +131,55 @@ Dermed kan både `read()` og `write()` **blocke**:
 #include <unistd.h>
 
 int main(void) {
-
     int fd = open("file.txt", O_RDONLY);
-
     if (fd < 0) {
         return 1;
     }
 
     char buffer[100];
-
     ssize_t n = read(fd, buffer, sizeof(buffer));
-
     if (n > 0) {
         write(STDOUT_FILENO, buffer, n);
     }
 
     close(fd);
-
-    return 0;
+    return n < 0 ? 1 : 0;
 }
 ```
 
-Flyten:
-
-```text
-file.txt
-   ↓
-open()
-   ↓
-fd = 3
-   ↓
-read()
-   ↓
-buffer
-   ↓
-write()
-   ↓
-stdout
-   ↓
-terminal
-   ↓
-close()
-```
-
----
+Eksempelet leser én chunk på opptil 100 bytes og skriver den til standard output. For å kopiere hele filen må vi gjenta `read()` til EOF og håndtere partial writes og errors. Her er poenget å vise flyten `open → read → write → close`.
 
 ## Composing I/O {.semantic-numbered}
 
-Det kraftige med UNIX I/O er at file descriptors ikke bare brukes til vanlige files.
-
-Når resources representeres på samme måte kan de samme mechanisms kombineres til mer avansert functionality.
-
-```text
-File Descriptor
-      │
-      ├── pipe()
-      │     connect processes
-      │
-      ├── dup2()
-      │     redirect I/O
-      │
-      └── select()
-            wait for several resources
-```
-
----
-
 ### Pipes
 
-UNIX bruker den samme I/O-abstractionen til **interprocess communication**.
-
-`Pipe` — Et kernel buffer som **kobler output fra én process til input på en annen**.
-
-```text
-Producer
-echo "hei"
-   │
- write()
-   ▼
-┌───────────────┐
-│  Kernel Pipe  │
-│    Buffer     │
-└───────┬───────┘
-        │
-      read()
-        ▼
-    Consumer
-    cat "file.tx"
-```
-
-En pipe opprettes med:
+En pipe er en byte stream med et kernel buffer som kan koble en producer til en consumer.
 
 ```c
 int pipefd[2];
-
 pipe(pipefd);
 ```
 
-Kernel gir to file descriptors:
-
-```text
-pipefd[0] → read end
-pipefd[1] → write end
-```
-
-```text
-             PIPE
-
-fd[1] ──→ [ Kernel Buffer ] ──→ fd[0]
- write                            read
-```
-
-En pipe er ikke en file på disk.
-
-Likevel bruker vi:
-
-```c
-read();
-write();
-close();
-```
-
-på den.
-
-```text
-File
-Device
-Pipe
-  │
-  ▼
-File Descriptor
-  │
-  ▼
-read() / write()
-```
-
-Dette er **uniformity i praksis**.
-
-Pipe-bufferet gjør også at producer og consumer ikke trenger å kjøre i nøyaktig samme tempo:
-
-```text
-Producer
-   │
-   ▼
-Kernel Buffer
-██████████
-   │
-   ▼
-Consumer
-```
-
----
+Ved suksess er `pipefd[0]` read end og `pipefd[1]` write end. Disse kan arves ved `fork()` og brukes gjennom vanlige `read()` og `write()`.
 
 ### Redirecting with `dup2()`
 
-File descriptors er handles (session IDs) til åpne resources.
-
-Vi kan derfor endre **hvilken resource en descriptor refererer til**.
+`dup2(from_fd, to_fd)` gjør at `to_fd` refererer til samme open file description som `from_fd`. Hvis target allerede er åpen og descriptorene er forskjellige, erstattes target atomisk.
 
 ```c
-dup2(from_fd, to_fd);
+dup2(4, STDOUT_FILENO);
 ```
 
-Eksempel:
-
-```text
-Before:
-
-fd 1 ─────────→ Terminal
-fd 4 ─────────→ output.txt
-```
-
-Deretter:
-
-```c
-dup2(4, 1);
-```
-
-Etter:
-
-```text
-fd 1 ──┐
-       ├────────→ output.txt
-fd 4 ──┘
-```
-
-Siden:
-
-```text
-fd 1 = stdout
-```
-
-kan programmet fortsatt gjøre:
-
-```c
-write(STDOUT_FILENO, buffer, size);
-```
-
-men output går nå til file-en. Programmet trenger ikke endres. Bare environmentet rundt programmet er konfigurert annerledes. Dette gjør shell redirection mulig:
-
-```bash
-program > output.txt
-```
-
----
+Hvis fd 4 peker til `output.txt`, endres fd 1 fra terminalen til filen. Begge descriptors peker nå til samme åpne ressurs. `dup2()` flytter ingen bytes. Etterpå kan fd 4 lukkes uten å fjerne fd 1. Programmet fortsetter å skrive til `STDOUT_FILENO`, men output går til filen. Dette er grunnlaget for `program > output.txt`.
 
 ### Waiting with `select()`
 
-Vanlig `read()` kan blocke på én descriptor.
-
-Dette blir et problem dersom en process venter på flere resources:
-
-```text
-             Server
-          /     |     \
-       fd 3    fd 4    fd 5
-        │       │       │
-     Client A Client B Client C
-```
-
-Hvis server gjør:
-
-```c
-read(3, ...);
-```
-
-kan den blocke på `fd 3` selv om `fd 4` allerede har data.
-
-Polling:
-
-```text
-check fd 3
-check fd 4
-check fd 5
-repeat
-```
-
-kan bruke CPU unødvendig.
-
-UNIX tilbyr derfor:
-
-```c
-select();
-```
-
-Konseptuelt:
+En server med clients på fd 3, 4 og 5 kan bli blokkert i `read(3, ...)` selv om fd 4 allerede har data. Polling av alle descriptors kan sløse CPU-tid. `select()` lar process vente på readiness for flere descriptors samtidig, eventuelt med en timeout.
 
 ```text
 fd 3 ─┐
-fd 4 ─┼──→ select() ──→ ready fd
+fd 4 ─┼── select() ──→ fd 4 READY
 fd 5 ─┘
 ```
 
-Process-en sier i praksis:
-
-> Block meg til minst én av disse file descriptorene er klar.
-
-```text
-Process
-   │
- select()
-   ▼
-BLOCKED
-   │
-data arrives
-   ▼
-READY
-   │
-   ▼
-select() returns
-```
-
-`select()` leser ikke selve dataen.
-
-Den forteller bare hvilken descriptor som er klar.
-
-Application kan deretter bruke:
-
-```c
-read();
-```
-
-på den descriptor-en.
-
----
+`select()` overfører ikke data. Etter kallet undersøker programmet hvilke descriptors som er klare, og bruker for eksempel `read()` på disse. Readiness kan også bety EOF; det garanterer ikke at en hel request er tilgjengelig. Dette brukes videre i client-server IPC.

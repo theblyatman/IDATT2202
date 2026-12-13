@@ -5,9 +5,7 @@ toc-depth: 3
 
 ## From C Programming to System Programming {.semantic-numbered}
 
-Så langt har vi brukt C til å jobbe med variabler, pointers, memory og standard I/O. Nå skal vi bruke C til å kommunisere mer direkte med operativsystemet. **System programming** handler her om å bruke grensesnittene som operativsystemet tilbyr, for eksempel til å åpne filer, opprette processes og kommunisere mellom dem.
-
-Et vanlig C-program kjører i `user mode`. CPU-en kan utføre regneoperasjoner og aksessere gyldig memory uten at kernel må behandle hver enkelt instruksjon. Når programmet trenger en beskyttet OS-tjeneste, for eksempel å åpne en fil, må det derimot be kernel utføre operasjonen på sine vegne gjennom en **system call**.
+System programming bruker C og OS-grensesnitt til blant annet file I/O, process creation og IPC. Vanlig regning skjer i user mode; en system call ber kernel utføre en beskyttet operasjon. En page fault kan også føre til kernel mode uten en eksplisitt system call.
 
 ```text
 int sum = 5 + 3;                 → Ordinary computation in user mode
@@ -15,15 +13,11 @@ printf("%d\n", sum);             → libc formats output; may request kernel I/O
 open("notes.txt", O_RDONLY);     → Request a file operation from kernel
 ```
 
-Dette er ikke tre forskjellige typer C-syntaks. Alle er vanlig C-kode, men det som skjer under execution er forskjellig. En vanlig memory access kan også utløse en exception, for eksempel en page fault, uten at programmet selv har bedt om en system call.
-
 ## C Standard Library, libc and POSIX {.semantic-numbered}
 
-**C standard library** er funksjonene, typene og macros som C-standarden spesifiserer. Eksempler er `printf()`, `strlen()`, `malloc()` og `free()`. Vi får tilgang til deklarasjonene gjennom header files som `<stdio.h>`, `<string.h>` og `<stdlib.h>`.
+Standard C definerer blant annet `printf()`, `strlen()` og `malloc()`. `libc` (f.eks. glibc eller musl) implementerer biblioteket og OS-relaterte funksjoner. Headers deklarerer grensesnittene; implementasjonen ligger normalt i biblioteket. POSIX standardiserer Unix-grensesnitt, ikke Linux-kernelens interne system calls.
 
-`libc` er C-biblioteket på systemet. På mange Linux-distribusjoner brukes GNU C Library (`glibc`), som implementerer både standard C-funksjoner og en rekke OS-relaterte funksjoner. Det finnes også andre libc-implementasjoner, som musl. En header file forteller compiler hvordan en funksjon skal brukes; den inneholder ikke nødvendigvis selve funksjonens implementation.
-
-**POSIX** er en standard for blant annet OS-grensesnitt. Den spesifiserer funksjoner som `open()`, `read()`, `fork()` og `pthread_create()`, slik at programmer kan bruke mange av de samme grensesnittene på ulike Unix-lignende systemer. POSIX er ikke et bibliotek og er heller ikke det samme som Linux-kernelens interne system call interface.
+Ved strict C11 kan du aktivere POSIX-deklarasjoner med `_POSIX_C_SOURCE` før alle headers eller via compiler flags. Bruk også `-pthread` for pthread-programmer.
 
 | Interface | Eksempler | Hva det gir oss |
 |---|---|---|
@@ -31,37 +25,13 @@ Dette er ikke tre forskjellige typer C-syntaks. Alle er vanlig C-kode, men det s
 | POSIX | `open()`, `read()`, `fork()`, `pthread_create()` | Standardiserte OS-relaterte grensesnitt |
 | Linux-specific | `epoll_create1()` (kun som eksempel) | Funksjonalitet som ikke er del av POSIX |
 
-Kategoriene beskriver hvilke standarder som definerer funksjonene, ikke hvordan de er implementert. En POSIX-funksjon kan være en library function som utfører mye av arbeidet i user space, eller en wrapper rundt en system call. POSIX inkluderer også mange standard C-funksjoner.
-
-Når vi senere skriver POSIX-programmer med GCC i strict C11 mode, kan det være nødvendig å aktivere deklarasjoner for POSIX-funksjoner:
-
 ```bash
 gcc -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra program.c -o program
 ```
 
-`_POSIX_C_SOURCE` er en feature test macro som på Linux blant annet brukes av glibc til å velge hvilke deklarasjoner som blir synlige. Den kan også defineres i kildekoden før alle system headers. Den gjør ikke et Linux-spesifikt program portabelt i seg selv. For pthreads skal vi i tillegg bruke `-pthread`, som vi kommer tilbake til senere.
-
 ## Library Functions and System Call Wrappers {.semantic-numbered}
 
-En **system call** er en kontrollert inngang til kernel. I C bruker vi normalt ikke CPU-instruksjonen for å gå inn i kernel direkte. Vi kaller i stedet en library function som forbereder argumentene og utfører system callen for oss. Dette mellomleddet kalles en `wrapper` (tilsvarer user stub i kernel-kapittelet).
-
-```text
-C application       open("notes.txt", O_RDONLY)
-        ↓
-libc wrapper        Prepare arguments and system call number
-        ↓
-------------------- User / Kernel boundary -------------------
-        ↓
-Kernel              Validate arguments and perform operation
-        ↓
-------------------- Kernel / User boundary -------------------
-        ↓
-libc wrapper        Return result or translate error
-        ↓
-C application       Check return value
-```
-
-På Linux kan libc sin `open()`-wrapper for eksempel bruke system callen `openat` under. Vi trenger ikke kjenne det interne system call-nummeret for å bruke `open()`. Det er nettopp fordelen med wrapperen: vi forholder oss til et dokumentert C-interface.
+En library function kan gjøre alt arbeidet i user space eller kalle kernel gjennom en wrapper. På Linux kan `open()` for eksempel bruke `openat` internt. `printf()` kan bufferes, og `malloc()` trenger ikke be kernel om minne ved hver allokering. En system call innebærer normalt en mode transfer, ikke nødvendigvis en context switch.
 
 | C function | Typisk arbeid |
 |---|---|
@@ -72,15 +42,9 @@ På Linux kan libc sin `open()`-wrapper for eksempel bruke system callen `openat
 | `open()` / `read()` / `write()` | Ber normalt kernel om å utføre I/O-operasjoner gjennom wrappers. |
 | `fork()` | Ber kernel opprette en child process gjennom libc sitt interface. |
 
-**En library function er ikke nødvendigvis en system call.** En library function kan utføre alt arbeidet i user space, bruke én system call eller bruke flere. For eksempel kan `printf()` legge data i et stream buffer og først utføre en system call når bufferet flushes. På samme måte trenger ikke `malloc()` be kernel om nytt memory hver gang vi allokerer et objekt.
-
-En system call innebærer normalt en `mode transfer`, men betyr ikke nødvendigvis en `context switch` til en annen process eller thread. Kernel kan utføre operasjonen på vegne av den samme threaden og returnere direkte.
-
 ## Reading Function Interfaces {.semantic-numbered}
 
-Når vi bruker en ny funksjon trenger vi først å vite hvilken header den er deklarert i, hvilke argumenter den forventer, hva den returnerer, og hvordan den rapporterer feil. Dette er viktigere enn å memorere alle POSIX-funksjonene.
-
-Et eksempel fra Linux/POSIX er `read()`:
+Les header, signature, argumenter, returverdi og feilkonvensjon før du bruker en funksjon. `read()` tar en åpen descriptor, et skrivbart buffer og maksimal størrelse i bytes. Signaturen er en deklarasjon, ikke et funksjonskall.
 
 ```c
 #include <unistd.h>
@@ -88,9 +52,9 @@ Et eksempel fra Linux/POSIX er `read()`:
 ssize_t read(int fd, void *buf, size_t count);
 ```
 
-Dette er en function declaration, ikke en function call. `fd` identifiserer en åpen I/O-resource, `buf` peker til et buffer som programmet har gjort tilgjengelig, og `count` angir maksimalt antall bytes som kan leses. Return value forteller hvor mange bytes som faktisk ble lest, eller at det oppsto en feil. Vi går gjennom selve I/O-operasjonen i neste kapittel.
-
 ### Common Headers and Types
+
+`size_t` er unsigned (størrelse), `ssize_t` er signed (antall bytes eller `-1`), `pid_t` representerer PID og `off_t` en file offset. Ikke anta at alle er `int`.
 
 | Header | Relevante funksjoner / typer |
 |---|---|
@@ -105,13 +69,9 @@ Dette er en function declaration, ikke en function call. `fd` identifiserer en �
 | `<errno.h>` | `errno`, `ENOENT`, `EBADF` og andre error codes |
 | `<pthread.h>`, `<semaphore.h>`, `<signal.h>` | Threads, synchronization og signals |
 
-Typene beskriver hva en verdi representerer. `size_t` brukes for størrelser og er unsigned, mens `ssize_t` er signed og kan representere både et antall bytes og `-1`. `pid_t` brukes til process IDs, og `off_t` brukes til file offsets. Ikke anta at alle disse typene er `int` bare fordi de representerer heltall.
-
 ## Return Values and Error Handling {.semantic-numbered}
 
-I Python og Java er vi vant til at mange bibliotekfunksjoner kaster exceptions når noe går galt. I C bruker vi ofte **return values** for å rapportere at en operasjon feilet. Programmereren må derfor selv kontrollere resultatet før det brukes videre.
-
-Det finnes ingen universell feilkonvensjon for alle C-funksjoner. Vi må lese dokumentasjonen til funksjonen vi bruker.
+Kontroller riktig feilverdi før resultatet brukes. `0` er en gyldig file descriptor og en vellykket returverdi fra `fork()` i child; `mmap()` testes mot `MAP_FAILED`. Pthread-funksjoner returnerer ofte error number direkte.
 
 | Function | Success | Failure |
 |---|---|---|
@@ -126,11 +86,17 @@ Det finnes ingen universell feilkonvensjon for alle C-funksjoner. Vi må lese do
 | `mmap()` | Adresse til mapping | `MAP_FAILED`, sets `errno` |
 | `pthread_create()` | `0` | Error number returneres direkte |
 
-En vanlig feil er å bruke `if (!result)` som generell feiltest. File descriptor `0` er for eksempel gyldig, og `fork()` returnerer `0` i child når operasjonen lykkes. `mmap()` skal testes mot `MAP_FAILED`, ikke `NULL`. Pthread-funksjonene behandles grundigere i Concurrency.
-
 ### errno and perror()
 
-`errno` er en modifiable error indicator fra `<errno.h>`. Når en funksjon dokumenterer at den setter `errno` ved feil, kan vi bruke den til å finne ut hvorfor operasjonen feilet. På Linux har hver thread sin egen `errno`.
+```c
+#include <errno.h>
+#include <stdio.h>
+void perror(const char *s);
+```
+
+Les `errno` først når returverdien viser en feil som dokumentert setter `errno`. Et vellykket kall trenger ikke nullstille den. `perror()` skriver forklaringen til `stderr`, men avslutter ikke programmet. Hver thread har egen `errno`.
+
+**Eksempel (`open_demo.c`):** Åpne og lukk en eksisterende fil; avbryt ved feil. Test i en egen øvingsmappe.
 
 | Error macro | Betydning |
 |---|---|
@@ -141,10 +107,6 @@ En vanlig feil er å bruke `if (!result)` som generell feiltest. File descriptor
 | `EFAULT` | Bad address |
 | `EINTR` | Interrupted system call (i relevante calls) |
 | `ENOMEM` | Insufficient memory |
-
-Vi skal normalt **sjekke return value først**, deretter `errno` hvis funksjonen rapporterte feil. En vellykket funksjon trenger ikke nullstille `errno`, så en gammel error code kan fortsatt ligge der. Ikke bruk `errno` som en generell test for om det siste kallet lyktes.
-
-`perror()` skriver en kort beskrivelse av gjeldende `errno` til `stderr`, sammen med en prefix vi selv velger. Den avslutter ikke programmet; vi må selv bestemme hvordan feilen skal håndteres.
 
 ```c
 #include <stdio.h>
@@ -174,8 +136,6 @@ int main(int argc, char *argv[]) {
 }
 ```
 
-Lagre programmet som `open_demo.c`. Det åpner bare en eksisterende fil for lesing. Vi trenger ikke lese innholdet ennå; poenget er å observere forskjellen mellom success og failure.
-
 ```bash
 gcc -std=c11 -Wall -Wextra open_demo.c -o open_demo
 printf 'hello\n' > demo-input.txt
@@ -183,46 +143,39 @@ printf 'hello\n' > demo-input.txt
 ./open_demo missing-input.txt   # assuming this file does not exist
 ```
 
-Forventet output (engelsk Linux-locale):
-
 ```text
 File opened and closed
 open: No such file or directory
 ```
 
-Hvis `open()` feiler, har vi ikke fått en gyldig file descriptor. Vi returnerer derfor før vi prøver å bruke den. Hvis åpningen lykkes, har vi ansvar for å lukke descriptoren igjen. Dette er samme tankegang som da vi lærte `malloc()` og `free()`.
-
 ### strerror() and Error Codes
 
-`strerror()` fra `<string.h>` tar en error code og returnerer en beskrivelse av den. I motsetning til `perror()` kan vi selv velge hvordan teksten formateres. Hvis vi trenger error code senere, bør vi lagre den med en gang før andre library calls potensielt endrer `errno`.
+```c
+#include <string.h>
+char *strerror(int errnum);
+```
 
-Dette fragmentet kan brukes i stedet for `perror("open")` i failure-grenen over (inkluder også `<errno.h>` og `<string.h>`):
+Lagre `errno` før andre kall kan endre den. Fragmentet erstatter `perror()` i failure-grenen. For pthread-funksjoner bruker du i stedet `strerror(result)` med funksjonens returnerte error number.
 
 ```c
 int error = errno;
 fprintf(stderr, "Cannot open file: %s\n", strerror(error));
 ```
 
-For pthread-funksjoner må vi derimot bruke error number som funksjonen returnerte, ikke anta at `errno` ble satt. Eksempelvis vil `strerror(result)` være relevant når `pthread_create()` returnerer et error number forskjellig fra 0.
-
 ## Application Validation vs Kernel Validation {.semantic-numbered}
 
-Før en system call må programmet passe på at argumentene gir mening for oppgaven det skal løse. Kernel kan kontrollere permissions, om en file descriptor er gyldig, og om memory-området det skal lese fra eller skrive til er tilgjengelig. Den kjenner derimot ikke nødvendigvis størrelsen på et konkret C-array eller hvilke regler vi ønsker for brukerinput.
+Programmet må kontrollere egne bufferstørrelser og inputregler. Kernel kontrollerer tilgjengelig memory, descriptors og permissions, men kjenner ikke nødvendigvis størrelsen på et bestemt C-array. `read()` legger ikke til `\0`; sjekk `n` før bruk.
 
 ```c
 char buffer[64];
 ssize_t n = read(fd, buffer, sizeof(buffer));
 ```
 
-Dette fragmentet forutsetter en gyldig åpen descriptor. `sizeof(buffer)` er størrelsen på arrayet i bytes. Vi må selv oppgi en passende størrelse; kernel vet ikke at akkurat dette objektet bare har 64 bytes. Vi må også kontrollere `n` før vi bruker dataene. `read()` legger ikke automatisk til en null terminator.
-
 | Application / libc | Kernel |
 |---|---|
 | Tolker input som f.eks. et heltall | Flytter bytes mellom I/O-resource og user memory |
 | Kjenner størrelsen og bruken av egne C-objekter | Kontrollerer tilgjengelig memory og access rights |
 | Bestemmer programspesifikke regler | Håndhever OS-beskyttelse og permissions |
-
-I classroom-øvingen (kernel part 2, §3) kontrollerer programmet om de innleste tallene er for store. Dette er en application-regel, ikke en kernel-regel. På samme måte kan en ugyldig descriptor gi `EBADF`, men kernel kan ikke generelt forhindre alle C-feil i programmet.
 
 ::: {.callout-note .semantic-warning}
 ## A distinction in the exercises
@@ -232,9 +185,7 @@ Kernel exercises part 2, §4, prøver å demonstrere en ugyldig bufferadresse et
 
 ## Observing System Calls with strace {.semantic-numbered}
 
-`strace` er et Linux-verktøy som lar oss observere system calls og signals i et program. Det viser blant annet argumenter, return values og errors. Det er nyttig når vi skal forstå hva en vanlig C-funksjon faktisk gjør under execution.
-
-Start med et enkelt program (basert på arithmetic-eksempelet i kernel exercises part 2, §2):
+`strace` viser Linux system calls, argumenter, returverdier og signals. Lagre regneeksempelet som `sum.c`. Regning vises ikke som en system call, mens `write(1, ..., 7) = 7` skriver sju bytes til stdout. Loader/libc kan gi ekstra oppstartskall; `open()` kan vises som `openat()`. Filtrer for å finne egne operasjoner. GDB inspiserer programkode og variabler; `strace` viser kernel-grensesnittet, ikke CPU-instruksjoner eller page faults.
 
 ```c
 #include <stdio.h>
@@ -249,45 +200,31 @@ int main(void) {
 }
 ```
 
-Lagre som `sum.c`, og kjør:
-
 ```bash
 gcc -std=c11 -Wall -Wextra sum.c -o sum
 ./sum
 strace -e trace=write ./sum
 ```
 
-Vanlig output:
-
 ```text
 Sum: 8
 ```
-
-Et illustrativt utdrag fra en typisk Linux-trace:
 
 ```text
 write(1, "Sum: 8\n", 7) = 7
 +++ exited with 0 +++
 ```
 
-`1` er standard output sin file descriptor, `"Sum: 8\n"` representerer bytes i user buffer, `7` er antall bytes som skal skrives, og `= 7` er return value. Selve regnestykket vises ikke som en system call, fordi CPU-en kan utføre det i user mode (compiler kan også beregne resultatet på forhånd).
-
-Vi kan også observere programmet fra `open_demo.c`:
-
 ```bash
 strace -e trace=open,openat,close ./open_demo demo-input.txt
 strace -e trace=open,openat,close ./open_demo missing-input.txt
 ```
-
-Illustrative linjer fra et system der libc bruker `openat`:
 
 ```text
 openat(AT_FDCWD, "demo-input.txt", O_RDONLY) = 3
 close(3) = 0
 openat(AT_FDCWD, "missing-input.txt", O_RDONLY) = -1 ENOENT (No such file or directory)
 ```
-
-Se etter filnavnet du selv oppga. Det kan komme mange andre system calls fra loaderen og libc før `main()` starter. Nøyaktige descriptors, flags og rekkefølge kan variere. Uten et filter vil `strace` også vise mye av denne oppstartsaktiviteten.
 
 | Command | Formål |
 |---|---|
@@ -296,11 +233,9 @@ Se etter filnavnet du selv oppga. Det kan komme mange andre system calls fra loa
 | `strace -c ./program` | Oppsummer antall calls, errors og timing |
 | `strace -o trace.txt ./program` | Lagre trace separat fra vanlig programoutput |
 
-`strace` er ikke det samme som GDB. GDB hjelper oss å følge programkoden og inspisere variabler, mens `strace` hjelper oss å forstå grensesnittet mot kernel. Det viser ikke alle CPU-instruksjoner, page faults eller mode transfers. `strace -v` viser mer detaljert decoding av enkelte argumenter, ikke en generell dump av CPU-registerne.
-
 ## Documentation with Man Pages {.semantic-numbered}
 
-Fra introduksjonen kjenner vi `man`. Når vi begynner med POSIX er det særlig nyttig å velge riktig manual section, slik at vi ikke forveksler en shell command med en C-funksjon.
+Les `SYNOPSIS` (header/signature), `DESCRIPTION`, `RETURN VALUE`, `ERRORS` og `STANDARDS`. Velg riktig manual section.
 
 ```bash
 man 2 open
@@ -320,21 +255,10 @@ man 1 strace
 | `3` | Library functions |
 | `7` | Oversikter og konvensjoner |
 
-I manualen leser vi først `SYNOPSIS` for header og signature, deretter `DESCRIPTION` for hvordan funksjonen virker, `RETURN VALUE` for success/failure og `ERRORS` for mulige feilkoder. `STANDARDS` hjelper oss å skille standard C, POSIX og Linux-spesifikk funksjonalitet.
-
 ## Exam Relevance {.semantic-numbered}
+
+Studieguiden krever korrekt bruk av libc/POSIX-grensesnitt. Prioriter signatures, argumenter, returverdier og feilhåndtering; interne system call-numre er ikke nødvendige.
 
 ::: {.callout-important .semantic-exam title="Viktig til eksamen"}
 C Programming Exam Study Guide forventer korrekt bruk av libc-wrapped system calls og library functions. Eksamen 2023, oppgave 8, tester hvilken C-operasjon som normalt trenger en mode switch. Det forventede skillet er at vanlig regning og deklarasjoner ikke ber om kernel-tjenester, mens utskrift til en terminal trenger kernel I/O. Buffering betyr likevel at system callen ikke nødvendigvis skjer akkurat idet `printf()` kalles.
 :::
-
-Eksamen 2024, oppgave 22, krever file I/O og har vedlagte man pages, mens eksamen 2025, oppgave 22, bruker `fork()`, `execvp()` og `waitpid()` i en shell. Det viktigste er derfor å kunne lese signatures, forstå argumentene, tolke return values og bruke funksjonene i korte C-programmer. Detaljer om system call numbers, CPU-registere og intern libc-implementation er ikke nødvendig for dette kapittelet.
-
-## Sources
-
-- `C Programming Exam Study Guide.rtf` – krav til libc, POSIX-funksjoner og enkel C-programmering.
-- `pensum-idatt2202-clean.txt` – `02-kernel-abstraction/04-mode-transfers.qmd`, `06-secure-system-calls.qmd`, `11-practical.qmd` og `03-programming-interface/02-input-output.qmd`.
-- `kernel-exercises-3.pdf` (Kernel abstraction, part 1), §§1–2 – libc, compilation, system calls og `strace`.
-- `kernel-exercises-2-1.pdf` (Kernel abstraction, part 2), §§1–4 – file I/O, arithmetic, input validation og system call arguments.
-- `exam-h2023-solutions.pdf.pdf`, oppgave 8; `idatt2202-exam-h2024-solutions.pdf.pdf`, oppgave 22; `idatt2202-exam-h2025-suggested-solution.pdf`, oppgave 22.
-- Supplerende C/POSIX-kunnskap: feature test macros, return value-konvensjoner, `errno` og presiseringer av buffering og `strace`. Eksemplene er tilpasset for å unngå usikker C-kode i øvingsmaterialet.

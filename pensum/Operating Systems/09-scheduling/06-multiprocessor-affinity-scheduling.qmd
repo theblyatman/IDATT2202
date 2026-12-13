@@ -1,4 +1,3 @@
-
 ---
 title: "Multiprocessor Affinity Scheduling"
 toc-depth: 3
@@ -6,11 +5,7 @@ toc-depth: 3
 
 ## Scheduling on Multiple CPU Cores {.semantic-numbered}
 
-I de forrige kapitlene hadde vi én CPU som valgte neste thread fra en `ready queue`. På en **multiprocessor** kan flere CPU cores kjøre hver sin thread samtidig. Det gir mer kapasitet, men scheduler må nå bestemme **både hvilken thread som skal kjøre, og hvilken CPU core den skal kjøre på**.
-
-Tenk på en webserver der hver klientforbindelse håndteres av en thread. Threadene bruker ofte CPU-en en kort stund før de venter på disk eller nettverk. Når I/O er ferdig, blir de `READY` igjen. Hvis mange slike threads fordeles mellom flere cores, må scheduler både finne ledig CPU-kapasitet og unngå unødvendig arbeid med locks og CPU caches.
-
-En naturlig første løsning er å bruke **én global Multi-Level Feedback Queue (MFQ)**, slik vi gjorde med én CPU. Alle cores henter arbeid fra den samme ready-strukturen. Problemet er at selve scheduleren da kan bli en flaskehals.
+På en multiprocessor må scheduler velge både **hvilken thread** som skal kjøre og **hvilken CPU core** den skal kjøre på. Én global MLFQ er en enkel løsning: alle cores henter arbeid fra samme ready-struktur.
 
 ```text
                     Global MFQ
@@ -26,17 +21,13 @@ En naturlig første løsning er å bruke **én global Multi-Level Feedback Queue
             CPU 1               CPU 2
 ```
 
-Her kan CPU 1 og CPU 2 kjøre forskjellige threads samtidig, men **de må koordinere tilgang til den samme ready-strukturen** hver gang de skal hente eller legge tilbake en thread.
-
----
+Dette gir tilgang til felles runnable arbeid, men krever at alle cores koordinerer tilgang til køen. For eksempel må en webserver med mange I/O-bound threads ofte oppdatere ready queue når I/O fullfører.
 
 ## Problems with a Global Ready Queue {.semantic-numbered}
 
 ### Scheduler Lock Contention
 
-Når en CPU skal hente neste READY thread fra en global MFQ, må den først ta schedulerens lock. Det samme gjelder når en thread skal legges inn i køen igjen, for eksempel etter et timer interrupt eller en fullført I/O-operasjon. Locken hindrer at to cores endrer køen samtidig og ødelegger dens interne state.
-
-Hvis CPU 1 holder locken mens den oppdaterer køen, må CPU 2 vente selv om den skal kjøre **en helt annen thread**. Jo flere cores som forsøker å bruke køen, desto flere kan bli stående og konkurrere om samme lock. Dette kalles `lock contention`.
+Global MFQ må beskyttes av en lock. Hver core må ta locken når den velger en READY thread eller legger en thread tilbake i køen, for eksempel etter preemption eller I/O completion.
 
 ```text
 CPU 1                      CPU 2
@@ -50,53 +41,21 @@ CPU 1                      CPU 2
                                select Thread B
 ```
 
-Selve køoppdateringen er kort, men dersom mange I/O-bound threads stadig blir `READY` og `WAITING`, må scheduler gjøre slike oppdateringer ofte. Da kan en global lock begrense hvor effektivt alle CPU cores utnyttes.
+CPU 2 må vente selv om den skal kjøre en helt annen thread enn CPU 1. Mange cores og hyppige køoppdateringer kan gjøre schedulerens lock til en scalability-bottleneck.
 
 ### Cache Coherence Overhead
 
-Hver CPU core har caches som lagrer data den nylig har brukt. En global MFQ er **shared memory**, så flere cores vil lese og endre de samme dataene: køpekere, prioriteringsinformasjon og lockens state.
-
-Anta at CPU 1 nylig oppdaterte MFQ-en. De nyeste verdiene kan ligge i CPU 1 sin cache. Når CPU 2 senere tar locken og skal endre køen, må hardware sørge for at CPU 2 får de oppdaterte dataene og riktig tilgang til cache lines. Dette håndteres av `cache coherence`, men overføringen tar tid.
-
-```text
-CPU 1 cache                    CPU 2 cache
-┌────────────────┐             ┌────────────────┐
-│ MFQ: updated   │             │ MFQ: old/invalid│
-└────────┬───────┘             └────────┬───────┘
-         │                              │
-         └──── Cache coherence ─────────┘
-                      │
-                      ▼
-          CPU 2 gets current MFQ data
-```
-
-Dette skaper **cache coherence overhead**. Kødataene kan måtte flyttes mellom CPU caches hver gang en ny core oppdaterer dem. Ventingen kan også forlenge tiden scheduler holder locken, som igjen øker lock contention. De to problemene forsterker dermed hverandre.
+En global ready-struktur inneholder delte køpekere, priority-data og lock-state. Når CPU 2 skal endre data CPU 1 nylig oppdaterte, må cache coherence sørge for gyldige data og write ownership. Hyppige endringer fra forskjellige cores gir overføring og invalidation av cache lines. Dette kan forlenge tiden scheduler holder locken og dermed øke lock contention ytterligere.
 
 ### Limited Cache Reuse
 
-Problemet gjelder ikke bare schedulerens egen ready queue. **En threads arbeidsdata kan også ligge igjen i cachen til CPU-en den kjørte på sist.** Hvis threaden blir satt opp på en annen core, må denne coren kanskje hente dataene på nytt.
-
-```text
-First run:                       Next run:
-
-CPU 1                            CPU 2
-  └─ Thread A                      └─ Thread A
-     A's data cached                 Needs A's data
-           │                              ▲
-           └──── May need transfer ───────┘
-```
-
-Noe av dataene kan ha blitt erstattet i mellomtiden, men mye kan fortsatt ligge i den forrige CPU-ens cache. Ved å flytte threaden mister vi muligheten til å gjenbruke disse dataene direkte. Dette kalles **limited cache reuse**, eller dårlig `cache locality`.
-
-De tre problemene er forskjellige:
+En thread som flyttes til en annen core, kan miste direkte tilgang til arbeidsdata som fortsatt ligger i den opprinnelige CPU-cachen. Den nye coren må kanskje hente dem på nytt. Dette gir dårligere cache locality, uavhengig av coherence-kostnaden for selve scheduleren.
 
 | Problem | Hva skaper kostnaden? |
 |---|---|
 | **Lock contention** | Flere cores venter på samme scheduler-lock |
 | **Cache coherence overhead** | MFQ-data flyttes eller oppdateres mellom CPU caches |
 | **Limited cache reuse** | En thread flyttes og må hente arbeidsdata på en ny core |
-
----
 
 ## Per-Processor Affinity Scheduling {.semantic-numbered}
 
@@ -119,56 +78,25 @@ LOW  │ F          │           LOW  │ G          │
        Spinlock 1                    Spinlock 2
 ```
 
-Når CPU 1 trenger en ny thread, bruker den vanligvis bare `Local MFQ 1`. CPU 2 gjør det samme med `Local MFQ 2`. **De to CPU-ene trenger derfor ikke konkurrere om én felles scheduler-lock** hver gang de velger neste thread. De fleste queue-oppdateringene skjer også på samme core som forrige gang, noe som reduserer cache coherence-trafikk.
+CPU 1 velger normalt arbeid fra sin egen MFQ, og CPU 2 fra sin. De trenger ikke ta en felles lock ved hvert valg. Lokal oppdatering av kødata reduserer også coherence-trafikk.
 
 ### Processor Affinity and Cache Reuse
 
-`Processor Affinity` — Scheduler forsøker å **la en thread kjøre på den samme CPU core som sist**. Målet er å gjenbruke data som fortsatt kan ligge i denne CPU-ens cache.
+**Processor affinity** betyr at scheduler foretrekker coren en thread sist kjørte på, fordi arbeidsdata fortsatt kan ligge i dens cache.
 
-Tenk at Thread A kjører på CPU 1 og kaller `read()`. Kernel setter A i `WAITING`, og CPU 1 kan kjøre en annen thread. Når I/O-operasjonen er ferdig, blir A `READY` igjen. Med affinity legges den normalt tilbake i ready queue til CPU 1.
+Eksempel: A kjører på CPU 1 og blokkerer i `read()`. CPU 1 kjører B mens A er WAITING. Når I/O fullfører, plasseres A normalt tilbake i CPU 1 sin ready queue.
 
-```text
-CPU 1                            I/O / Kernel
-  │                                    │
-  ├─ Thread A: RUNNING                 │
-  ├─ A calls read() ──────────────────►│
-  ├─ A becomes WAITING                 │
-  ├─ CPU 1 runs Thread B               │
-  │                                    ├─ I/O completes
-  │◄───────────────────────────────────┤
-  ├─ A added to CPU 1's READY queue    │
-  │                                    │
-  └─ A can run on CPU 1 again          │
-```
-
-Det samme prinsippet gjelder når en thread blir vekket av for eksempel `pthread_cond_signal()` eller når den blir READY etter et timer interrupt. **Affinity betyr ikke at A kjører umiddelbart når den vekkes**; CPU 1 kan fortsatt ha annet arbeid som scheduler velger først. Det betyr heller ikke at A er permanent bundet til CPU 1. Scheduler kan flytte den hvis det er nødvendig.
+Dette betyr ikke at A får kjøre umiddelbart eller er permanent bundet til CPU 1. Samme prinsipp gjelder når A vekkes av en condition variable eller preemptes av et timer interrupt. Kernel kan migrere A hvis det er nødvendig.
 
 ### Why Local Queues Still Need Locks
 
-Selv om hver CPU vanligvis bruker sin egen ready queue, er den ikke nødvendigvis den eneste som kan endre den. For eksempel kan en I/O completion bli håndtert på en annen core, og en ledig CPU kan forsøke å hente arbeid fra en annen CPU sin queue.
-
-Derfor må **hver per-processor ready queue fortsatt beskyttes av en lock**, typisk en spinlock i kernel. Forskjellen fra en global MFQ er at hver core har sin egen lock. Dermed konkurrerer normalt ikke alle cores om den samme.
-
----
+En lokal kø kan også endres av andre cores, for eksempel når en remote CPU håndterer I/O completion eller forsøker work stealing. Derfor må hver kø fortsatt beskyttes, typisk med en spinlock. Forskjellen er at cores vanligvis ikke konkurrerer om samme lock.
 
 ## Load Balancing and Work Stealing {.semantic-numbered}
 
 ### When One CPU Has More Work Than Another
 
-Affinity forbedrer cache reuse, men introduserer et nytt problem: **En CPU kan ha mange READY threads mens en annen CPU står idle.** Siden hver core vanligvis undersøker sin egen ready queue, er det ikke sikkert arbeidet automatisk fordeles jevnt.
-
-```text
-CPU 1                           CPU 2
-  │                               │
-Queue: [ A | B | C ]           Queue: [ ]
-  │                               │
-RUNNING: A                     IDLE
-
-CPU 2 has capacity,
-but B and C are waiting on CPU 1.
-```
-
-Dette er dårlig utnyttelse av hardware hvis ubalansen varer lenge. Scheduler kan derfor bruke `load balancing` til å fordele arbeidet bedre. Én måte er `work stealing`: En idle CPU henter en READY thread fra en annen CPU sin queue og legger den i sin egen.
+Lokale køer kan gi ubalanse: CPU 1 har flere READY threads mens CPU 2 står idle. Ved **work stealing** henter en idle CPU en READY thread fra en annen cores kø.
 
 ```text
 Before stealing:                 After stealing:
@@ -179,29 +107,19 @@ CPU 2: [ ]                       CPU 2: [ C ]
            └───── move Thread C ────────────┘
 ```
 
-Kernel må koordinere overføringen med riktige locks, slik at Thread C ikke samtidig kan bli valgt av begge CPU-ene. Etter flyttingen kan CPU 2 kjøre C parallelt med arbeidet på CPU 1.
+Kernel må koordinere fjerning og innsetting med riktige locks, slik at C ikke kan velges av begge CPU-ene samtidig. CPU 2 kan deretter kjøre C parallelt med CPU 1. Dette gir bedre load balancing.
 
 ### Load Balancing vs. Cache Locality
 
-Å flytte en thread har en kostnad. Thread C kan ha data liggende i CPU 1 sin cache, mens CPU 2 må hente disse dataene inn på nytt. Selve flyttingen krever også scheduler-arbeid og synchronization mellom køene.
-
-Derfor bør scheduler **ikke nødvendigvis flytte arbeid hver gang en CPU blir idle et kort øyeblikk**. Hvis køforskjellen er midlertidig, kan migreringen koste mer enn den sparer. Hvis CPU 1 derimot har en vedvarende kø mens CPU 2 står ledig, kan gevinsten ved å kjøre threads parallelt være større enn cache-kostnaden.
+Migrering krever scheduler-arbeid, synchronization og kan redusere cache reuse. Hvis ubalansen er kortvarig, kan migreringen koste mer enn den sparer. Ved en vedvarende kø på CPU 1 og en ledig CPU 2 kan parallell execution derimot gi større gevinst enn cache-kostnaden.
 
 | Valg | Fordel | Ulempe |
 |---|---|---|
 | **Behold thread på samme CPU** | Bedre cache locality og mindre migrering | Noen cores kan bli idle mens andre har kø |
 | **Flytt thread til en ledig CPU** | Bedre load balancing og CPU-utnyttelse | Cache må kanskje fylles på nytt; mer synchronization |
 
-Det sentrale er at scheduler må balansere **to mål som trekker i forskjellig retning**: holde alle CPU cores opptatt og samtidig la threads gjenbruke data fra sin tidligere CPU-cache.
-
----
-
 ## Putting It Together {.semantic-numbered}
 
-Per-processor affinity scheduling kombinerer de vanlige scheduling-policyene med en ny beslutning: **Hvor bør en READY thread plasseres?** Hver CPU kan fortsatt bruke MLFQ til å velge mellom sine lokale threads, men plasseringen avgjør hvor mye de lokale cachene kan gjenbrukes og hvor godt arbeidet fordeles mellom cores.
-
-Når en thread blir READY etter I/O, prøver kernel normalt å plassere den på CPU-en der den kjørte sist. Hvis denne CPU-en har mye arbeid, mens en annen står idle, kan scheduler vurdere å flytte en thread. Dermed unngår systemet mye av contention og cache-trafikken fra en global ready queue, uten å gi opp muligheten til å balansere belastningen.
-
-Dette løser hovedsakelig **scheduling av uavhengige eller sekvensielle tasks på flere cores**. I neste kapittel undersøker vi et annet problem: hva som skjer når flere threads fra *samme parallelle application* må samarbeide, men scheduler kjører dem på forskjellige tidspunkter.
+Per-processor affinity scheduling løser særlig fordelingen av uavhengige tasks: lokale køer reduserer contention og bevarer locality, mens work stealing motvirker ubalanse. Parallelle applications har i tillegg avhengigheter mellom threads som scheduler må ta hensyn til.
 
 ---

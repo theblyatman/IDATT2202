@@ -4,533 +4,128 @@ title: "Secure System Calls"
 
 ## Secure System Calls {.semantic-numbered}
 
-I forrige del så vi hvordan en `Safe Mode Transfer` gjør det mulig å gå kontrollert fra User Mode til Kernel Mode med mekanismer som stopper ondsinnet utnyttelse:
-
-```text
-Application
-     ↓
-Interrupt / Exception / System Call
-     ↓
-Safe Mode Transfer
-     ↓
-Kernel Mode
-```
-Operativsystemet kjører user-programs i et begrenset protection domain for å hindre at feil eller ondsinnet kode kan skade kernel eller andre processer. Når et program trenger å gjøre noe det ikke har lov til direkte, som å opprette en process, lese/skrive fra disk, må det be kernel å gjøre dete gjennom `System Call`
-
-`Why System Calls Are Needed` - System Calls fungerer derfor som en kontrollert interface mellom user mode og kernel mode. For user-programs ser systemcalls som vanlige funksjoner, men selve operasjonen utføres av kernel med høyere privileges. Kernel må samtidig behandle alle system-call-parametre som ondsinnet, og derfor kjøre sin intern validering
-
-```text
-read(invalid)
-read(corrupted)
-write(malicious)
-write(outside allowed memory)
-```
-
-For eksempel:
+En process kjører med restricted rights. Når den trenger en protected operation, som å åpne en fil eller opprette en process, må den be kernel utføre arbeidet på dens vegne. En system call gir tilgang til disse tjenestene uten at user code får kernel privileges.
 
 ```c
 read(fd, buffer, 100);
 ```
 
-Kernel kan ikke automatisk stole på at:
+Kernel må kontrollere at `fd` identifiserer en gyldig open file, at `buffer` peker på et tillatt writable område, og at `100` er en tillatt count.
 
-```text
-fd
-→ refers to a valid open file
-
-buffer
-→ points to valid user memory
-
-100
-→ is a valid amount of data
-```
-
-Selv om processen har kommet trygt inn i Kernel Mode med Safe Mode transfer, kan argumentene fortsatt være farlige.
-
-Derfor:
-
-```text
-Safe Mode Transfer
-→ protects CONTROL transfer
-
-Secure System Call
-→ protects DATA crossing
-  the User / Kernel boundary
-```
-
-Dette er problemet `Secure System Calls` løser.
-
----
+**Safe Mode Transfer** beskytter overføringen av control. **Secure System Calls** beskytter operasjonen og dataene som krysser protection boundary. Selv en korrekt mode transfer kan levere ugyldige eller ondsinnede arguments.
 
 ## Why Must System Calls Be Secure? {.semantic-numbered}
-
-En process kjører med `limited rights`.
-
-Hvis processen trenger å utføre noe utenfor sitt protection domain, må den be kernel gjøre operationen på dens vegne. Eksempler:
-- create another process
-- read keyboard input
-- access a file
-- write to a disk
-- communicate over network
-
-Processen gjør dette gjennom en `System Call`.
-
-Fra application sitt perspektiv kan det se ut som en vanlig function call:
 
 ```c
 open("notes.txt", O_RDONLY);
 ```
 
-men under abstractionen krysser execution en viktig security boundary:
-
 ![Safe Mode Transfer](images/UserVSKernelSpace.png){#fig-process-abstraction width=70% fig-align="center"}
 
-Kernel må behandle all information som kommer fra User Mode som **untrusted input**. 
-
-En feil innput i system call funksjonen kan krasje applikasjonen som sender den, men aldri krasje kernelen.
-
-Dette betyr at system call implementation `må bruke svært defensiv programming`.
-
----
+Kernel behandler alle user-supplied arguments som untrusted input. En buggy application skal kunne få en kontrollert error uten å korrumpere kernel eller andre processes. Siden kernel kjører med høyere privileges, kan selv en liten feil i valideringen få store konsekvenser.
 
 ## The System Call Interface {.semantic-numbered}
 
-System calls gir application en interface (grensesnitt) til operating system.
-
-Fra application sitt perspektiv:
-
-```text
-Application
-    |
-(System Call Interface)
-    ↓
-Operating System
-```
-
-Application trenger ikke vite hvordan kernel implementerer operationen.
-
-Den trenger bare å vite:
-
-```text
-procedure name
-arguments
-return value
-```
-
-For eksempel:
+System call interface definerer hvilke tjenester application kan be om, hvilke arguments de tar, og hvilke resultater de returnerer. Application trenger ikke kjenne kernel implementationen.
 
 ```c
 int fd = open("notes.txt", O_RDONLY);
 ```
 
-Application tenker konseptuelt:
-
-```c
-open(filename, flags)
-        ↓
-    return file descriptor
-```
-
-Men implementationen går gjennom flere layers enn bare det.
-
----
-
 ### Calling Convention
 
-User side og kernel side må være enige om **hvordan system call-data representeres**.
+[Calling Convention]{.term} — Reglene for hvordan et kall identifiseres, hvordan arguments overføres og hvordan return values leveres.
 
-Dette kalles en `Calling Convention`.
-
-[Calling Convention]{.term} — Altså regler for hvordan systemet-callet 1.Identifiseres, 2.Hvordan argumentene sendes inn 
-og 3. Hvordan return verdien sendes tilbake mellom user-mode og kernel-mode
-
-Argumentene, sendes vanligvis gjennom registre, user-stack eller kombinasjon av begge, på lignende måte som i vanlige funksjonskall.
-Når argumentene er satt opp riktig, kan programmet bruke en trap instruction for å overføre kontroll til kernel mode.
-
-Dermed er det viktig at System Call Prosedyrer (funksjonens-implementasjon i kernel) har en sikker implementasjon som beskytter systemt fra en ugyldig tilstand.
-
----
+For en system call brukes vanligvis en avtalt ABI med et system call number og arguments i bestemte registers (eventuelt på user stack). Return values og error information følger også denne konvensjonen. Den vanlige C calling convention og system call ABI trenger ikke være identiske.
 
 ## From Application to Kernel {.semantic-numbered}
 
-Boka bruker et par med `stubs` for å koble user application til kernel implementation.
-
-`Stub` — En liten procedure som fungerer som et mellomledd mellom to forskjellige execution environments.
-
-For system calls har vi:
+En **stub** er en liten procedure som fungerer som mellomledd mellom execution environments. User stub tilpasser et vanlig function call til system call interface; kernel stub tilpasser user-supplied arguments til den egentlige kernel implementationen.
 
 ![Subs purpose](images/Stubs.png){#fig-stubs width=90% fig-align="center"}
 
----
-
 ### User Stub
 
-Application kaller normalt ikke trap-instruction direkte.
+1. Plasser arguments der system call ABI forventer dem.
+2. Angi system call number.
+3. Utfør en syscall/trap-instruction.
 
-I stedet finnes det vanligvis en user-level library routine:
-
-```text
-Application -> User Stub
-```
-
-User stub gjør typisk tre ting:
-
-```text
-1. Prepare arguments
-
-2. Specify system call number
-
-3. Execute trap
-```
-
-Fra application sitt perspektiv ser dette fortsatt ut som en vanlig procedure call.
-
----
+Application kaller normalt en library wrapper fremfor å utføre trap direkte.
 
 ### Trap
 
-Når arguments er klare utfører user stub en `trap`.
-
-```text
-User Stub
-    ↓
-Trap Instruction
-    ↓
-Safe Mode Transfer
-    ↓
-Kernel Mode
-```
-
-Vi har tidligere definert:
-
-`Trap` — En synchronous transfer fra User Mode til Kernel Mode.
-
-```text
-Application
-→ intentionally requests kernel service
-```
-
-Selve `safe mode transfer-mekanismen` håndterer blant annet:
-
-```text
-save CPU state
-switch privilege mode
-switch stack
-select controlled kernel entry point
-```
-
----
+Hardware utfører en kontrollert mode transfer, bevarer nødvendig CPU state, og overfører control til en kernel entry point. Kernel får en trygg stack og lagrer eventuelle resterende registers. System call er en synkron og intentional overgang.
 
 ### Kernel System Call Handler
 
-Etter trap-en begynner execution i kernel sin system call handler.
-
-Handleren må først finne ut:
-
-> **Hvilken system call ønsker processen å utføre?**
-
-User stub sender derfor et `System Call Number`. Kernel kontrollerer først at system call number faktisk er valid.
-
-Deretter velges riktig kernel stub.
-
----
+Handleren kontrollerer system call number og velger riktig kernel stub. Et ugyldig number må avvises. User code får ikke selv velge en vilkårlig kernel address.
 
 ### Kernel Stub
 
-`Kernel Stub` er kernel-side mellomleddet mellom user-supplied arguments og den faktiske kernel implementationen.
-
-Dette er her mye av security arbeidet skjer.
-
-Fire viktige oppgaver:
-
-```text
-Kernel Stub
-├── 1. Locate Arguments
-│
-├── 2. Validate Parameters
-│
-├── 3. Copy Before Check
-│
-└── 4. Copy Results Back
-```
-
-Disse sørger for at kernel ikke blindt stoler på data fra User Mode.
-
----
+Kernel stub finner og validerer arguments, sørger for sikker dataoverføring mellom user og kernel memory, kaller den faktiske operasjonen og returnerer resultatet. Den kan ikke anta at user pointere eller størrelser er riktige.
 
 ## Securing the Kernel Boundary {.semantic-numbered}
 
-Når en system call går inn i kernel kommer arguments fortsatt fra **untrusted user memory**.
-
-Kernel kan derfor aldri bruke system call parameters direkte uten å kontrollere dem.
-
-```text
-User Process
-     ↓
-untrusted arguments
-     ↓
-Kernel Stub
-     ↓
-safe kernel operation
-```
-
-Kernel stub har fire sentrale oppgaver:
-
-```text
-Locate Arguments
-Validate Parameters
-Copy Before Check
-Copy Results Back
-```
-
----
-
 ### 1. Locate Arguments
 
-Kernel må først finne system call arguments. De ligger vanligvis i `registers` eller på `user stack`.
-
-Hvis et argument er en pointer, må kernel kontrollere at addressen faktisk peker til memory processen har lov til å bruke før den leses.
-
-```text
-User Argument
-     ↓
-Locate
-     ↓
-Valid User Address?
-```
-
-Dette kobler system calls direkte til `Memory Protection` og processens address space.
-
----
+Kernel finner arguments i saved registers eller på user stack, avhengig av ABI. Hvis et argument er en pointer, må kernel bruke sikre mekanismer for å kontrollere og lese user memory. Hele relevante address range må være tilgjengelig med riktige permissions, og beregning av lengde og end address må ikke overflowe.
 
 ### 2. Validate Parameters
 
-Selv om et argument ligger på en valid memory address, betyr ikke det at selve argumentet er gyldig.
-
-Kernel må derfor kontrollere relevante properties som:
-
-```text
-format
-size
-value
-permissions
-```
-
-Hvis parameteren er ugyldig skal kernel returnere en `error`, ikke krasje eller utføre en unauthorized operation.
-
-> **Kernel must validate system call parameters before using them.**
-
----
+En gyldig user address betyr ikke at innholdet er gyldig. Kernel må også kontrollere values, format, sizes, resource identifiers og permissions. For eksempel må en file descriptor referere til en åpen fil som processen faktisk kan lese. Ugyldige requests returnerer normalt en error.
 
 ### 3. Copy Before Check
 
-Et argument som fortsatt ligger i user memory kan endres av processen etter at kernel har kontrollert det, men før kernel bruker det.
-
-Dette kan føre til et `TOCTOU` problem:
-
-`TOCTOU` — `Time Of Check To Time Of Use`.
-
-```text
-CHECK
-  ↓
-data changes
-  ↓
-USE
-```
-
-Kernel kan beskytte seg ved å først kopiere data til protected kernel memory og deretter kontrollere og bruke den samme kopien:
-
-```text
-User Memory
-     ↓
-COPY
-     ↓
-Kernel Memory
-     ↓
-CHECK
-     ↓
-USE
-```
-
-Da kan ikke user process endre verdien mellom check og use.
+Hvis kernel kontrollerer en string i user memory og senere leser stringen på nytt, kan en annen thread i samme process endre innholdet mellom kontroll og bruk.
 
 ::: {.callout-important .semantic-warning}
 ## TOCTOU
 
-`TOCTOU` betyr:
+**Time Of Check To Time Of Use (TOCTOU)** oppstår når en kontrollert tilstand endres før den brukes. For user-supplied data er en vanlig løsning:
 
 ```text
-Time Of Check
-      ↓
-Time Of Use
+Validate range / safe copy
+          ↓
+Protected kernel copy
+          ↓
+Validate copied content
+          ↓
+Use the same copy
 ```
 
-Hvis untrusted data kan endres mellom disse tidspunktene, kan security checken omgås.
-
-En vanlig løsning:
-
-```text
-COPY
- ↓
-CHECK
- ↓
-USE
-```
-
-på en kernel-controlled copy.
+Kernel må først utføre sikker kopiering fra user memory. Deretter kontrollerer og bruker den samme kernel-controlled copy, slik at user code ikke kan endre innholdet mellom check og use. Dette løser ikke automatisk andre TOCTOU-problemer, for eksempel hvis en filsti endres i file system underveis.
 :::
-
----
 
 ### 4. Copy Results Back
 
-System calls må ofte returnere data til application.
-
-Kernel må derfor kontrollere at destination address i user memory er valid før resultatet kopieres tilbake.
-
-```text
-Kernel Result
-     ↓
-validate user destination
-     ↓
-copy
-     ↓
-User Memory
-```
-
-Vi får dermed en enkel symmetri:
-
-```text
-Arguments:
-User → Kernel
-
-Results:
-Kernel → User
-```
-
-Begge veier må kernel kontrollere memory addresses før data krysser user/kernel boundary.
-
----
+Hvis operasjonen produserer data, må kernel bruke en sikker copy-to-user-mekanisme. Destination buffer må være tilgjengelig og writable. Ugyldig eller unmapped memory må håndteres kontrollert også dersom mappings endres. Enkle return values, som en file descriptor, returneres ofte i et register.
 
 ## Example — Secure `open()` {.semantic-numbered}
-
-Vi kan samle hele mechanismen med:
 
 ```c
 int fd = open("notes.txt", O_RDONLY);
 ```
 
-Fra application sitt perspektiv:
+1. User stub klargjør filename pointer, flags og system call number.
+2. Trap overfører control til kernel; handleren velger riktig `open`-implementation.
+3. Kernel finner arguments og kopierer filename sikkert fra user memory.
+4. Kernel validerer filename og flags, og kontrollerer permissions under pathname lookup.
+5. Hvis operasjonen er tillatt, opprettes en file descriptor. Ellers returneres en error.
+6. Kernel returnerer til user mode med resultatet; library wrapperen formidler det til application.
 
-```text
-open("notes.txt", O_RDONLY)
-```
-
-Under abstractionen skjer mye mer:
-
-```text
-Application
-     ↓
-User Stub
-     ↓
-prepare arguments
-     ↓
-set system call number
-     ↓
-trap
-     ↓
-
-════════════════════════════
-     USER / KERNEL BOUNDARY
-════════════════════════════
-
-     ↓
-System Call Handler
-     ↓
-select OPEN kernel stub
-     ↓
-locate filename pointer
-     ↓
-validate user address
-     ↓
-copy filename into kernel memory
-     ↓
-validate filename
-     ↓
-check user permissions
-     ↓
-Kernel_Open(...)
-     ↓
-file descriptor / error
-     ↓
-return to User Mode
-```
-
-Vi kan redusere kernel stub til:
-
-```text
-KernelStub_Open()
-
-1. Find arguments
-
-2. Validate addresses
-
-3. Copy filename
-
-4. Validate filename
-
-5. Check permissions
-
-6. Perform actual open
-
-7. Return result
-
-```
-
----
+På Linux kan libc implementere `open()` med `openat()`. Det endrer ikke protection-prinsippet.
 
 ## System Call Return {.semantic-numbered}
-
-Når kernel operationen er ferdig:
-
-```text
-Kernel Implementation
-        ↓
-return value
-        ↓
-Kernel Stub
-        ↓
-System Call Handler
-        ↓
-Safe return to User Mode
-        ↓
-User Stub
-        ↓
-Application
-```
-
-For et enkelt resultat, som en file descriptor:
-
-```text
-open(...)
-→ returns int
-```
-
-kan resultatet ofte returneres direkte i et register.
-
-For større resultater:
 
 ```c
 read(fd, buffer, 100);
 ```
 
-må kernel kopiere data inn i user memory.
-
----
+Ved `read()` leveres bytes til user buffer, og return value forteller hvor mange bytes som ble lest. Ved feil returnerer POSIX-wrapperen normalt `-1` og setter `errno`. Det betyr ikke at kernel alltid kan oppdage feil i en vanlig C-buffer: kernel kjenner memory mappings, ikke nødvendigvis størrelsen på et C-array. Application må fortsatt oppgi riktig buffer size.
 
 ## C / Linux Demo {.semantic-numbered}
 
-Vi kan se argument validation i praksis med en enkel `read()` system call.
+Lagre som `syscall_args.c`:
 
 ```c
 #include <stdio.h>
@@ -562,152 +157,38 @@ int main(void)
 }
 ```
 
-Compile:
-
 ```bash
 gcc syscall_args.c -o syscall_args
 ```
-
-Run:
 
 ```bash
 ./syscall_args
 ```
 
-Konseptuelt:
-
-```text
-read(fd, buffer, 63)
-        ↓
-Kernel validates arguments
-        ↓
-fd valid?
-        ↓
-buffer valid?
-        ↓
-size valid?
-        ↓
-perform read
-        ↓
-copy result to buffer
-```
-
----
-
 ### Invalid File Descriptor
-
-Vi kan for eksempel gi kernel en invalid file descriptor:
 
 ```c
 read(9999, buffer, sizeof(buffer));
 ```
 
-Kernel må ikke krasje.
-
-I stedet:
-
-```text
-fd = 9999
-    ↓
-Kernel validates fd
-    ↓
-Invalid
-    ↓
-return -1
-    ↓
-errno set
-```
-
-Dette demonstrerer principle:
-
-```text
-Bad User Input
-≠
-Kernel Failure
-```
-
----
+Hvis `9999` ikke er åpen i processen, returnerer `read()` normalt `-1` med `errno = EBADF`. Kernel skal håndtere feilen uten å krasje.
 
 ### Invalid Pointer
-
-User process kan også sende en invalid address.
-
-Konseptuelt:
 
 ```c
 read(fd, invalid_pointer, 64);
 ```
 
-Kernel må kontrollere at destination ligger i memory processen faktisk får access til.
-
-```text
-User Pointer
-    ↓
-Address Validation
-    ↓
-Invalid
-    ↓
-reject request
-```
-
-Kernel må aldri blindly stole på en user pointer.
-
----
+For en gyldig fd og en buffer som faktisk ikke er mapped/writable kan `read()` returnere `EFAULT`. `invalid_pointer` er en illustrerende placeholder, ikke en deklarert variabel. Resultatet avhenger blant annet av om data faktisk må kopieres.
 
 ### Invalid Size
 
-Arguments som representerer sizes eller counts må også valideres.
-
-For eksempel:
-
-```text
-read(fd, buffer, invalid_count)
-```
-
-Kernel må kontrollere at parameteren gir mening før den brukes.
-
-Dette viser at secure system calls handler om mer enn bare pointers:
-
-```text
-Kernel validates
-├── identifiers
-├── pointers
-├── sizes
-├── strings
-├── permissions
-└── other parameters
-```
-
----
+En count må være gyldig for den aktuelle operasjonen, og arithmetic på addresses/sizes må ikke overflowe. En stor `count` betyr ikke nødvendigvis at kernel vet at C-arrayet er lite. Det er også application sitt ansvar å gi `read()` en buffer som rommer det den ber om.
 
 ### Inspecting System Calls with `strace`
-
-På Linux kan vi se hvilke system calls programmet faktisk gjør:
 
 ```bash
 strace ./syscall_args
 ```
 
-Da kan output blant annet inneholde:
-
-```text
-openat(...)
-read(...)
-write(...)
-close(...)
-```
-
-Dette viser skillet mellom:
-
-```text
-C Program
-    ↓
-Library / User Stub
-    ↓
-System Call Interface
-    ↓
-Kernel
-```
-
----
-
+Se etter `openat`, `read`, `write` og `close`, return values og eventuelle errors. Library routines kan utføre flere syscalls, og loaderen kan også generere syscalls før `main()` begynner.

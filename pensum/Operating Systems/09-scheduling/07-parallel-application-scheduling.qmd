@@ -1,4 +1,3 @@
-
 ---
 title: "Scheduling Parallel Applications"
 toc-depth: 3
@@ -6,40 +5,19 @@ toc-depth: 3
 
 ## Scheduling Parallel Applications {.semantic-numbered}
 
-I `06-multiprocessor-affinity-scheduling.qmd` så vi hvordan scheduler fordeler uavhengige threads mellom flere CPU cores. Men hva skjer når **flere threads tilhører samme parallel application og er avhengige av hverandre**? Selv om alle threads får CPU-tid til slutt, kan programmet bli mye tregere hvis noen kjører mens andre er preempted.
-
 ::: {.callout-note .semantic-definition title="Definisjon"}
 `Parallel Application` — Et program som deler arbeidet mellom flere threads, slik at forskjellige deler kan utføres samtidig på flere CPU cores. Threadene samarbeider ofte gjennom `shared memory`, `locks`, `condition variables` og `barriers`. Derfor er det ikke bare viktig *hvor mye* CPU-tid hver thread får, men også **om threads som må samarbeide, får kjøre på passende tidspunkter**.
 :::
 
-Anta at et bilde deles i tre deler som skal behandles parallelt. Programmet oppretter tre worker-threads, én per del. Etter beregningen må alle være ferdige før programmet kan kombinere resultatene. Hvis scheduler avbryter én worker, kan de andre bli ferdige med sine deler, men må likevel vente på den siste.
-
-```text
-Parallel application: image processing
-
-CPU 1            CPU 2            CPU 3
-  A1               A2               A3
-  │                │                │
-  └──── Compute ───┴──── Compute ───┘
-                   │
-             Synchronize
-                   │
-              Next phase
-```
-
-På en multiprocessor må scheduler også ta hensyn til at **antall tilgjengelige cores kan endre seg**. Andre applications kan starte, en annen thread kan bli preempted, eller kernel kan trenge CPU-tid til eget arbeid. Et program som opprinnelig fordelte arbeidet på fire cores, får derfor ikke nødvendigvis bruke alle fire kontinuerlig.
-
----
+Et bilde kan for eksempel behandles av tre worker-threads, én per del. Resultatet kan først settes sammen når alle tre er ferdige. Hvis én worker blir preempted, kan det forsinke hele programmet. Antall tilgjengelige cores kan også endres når andre applications starter, threads blokkerer eller kernel trenger CPU-tid.
 
 ## Oblivious Scheduling {.semantic-numbered}
 
-`Oblivious Scheduling` — Kernel planlegger hver thread **uavhengig av hvilke andre threads den samarbeider med**. Hver CPU kan bruke sin egen ready queue og time-slice sine threads uten å forsøke å kjøre alle threadene fra samme parallel application samtidig.
-
-Dette passer med `per-processor affinity scheduling`: CPU 1 velger fra sin kø, CPU 2 fra sin, og så videre. Men selv om valgene er fornuftige for hver CPU isolert, kan kombinasjonen bli dårlig for et parallelt program.
+**Oblivious scheduling** planlegger hver thread uavhengig av hvilke andre threads den samarbeider med. En per-processor scheduler kan ta gode lokale valg, men likevel forsinke en parallel application.
 
 ### Independent Scheduling vs. Shared Progress
 
-Anta at Application A har tre worker-threads som skal kjøre parallelt, mens Application B også trenger CPU-tid. Scheduler kan ende opp med dette:
+Application A har tre samarbeidende workers. Application B trenger også CPU-tid.
 
 ```text
                   CPU 1       CPU 2       CPU 3
@@ -50,26 +28,22 @@ Application A needs A1, A2 and A3 to complete a phase.
 A2 is not running while A1 and A3 do their work.
 ```
 
-Her utfører A1 og A3 arbeid, men A2 får ikke kjøre samtidig. Hvis programmet må vente på alle tre før neste fase, blir arbeidet til A1 og A3 liggende ubrukt mens de venter på A2. **Programmet kan fortsatt være korrekt når det bruker synchronization riktig, men det kan få dårligere performance.**
+A1 og A3 kan bli ferdige med sin del, men må vente på A2. Korrekt synchronization sikrer at programmet fortsatt er korrekt; det garanterer ikke god performance.
 
 ### Other Delays in Parallel Programs
 
-`Oblivious scheduling` kan skape flere problemer, avhengig av hvordan threadene samarbeider:
+| Avhengighet | Konsekvens av oblivious scheduling |
+|---|---|
+| Producer-consumer | Preemption av en producer kan forsinke alle consumers som trenger resultatet. |
+| Critical path | Forsinkelse av en thread på den lengste avhengighetskjeden forsinker hele programmet. |
+| Lock holder | En preempted thread kan holde en lock som andre venter på. Spin-then-wait kan dessuten sløse CPU-tid. |
+| Blocking I/O | En ekstra runnable thread kan utnytte coren mens en annen blokkerer. For mange threads gir imidlertid unødvendig time slicing hvis I/O kan besvares fra cache. |
 
-- **Producer-consumer delay:** Hvis en mellomliggende thread blir preempted i en kjede der én thread produserer data til den neste, kan etterfølgende threads bli stående og vente på resultatet.
-- **Critical path delay:** Noen operasjoner må skje etter hverandre før programmet kan fullføre. Hvis en thread på denne `critical path` blir forsinket, blir også sluttresultatet forsinket, selv om andre threads kjører videre.
-- **Preempted lock holder:** En thread kan bli preempted mens den holder en lock. Andre threads som trenger samme lock, må da vente. Hvis de først bruker `spin-then-wait`, kan de også sløse CPU-tid på å spinne frem til lock-holderen får kjøre igjen.
-- **Blocking I/O:** Hvis en thread blokkerer på I/O, kan programmet trenge en annen runnable thread for å utnytte coren. Men mange ekstra threads kan samtidig gi unødvendig time slicing når I/O-operasjoner fullføres uten blokkering, for eksempel fordi data allerede ligger i memory cache.
-
-Felles for disse problemene er at **scheduler ikke vet hvilke threads som må kjøre for at hele programmet skal gjøre fremskritt**. Den ser individuelle runnable threads, men ikke nødvendigvis avhengighetene mellom dem.
-
----
+Problemet er at scheduler ser individuelle runnable threads, men ikke nødvendigvis programmets avhengigheter.
 
 ## Bulk Synchronous Parallelism and Tail Latency {.semantic-numbered}
 
-`Bulk Synchronous Parallelism (BSP)` — En måte å organisere parallelle beregninger på der hver thread først arbeider på sine lokale data, deretter venter ved en `barrier`, utveksler resultater og venter ved en ny barrier før neste runde starter.
-
-Denne strukturen brukes blant annet i parallelle beregninger som MapReduce og simulering av væskestrømmer. Vi har allerede lært hvordan en barrier fungerer i synchronization-modulen. Nå er spørsmålet **hva scheduling gjør med tiden alle må vente ved barrieren**.
+**Bulk Synchronous Parallelism (BSP)** organiserer arbeid i runder med lokal beregning, en barrier, utveksling av resultater og en ny barrier før neste runde. Eksempler er parallelle simuleringer og MapReduce-lignende beregninger.
 
 ### A Parallel Computation with Barriers
 
@@ -84,36 +58,28 @@ Local computation           Exchange results
        └─ All threads arrive       └─ All threads arrive
 ```
 
-En thread kan ikke gå videre fra `BARRIER 1` før alle deltakerne har fullført sin lokale beregning. Det betyr at **den siste threaden bestemmer når hele fasen kan avsluttes**, selv om de andre ble ferdige mye tidligere.
+Ingen thread kan gå videre før alle deltakerne har nådd barrieren. Den siste threaden bestemmer dermed fasens sluttid.
 
 ### What Happens When One Thread Is Preempted?
 
-Anta at A, B og C normalt ville brukt henholdsvis 2, 3 og 3 ticks på sin del. Underveis blir C preempted og må vente på at scheduler skal la den fortsette.
+A, B og C trenger normalt 2, 3 og 3 ticks. C blir preempted i 5 ticks, mens A og B kan fortsette.
 
 ```text
-Time          0       2   3       6       8
-              |-------|---|-------|-------|
-Thread A      [work]──WAIT────────────────┐
-Thread B      [work────]WAIT──────────────┤
-Thread C      [work][preempted][work────]─┤
-                                         ▼
-                                      BARRIER
-                                   Everyone arrived
+Thread A: work 0–2 | wait 2–8
+Thread B: work 0–3 | wait 3–8
+Thread C: work 0–1 | preempted 1–6 | work 6–8
+Barrier:  releases at t = 8 (instead of t = 3)
 ```
 
-Her er A ferdig ved `t = 2` og B ved `t = 3`, men begge må vente til C er ferdig ved `t = 8`. Når C blir preempted, forsinker det dermed **hele application**, ikke bare C. Dette er en viktig årsak til høy `tail latency`: En fase avsluttes først når den tregeste eller sist planlagte workeren er klar.
-
-Selv om den samme mengden CPU-arbeid til slutt blir utført, kan den totale gjennomføringstiden øke betydelig. Scheduler kan heller ikke nødvendigvis løse problemet ved å gi en annen thread mer CPU-tid, fordi de andre allerede er ferdige med sitt arbeid og venter på C.
-
----
+A venter 6 ticks og B 5 ticks. Dette illustrerer **tail latency**: fasens gjennomføringstid avhenger av den tregeste workeren. Mer CPU-tid til A eller B hjelper ikke når de allerede venter ved barrieren.
 
 ## Gang Scheduling {.semantic-numbered}
 
-`Gang Scheduling` — Scheduler forsøker å **kjøre alle threadene fra samme parallel application samtidig**. Når en annen application skal få bruke de samme CPU-ressursene, bytter scheduler hele gruppen av threads samlet i stedet for å time-slice hver CPU uavhengig.
+**Gang scheduling** forsøker å kjøre samarbeidende threads fra samme parallel application samtidig. Ved time sharing bytter scheduler hele gruppen av threads samlet i stedet for at hver core time-slicer uavhengig.
 
 ### Scheduling Threads as a Group
 
-Anta at Application A og Application B hver har tre worker-threads, og vi har tre CPU cores. Med gang scheduling kan scheduler gi A alle tre cores i én periode og deretter gi B alle tre i neste periode.
+To applications har tre workers hver, og maskinen har tre cores.
 
 ```text
                    CPU 1     CPU 2     CPU 3
@@ -128,31 +94,24 @@ Time slice 3     │   A1   │   A2   │   A3   │
 All threads in one application run together.
 ```
 
-Dette reduserer risikoen for at én worker blir preempted mens resten av programmet fortsetter og deretter må vente på den. Når alle threadene i en gruppe kjører samtidig, kan det være lettere å gjennomføre `barriers`, `producer-consumer`-samarbeid og korte critical sections effektivt.
-
-**Gang scheduling garanterer likevel ikke perfekt performance.** En thread kan fortsatt blokkere på I/O, vente på en lock eller bruke lengre tid enn de andre. Dessuten kan et program få tildelt flere cores enn det faktisk klarer å utnytte. Derfor er det ikke alltid best å gi en application alle CPU cores og la andre applications vente.
-
----
+Ved å kjøre A-gruppen og B-gruppen hver for seg reduseres risikoen for at noen workers må vente ved barriers, på en producer eller på en preempted lock holder. Gang scheduling fjerner likevel ikke I/O-venting, lock contention eller ulik arbeidsmengde. Det krever nok cores til gruppen, og noen tildelte cores kan stå ubrukt hvis programmet ikke kan utnytte dem.
 
 ## Space Sharing vs. Time Sharing {.semantic-numbered}
 
 ### Why More Cores Do Not Always Give Proportional Speedup
 
-`Speedup` beskriver hvor mye raskere et program blir når det får flere CPU cores. Dersom en beregning tar 100 sekunder på én core og 50 sekunder på to, er speedup `2`. Men parallelle programmer skalerer ikke alltid perfekt når vi legger til flere cores.
+`Speedup = tid på én core / tid på flere cores`. Hvis 100 sekunder reduseres til 50, er speedup 2.
 
-Tre vanlige tilfeller er:
+- **Perfect parallelism:** Dobling av antall cores gir omtrent dobbelt ytelse.
+- **Diminishing returns:** Gevinsten per ekstra core avtar, blant annet på grunn av synchronization og communication.
+- **Limited parallelism:** Bare et begrenset antall oppgaver kan kjøre samtidig; flere cores kan slutte å gi gevinst.
 
-- **Perfect parallelism:** Dobling av antall cores gir omtrent dobbelt så høy ytelse.
-- **Diminishing returns:** Flere cores gir bedre ytelse, men hver ekstra core gir en mindre forbedring på grunn av blant annet synchronization og communication.
-- **Limited parallelism:** Programmet har bare et begrenset antall deler som kan kjøre samtidig, så flere cores gir etter hvert ingen merkbar gevinst.
-
-Hvis et program allerede har nådd et punkt der ekstra cores gir liten gevinst, kan det være bedre å la en annen application bruke dem.
+Hvis én application har liten nytte av ekstra cores, kan en annen application utnytte dem bedre.
 
 ### Time Sharing and Space Sharing
 
-`Time Sharing` — Flere applications bytter på **de samme CPU cores** over tid. Gang scheduling kan bruke time sharing ved å la hele grupper av threads bytte mellom perioder med execution.
-
-`Space Sharing` — Flere applications får **forskjellige grupper av CPU cores samtidig**. De kan dermed utføre arbeid kontinuerlig på hver sine cores, uten å måtte bytte med hverandre ved hvert quantum.
+- **Time sharing:** Applications bytter på de samme cores over tid, for eksempel ved gang scheduling.
+- **Space sharing:** Applications får forskjellige grupper av cores samtidig.
 
 ```text
 Six CPU cores, two parallel applications
@@ -169,22 +128,16 @@ Space sharing:
         Both applications run at the same time.
 ```
 
-Med `space sharing` kan Application A få tre cores og Application B tre cores. Hvis hver application har god nytte av tre cores, men liten ekstra nytte av seks, kan denne fordelingen gi bedre samlet throughput enn å bytte på alle seks. Den reduserer også antall context switches mellom applications og kan gjøre det lettere å beholde data i CPU-cache.
-
-En slik fordeling er derimot ikke nødvendigvis best når én application kan bruke nesten alle cores effektivt og den andre har lite arbeid. Scheduler må derfor kunne **endre fordelingen når applications starter, avslutter eller får nye CPU-behov**.
-
----
+Hvis A og B har god speedup med tre cores hver, men liten ekstra gevinst fra seks, kan space sharing øke samlet throughput og redusere context switches og cache-kostnader. Hvis bare én application kan utnytte nesten alle cores, kan en annen fordeling være bedre. Tildelingen bør derfor kunne tilpasses endrede CPU-behov.
 
 ## Scheduler Activations {.semantic-numbered}
 
-`Scheduler Activations` — En mekanisme der **kernel forteller en application hvilke CPU-ressurser den har fått tildelt**, slik at application selv kan planlegge sine `user-level threads` på disse ressursene. Når antall tildelte processors endrer seg, varsler kernel application gjennom en `upcall`.
+**Scheduler activations** lar kernel informere en application om tildelte CPU-ressurser, slik at dens user-level scheduler kan tilpasse execution. Kernel bruker blant annet en `upcall` for å varsle om endringer.
 
 ### Kernel and Application Share Scheduling Responsibility
 
-Med vanlig kernel scheduling velger kernel hvilke threads som skal kjøre. Med scheduler activations deles arbeidet på to nivåer:
-
-- **Kernel:** Bestemmer hvor mange CPU cores hver application får tilgang til, og varsler application når tildelingen endres.
-- **Application / User-Level Scheduler:** Bestemmer hvilke av applicationens egne runnable threads som skal kjøre på de tildelte CPU-ressursene.
+- Kernel bestemmer hvor mange processors en application får tildelt, og varsler den ved endringer.
+- User-level scheduler velger hvilke av applicationens runnable threads som skal kjøre på de tildelte ressursene.
 
 ```text
                 Operating System / Kernel
@@ -206,10 +159,6 @@ ready, but only two processors assigned now.
 
 ### What Happens When the Allocation Changes?
 
-Anta at Application A har fire worker-threads og først får fire CPU cores. Når Application B starter, bestemmer kernel at A nå bare skal bruke to. **Kernel varsler A om endringen**, og A sin user-level scheduler må tilpasse hvilke worker-threads som kjører på de to gjenværende cores.
-
-Hvis kernel senere gir A flere cores igjen, kan application fordele arbeidet på flere worker-threads. Hvis en thread blokkerer i kernel på I/O, kan scheduler activation-mekanismen også varsle application slik at den kan bruke den tilgjengelige prosessorressursen til en annen runnable user-level thread.
-
 ```text
 Initially:       App A gets 4 CPUs → runs A1, A2, A3, A4
 App B starts:    Kernel reduces A to 2 CPUs
@@ -223,8 +172,8 @@ App B starts:    Kernel reduces A to 2 CPUs
 App B finishes:  Kernel can assign more CPUs to A
 ```
 
-Fordelen er at application får informasjon som en `oblivious scheduler` ikke deler med den. Programmet kan tilpasse arbeidsfordelingen når antall tilgjengelige processors endres, i stedet for å fortsette som om alle worker-threads kjørte samtidig.
+Når A får færre cores, varsler kernel A slik at den lokale scheduleren kan tilpasse arbeidsfordelingen. Ved flere cores kan A planlegge flere workers. Hvis en thread blokkerer i kernel, kan mekanismen også varsle application slik at en annen runnable user-level thread kan utnytte kapasiteten.
 
-**Scheduler activations er en mekanisme, ikke en komplett scheduling policy.** Kernel må fortsatt avgjøre *hvor mange* cores forskjellige applications skal få. Den må balansere gjennomføringstid, throughput og fairness, akkurat som ved scheduling på én CPU.
+Scheduler activations er en **mekanisme**, ikke en komplett scheduling policy. Application kjenner sine egne avhengigheter; kernel må fortsatt avgjøre hvordan CPU-ressursene fordeles mellom applications med hensyn til throughput, fairness og gjennomføringstid.
 
 ---

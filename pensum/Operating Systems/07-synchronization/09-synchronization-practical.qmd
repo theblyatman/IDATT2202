@@ -5,13 +5,11 @@ toc-depth: 3
 
 ## Locks: Acquiring and Releasing {.semantic-numbered}
 
-Denne praktiske delen samler synchronization-mekanismene vi har brukt i `03-locks-mutual-exclusion`, `04-condition-variables` og `08-semaphores`. Her er målet å kunne **lese C-kode, finne shared state, plassere synchronization riktig og forklare hva som skjer når flere threads kjører**.
-
-Vi følger de fem oppgavene i `synchronisation-exercises.pdf`. Øvingsarket viser også til `threadHello-unsafe.c`, `no-mutex.c`, `mutex.c`, `cond.c`, `sem.c` og `sem2.c` som ligger på Canvas. Disse kildekodefilene er ikke inkludert her. Når vi bruker filnavn som `cond_practice.c` eller `sem_practice.c`, er det derfor **egne, kjørbare eksempler**, ikke gjengivelser av Canvas-filene.
+Målet er å kunne lese C-kode, finne shared state, plassere synchronization og følge threadenes execution. De fem første seksjonene følger `synchronisation-exercises.pdf`. Canvas-filene `threadHello-unsafe.c`, `no-mutex.c`, `mutex.c`, `cond.c`, `sem.c` og `sem2.c` er ikke inkludert; de selvstendige C-eksemplene her er egne øvingseksempler.
 
 ### Creating and Initializing a Mutex
 
-En `pthread_mutex_t` brukes når flere threads skal endre samme shared state. Før vi kan bruke en mutex, må den initialiseres. Vi begynner med et lite program i `lock_basic.c`:
+Opprett `lock_basic.c`:
 
 ```c
 #include <stdio.h>
@@ -35,7 +33,7 @@ gcc -Wall -Wextra -pthread lock_basic.c -o lock_basic
 ./lock_basic
 ```
 
-`pthread_mutex_init(&lock, NULL)` oppretter en vanlig mutex. `pthread_mutex_lock()` tar den før programmet går inn i critical section, og `pthread_mutex_unlock()` frigjør den etterpå. `pthread_mutex_destroy()` rydder opp når ingen threads lenger bruker mutexen. Siden programmet bare har main-thread, møter vi ingen konkurranse om locken ennå.
+Identifiser initialisering, acquire, critical section, release og destroy. Her finnes bare main-thread, så ingen konkurrerer om mutexen.
 
 ### Acquire, Release and Self-Deadlock
 
@@ -51,14 +49,12 @@ Main-thread
 ```
 
 ::: {.callout-warning .semantic-warning title="Vanlig misforståelse"}
-Kjør eventuelt testen i terminalen og stopp den med `Ctrl+C` dersom den henger. Oppførselen ved å låse en mutex på nytt avhenger av mutex-typen; det er ikke en generell regel at alle mutex-typer alltid blokkerer. **Løsningen i vanlig kode er å sørge for at én thread ikke prøver å ta den samme locken på nytt før den har frigjort den.**
+Kjør eventuelt testen i terminalen og stopp den med `Ctrl+C` dersom den henger. Oppførselen avhenger av mutex-typen; en `PTHREAD_MUTEX_RECURSIVE` kan tas flere ganger av samme thread og må frigjøres like mange ganger. Det er ikke en generell regel at alle mutex-typer blokkerer. **Løsningen i vanlig kode er å sørge for at én thread ikke prøver å ta den samme locken på nytt før den har frigjort den.**
 :::
 
 ### Two Threads, One Lock
 
-Nå bruker vi samme idé som i Exercise 1.6. Én worker-thread øker `balance` én million ganger, og den andre reduserer den like mange ganger. Begge endrer **samme globale variabel**, og derfor må begge bruke **samme mutex**.
-
-Opprett `lock.c`:
+Exercise 1.6: To workers oppdaterer samme `balance` én million ganger hver. Opprett `lock.c`:
 
 ```c
 #include <stdio.h>
@@ -109,11 +105,9 @@ gcc -Wall -Wextra -pthread lock.c -o lock
 ./lock
 ```
 
-Når `deposit` skal øke `balance`, tar threaden mutexen, leser den gamle verdien, øker den og lagrer resultatet før mutexen frigjøres. Hvis `withdraw` prøver å oppdatere `balance` samtidig, må den vente til locken blir ledig. Det samme gjelder motsatt vei. **Ingen av threadene kan derfor avbryte den andres read-modify-write mens den beskyttede oppdateringen pågår.**
+**Prøv:** Kjør flere ganger. Fjern deretter begge mutex-kallene fra begge workers, kompiler på nytt og sammenlign resultatet.
 
-`pthread_join()` sørger for at main venter til begge worker-threads er ferdige **før den leser sluttresultatet**. `join()` beskytter derimot ikke de enkelte oppdateringene; det er mutexen som gjør det. Når alle operasjonene lykkes, skal sluttresultatet bli `0`, selv om rekkefølgen på deposit og withdraw varierer.
-
-Prøv deretter å fjerne `pthread_mutex_lock()` og `pthread_mutex_unlock()` fra **begge** worker-funksjonene. Kjør programmet flere ganger. Da har vi en **data race**: begge threads kan lese og skrive `balance` uten synchronization. Resultatet er ikke lenger garantert, selv om enkelte kjøringer fortsatt skriver `0`. I C er en data race undefined behavior; vi kan ikke bruke observerte resultater som en fullstendig beskrivelse av hva programmet har lov til å gjøre.
+Med mutex skal `balance` bli 0 ved vellykkede kall; mutexen beskytter hver oppdatering, mens `pthread_join()` sørger for at main venter på begge workers. Uten mutex oppstår en data race og dermed undefined behavior, selv om enkelte kjøringer gir 0.
 
 ## Detecting and Fixing Race Conditions {.semantic-numbered}
 
@@ -121,14 +115,11 @@ I Exercise 2 bruker vi `threadHello-unsafe.c` fra Canvas. Oppgaven er å finne f
 
 ### Inspecting Shared Variables and Critical Sections
 
-Når du åpner programmet, gå gjennom disse spørsmålene:
+Når du åpner Canvas-programmet, finn:
 
-1. Hvilke variabler er globale, eller på andre måter tilgjengelige for flere threads?
-2. Hvilke av disse blir skrevet til av minst én thread?
-3. Hvilken statement leser og endrer shared state? Dette er en kandidat til en **critical section**.
-4. Bruker alle threads som oppdaterer denne verdien, den samme synchronization-mekanismen?
-
-En statement som `balance++` ser ut som én operasjon i C, men kan i praksis innebære å lese verdien, beregne en ny verdi og skrive den tilbake. Hvis to threads gjør dette samtidig uten synchronization, kan én oppdatering overskrive den andre.
+1. Variabler som flere threads kan nå, og hvilke som skrives til.
+2. Statements som leser og oppdaterer shared state.
+3. Den minste nødvendige critical section, og hvilken felles lock som skal beskytte den.
 
 ```text
 Initially: balance = 0
@@ -144,26 +135,24 @@ Thread A                     Thread B
 Two increments were attempted, but one was lost.
 ```
 
-Dette er en *illustrasjon av lost updates*, ikke en garanti om hvordan et C-program med data race vil kjøre.
+Diagrammet illustrerer en lost update, ikke garantert oppførsel for et C-program med data race.
 
 ### Reproducing and Fixing the Race
 
-Kompiler og kjør den opprinnelige Canvas-filen:
+Kompiler og kjør Canvas-filen:
 
 ```bash
 gcc -Wall -Wextra -O0 -pthread threadHello-unsafe.c -o threadHello-unsafe
 ./threadHello-unsafe
 ```
 
-Øvingsarket foreslår også å kjøre programmet gjentatte ganger og filtrere linjene med `balance`:
+Gjenta kjøringen og filtrer output:
 
 ```bash
 while true; do ./threadHello-unsafe | grep -i balance; done
 ```
 
-Avslutt løkken med `Ctrl+C`. Undersøk om `balance` avviker fra det forventede resultatet. En race condition kan være vanskelig å reprodusere, fordi den avhenger av thread interleavings, compiler-optimaliseringer og hvordan CPU-en utfører minneoperasjonene.
-
-**Rett feilen** ved å beskytte den delte oppdateringen med én mutex. Ta mutexen rett før den minste nødvendige critical section og frigjør den rett etterpå. Kjør deretter programmet på nytt og kontroller om sluttresultatet blir korrekt.
+Stopp med `Ctrl+C`. Sammenlign med forventet `balance`. Beskytt deretter hele den delte oppdateringen med én mutex, kjør på nytt og kontroller resultatet. At en race ikke viser seg i en test, betyr ikke at koden er korrekt.
 
 ### Compiler Optimization: `-O0` vs. `-O2`
 
@@ -175,9 +164,7 @@ gcc -Wall -Wextra -O2 -pthread threadHello-unsafe.c -o unsafe_O2
 ./unsafe_O2
 ```
 
-`-O0` betyr at GCC bruker lite optimalisering, mens `-O2` aktiverer flere optimaliseringer. En compiler kan endre hvordan variabler leses og skrives når den optimaliserer. Fordi programmet allerede har undefined behavior ved en data race, kan vi **ikke** forutsi at `-O2` alltid vil vise flere eller færre feil enn `-O0`.
-
-Poenget med testen er å se at feil synchronization ikke kan repareres ved å håpe på en bestemt scheduling eller et bestemt compiler-resultat.
+Sammenlign resultatene. `-O0` bruker lite optimalisering, `-O2` flere optimaliseringer. En data race gir undefined behavior, så vi kan ikke forutsi hvilken variant som viser flest feil. Compiler-optimalisering eller en bestemt scheduling kan ikke reparere manglende synchronization.
 
 ## Mutex vs. No Mutex {.semantic-numbered}
 
@@ -197,18 +184,12 @@ Se spesielt etter **hvor i koden mutexen tas og frigjøres**. Hvis begge versjon
 
 ### Correctness and Synchronization Overhead
 
-Mutex-versjonen utfører mer arbeid: den må ta og frigjøre locken, og threads kan måtte vente på hverandre. Derfor kan den bruke mer tid enn en usynkronisert versjon. Men en kjøring som er raskere, er ikke en korrekt løsning hvis sluttresultatet ikke kan stoles på.
-
-Du kan undersøke kjøretid fra terminalen:
-
 ```bash
 time ./no-mutex
 time ./mutex
 ```
 
-Sammenlign flere kjøringer, ikke bare én. Tidsbruken påvirkes også av CPU-belastning, antall iterations og thread scheduling. For programmer med data race kan compiler-optimalisering dessuten gjøre sammenligningen misvisende.
-
-**Spørsmålet vi skal kunne svare på:** Hva er den minste delen av programmet som må være låst? Hvis en worker først gjør en lang beregning på thread-local data, trenger ikke hele beregningen en mutex. Det er vanligvis oppdateringen av **shared state** som må beskyttes.
+Sammenlign flere kjøringer: mutex-versjonen har locking-overhead og mulig contention, men riktig resultat er viktigere enn hastighet. CPU-belastning, iterations, scheduling og undefined behavior i den usikre varianten kan påvirke målingen. Finn den minste nødvendige critical section; thread-local beregninger bør normalt ligge utenfor locken.
 
 ## Condition Variables {.semantic-numbered}
 
@@ -260,9 +241,7 @@ gcc -Wall -Wextra -pthread cond_practice.c -o cond_practice
 ./cond_practice
 ```
 
-**Hva skjer under kjøring?** `main` og `worker` deler variabelen `ready`, som starter på `0`. Hvis main får mutexen først, sjekker den `ready` og kaller `pthread_cond_wait(&cv, &lock)`. Dette kallet frigjør mutexen atomisk og lar main vente. Dermed kan worker ta mutexen, sette `ready = 1` og signalisere `cv`.
-
-Når main blir vekket, må den **ta mutexen igjen før `pthread_cond_wait()` returnerer**. Deretter sjekker `while`-løkken betingelsen på nytt. Hvis worker rekker å sette `ready = 1` *før* main kommer til ventingen, ser main allerede at betingelsen er oppfylt og trenger ikke å vente. Derfor fungerer programmet uansett hvilken thread som får kjøre først.
+Følg execution når main får mutexen først:
 
 ```text
 Main (waiter)                       Worker (signaler)
@@ -279,13 +258,9 @@ Main (waiter)                       Worker (signaler)
     └── continue
 ```
 
-Dette viser ett mulig hendelsesforløp. `signal()` gjør at en ventende thread kan bli `READY`, men garanterer ikke at den får kjøre med en gang. Worker kan fortsatt holde mutexen frem til den kaller `pthread_mutex_unlock()`.
+Hvis worker kjører først, ser main `ready == 1` og hopper over ventingen. Hvis main venter, frigjør den mutexen i `wait()` slik at worker kan endre state. Signal betyr bare at waiter kan forsøke å fortsette; mutexen må tas igjen før retur.
 
 ### Why `while` Is Necessary
-
-Vi må alltid sjekke **shared state**, ikke bare stole på at et signal betyr at alt er klart. En ventende thread kan våkne uten et signal (*spurious wakeup*), eller en annen thread kan endre state før den vekkte threaden får mutexen.
-
-Det korrekte mønsteret er:
 
 ```c
 pthread_mutex_lock(&lock);
@@ -296,13 +271,11 @@ while (!condition_is_true) {
 pthread_mutex_unlock(&lock);
 ```
 
-Kodesnutten viser mønsteret, ikke et eget program. `condition_is_true` representerer en shared-state-betingelse som må beskyttes av den samme mutexen.
+En waiter kan våkne uten signal, eller en annen thread kan endre predicate før waiter får mutexen. `while` håndterer begge tilfeller. Kodesnutten er et mønster, ikke et komplett program.
 
 ### Signal vs. Broadcast
 
-`pthread_cond_signal(&cv)` vekker **én** ventende thread, mens `pthread_cond_broadcast(&cv)` vekker **alle** som venter på denne condition variable. Begge variantene gjør at vekkte threads må konkurrere om mutexen før de kan sjekke sin betingelse igjen.
-
-I Canvas-oppgaven skal du åpne `cond.c` og finne hvilken shared-state-betingelse threaden venter på. Vurder deretter om én eller flere ventende threads må få sjansen til å sjekke den på nytt. `broadcast()` betyr ikke at alle automatisk kan fortsette; hver thread må fortsatt evaluere sin `while`-betingelse.
+I Canvas-filen `cond.c`, finn hvilken predicate threaden venter på. Vurder om det holder å vekke én waiter (`signal()`), eller om alle bør sjekke på nytt (`broadcast()`). Alle vekkte threads må ta mutexen igjen og kontrollere predicate før de fortsetter.
 
 ## Semaphores {.semantic-numbered}
 
@@ -310,9 +283,7 @@ Exercise 5 bruker Canvas-programmene `sem.c` og `sem2.c`. Målet er å finne ut 
 
 ### `sem_wait()` and `sem_post()`
 
-En semaphore har en teller som initialiseres til `0` eller mer. `sem_wait()` bruker én tilgjengelig enhet dersom verdien er positiv; ellers må threaden vente. `sem_post()` legger til én enhet eller gjør det mulig for en ventende thread å fullføre sin `sem_wait()`.
-
-Opprett `sem_practice.c`, et selvstendig eksempel på event signaling:
+Opprett `sem_practice.c`:
 
 ```c
 #include <stdio.h>
@@ -347,13 +318,9 @@ gcc -Wall -Wextra -pthread sem_practice.c -o sem_practice
 ./sem_practice
 ```
 
-Semaphore-telleren starter på `0`. Hvis main kaller `sem_wait()` først, må den vente på at worker kaller `sem_post()`. Hvis worker kaller `sem_post()` først, blir verdien tilgjengelig, og main kan utføre `sem_wait()` uten å blokkere. **En semaphore husker altså en `post` som kommer før `wait`.**
-
-`sem_wait()` kan også bli avbrutt av et signal, så produksjonskode må håndtere returverdi og eventuelt `EINTR`. Her fokuserer vi på rekkefølgen mellom threadene når funksjonene lykkes.
+Følg execution både når main venter først og når worker poster først. Startverdien 0 gjør at main må vente på én post; posten huskes hvis den kommer tidlig. Eksempelet forutsetter vellykkede kall. I produksjonskode kan `sem_wait()` returnere feil med `EINTR`.
 
 ### Binary vs. Counting Semaphores
-
-Tenk at vi initialiserer en semaphore til `2` i stedet for `0`:
 
 ```text
 Initial value = 2
@@ -364,11 +331,9 @@ Thread C: sem_wait() → WAITING     (no unit available)
 Thread A: sem_post() → one unit becomes available
 ```
 
-Dette kan brukes til å representere to like ressursenheter. Med startverdi `1` kan semaphoren brukes som en enkel mutual-exclusion-mekanisme, mens startverdi `0` passer når en thread skal vente på en hendelse. En POSIX semaphore har likevel ikke samme **ownership** som en pthread mutex: threaden som kaller `sem_post()`, trenger ikke være den som tidligere kalte `sem_wait()`.
+Startverdi 2 representerer to tilgjengelige enheter. Med startverdi 1 kan semaphoren brukes til mutual exclusion, og med 0 til event signaling. I motsetning til mutex har semaphore ikke ownership; en annen thread kan poste.
 
 ### Comparing `sem.c` and `sem2.c`
-
-Når du har kildekoden fra Canvas, kompiler og kjør begge:
 
 ```bash
 gcc -Wall -Wextra -pthread sem.c -o sem
@@ -378,9 +343,7 @@ gcc -Wall -Wextra -pthread sem2.c -o sem2
 ./sem2
 ```
 
-For hver fil, noter hvilken verdi semaphoren starter med, hvor mange ganger `sem_wait()` og `sem_post()` kan utføres, og **hva semaphoren faktisk synkroniserer**. Er den ment å begrense antall samtidige brukere av en ressurs, beskytte en critical section eller vente på et signal?
-
-Sammenlign til slutt med `pthread_cond_signal()`: En condition variable har ingen teller, så et signal som kommer **før** noen venter, lagres ikke. Med condition variables må threaden derfor kontrollere en beskyttet shared-state-betingelse i en `while`-løkke.
+For hver Canvas-fil: noter startverdien, hvor mange `sem_wait()`/`sem_post()` som kan utføres, og hva telleren representerer. Er dette mutual exclusion, ressursbegrensning eller event signaling? Sammenlign med en memoryless CV, der en tidligere `signal()` ikke lagres og venting styres av en shared-state-predicate.
 
 ## Exam-Style Synchronization Exercises {.semantic-numbered .semantic-exercise}
 

@@ -5,38 +5,19 @@ toc-depth: 3
 
 ## From Concurrency to Synchronization {.semantic-numbered}
 
-I forrige modul lærte vi at en `process kan ha flere threads` som kjører concurrently. Hver thread har sin egen execution sequence, stack og CPU-state, men threads i samme process deler blant annet `address space, heap og globale variabler`.
-
-Det gjør det enkelt å utveksle data, men skaper også et problem: flere threads kan prøve å lese og endre `samme data` uten å vite hva de andre gjør.
-
-Anta at to threads skal oppdatere en felles variabel `balance`. Begge kan utføre korrekt kode hver for seg, men det betyr ikke at resultatet blir riktig når operasjonene blandes sammen.
-
-```text
-Thread A ─────┐
-              ├──> Shared variable: balance
-Thread B ─────┘
-```
+Threads i samme process har hver sin stack og CPU-state, men deler address space, heap og globale variabler. Dette gjør kommunikasjon enkel, men samtidige tilganger til delte data kan gi feil.
 
 ::: {.callout-note .semantic-definition title="Definisjon"}
-[Synchronization]{.term} — Mekanismer som `koordinerer threads` når de bruker `shared state`, slik at resultatet blir korrekt selv om scheduler velger forskjellige execution orders (`interleavings`).
+[Synchronization]{.term} — Mekanismer som koordinerer threads når de bruker shared state, slik at programmet fungerer korrekt for alle tillatte interleavings.
 :::
 
-Vi må derfor kunne svare på to spørsmål: 
-
-- `Hvem får tilgang til shared data akkurat nå?`
-- `Hva må en thread vente på før den kan fortsette?`
-
-I dette kapitlet ser vi først hvorfor disse spørsmålene er vanskelige. Senere bruker vi `locks` og `condition variables` til å løse dem.
-
----
+Vi må kontrollere hvem som får tilgang til dataene, og hva en thread eventuelt må vente på før den kan fortsette.
 
 ## Race Conditions and Thread Interleavings {.semantic-numbered}
 
 ### Race Conditions
 
-[Race Condition]{.term} — En situasjon der resultatet av et concurrent program (multi-threaded) avhenger av `rekkefølgen eller timingen` til operasjoner i forskjellige threads.
-
-Tenk at to threads skriver til samme variabel:
+[Race Condition]{.term} — En situasjon der korrektheten avhenger av rekkefølgen eller timingen til samtidige operasjoner.
 
 ```text
 Initially: x = 0
@@ -45,9 +26,7 @@ Thread A             Thread B
 x = 1;               x = 2;
 ```
 
-Hvis Thread A skriver sist, blir `x = 1`. Hvis Thread B skriver sist, blir `x = 2`. Begge resultatene er mulige i den modellen, fordi vi ikke har bestemt hvilken thread som skal få skrive først.
-
-Dette blir mer problematisk når én thread `leser en verdi som en annen thread kan endre`:
+I en forenklet modell blir `x` lik verdien som skrives sist. Et annet eksempel:
 
 ```text
 Initially: y = 12
@@ -56,47 +35,23 @@ Thread A             Thread B
 x = y + 1;           y = y * 2;
 ```
 
-Hvis A leser `y` først, får vi `x = 13`. 
-
-Hvis B oppdaterer `y` før A leser den, får vi `x = 25`. 
-
-Koden i hver thread er uendret. Det eneste som varierer, er `når de får kjøre`.
+A får `x = 13` hvis den leser først, og `x = 25` hvis B oppdaterer `y` først. Koden er den samme; det er rekkefølgen som varierer.
 
 ### Non-Deterministic Execution
 
-`Thread Interleaving` — Rekkefølgen som instructions fra forskjellige threads faktisk blir utført i.
+En **thread interleaving** er rekkefølgen operasjoner fra ulike threads utføres i. På én core kan scheduler avbryte en thread midt i en operasjon; på flere cores kan threads kjøre parallelt.
 
-På én CPU core kan scheduler bytte mellom threads midt i arbeidet. På flere cores kan de kjøre parallelt. Derfor kan vi normalt ikke anta at en thread blir ferdig før en annen begynner, eller at samme program får samme execution order hver gang.
-
-```text
-Time ─────────────────────────────>
-
-CPU:   A1 → B1 → B2 → A2 → B3 → A3
-
-       Instructions fra A og B blandes
-```
-
-Et program må fungere korrekt for `alle tillatte interleavings`, ikke bare den rekkefølgen vi tilfeldigvis ser under testing. 
-
-Antallet `mulige interleavings` øker raskt når programmet får `flere threads og instructions`.
-
-`Heisenbug` — En feil som forsvinner eller endrer seg når vi prøver å undersøke den. For eksempel kan en ekstra `printf()` eller kjøring i debugger endre timingen nok til at en race condition ikke lenger viser seg. At programmet fungerer mange ganger på rad, betyr derfor ikke at det er korrekt.
+Antall mulige interleavings øker raskt. Programmet må være korrekt i alle tillatte rekkefølger, ikke bare de vi observerer ved testing. En **Heisenbug** er en feil som forsvinner eller endrer seg under undersøkelse, f.eks. fordi `printf()` eller debugger endrer timingen.
 
 ### Race Condition vs. Data Race
 
-`Race Condition` - handler om at resultatet avhenger av execution order. 
+En race condition gjelder avhengighet av timing. En **data race** i C oppstår når to threads har motstridende, ikke tilstrekkelig ordnede tilganger til samme memory location, minst én skriver og minst én tilgang er ikke-atomisk.
 
-`Data Race`- er et mer spesifikt problem: to threads aksesserer `samme memory location` uten tilstrekkelig `synchronization`, der hvor minst thread én skriver, og memory access er ikke ordnet på en måte som gjør dem trygge.
-
-I C gir en data race på vanlige, ikke-atomiske variabler `undefined behavior`. De enkle verdiene vi regner ut i eksemplene over, beskriver derfor en *forenklet modell med ordnede memory operations* – ikke en garanti for hva et ekte, usynkronisert C-program vil gjøre.
-
----
+En data race gir undefined behavior. Eksemplene over illustrerer derfor en forenklet modell, ikke garanterte resultater i et usynkronisert C-program. En race condition kan også oppstå selv om de enkelte tilgangene er atomiske.
 
 ## Atomic Operations {.semantic-numbered}
 
-`Atomic Operation` — En operasjon som andre threads ikke kan observere som delvis utført. De ser enten tilstanden før eller etter operasjonen, ikke et mellomresultat.
-
-En enkelt C-statement er `ikke nødvendigvis atomic`. Se på:
+En **atomic operation** kan ikke observeres som delvis utført av andre threads. En enkelt C-statement er ikke nødvendigvis atomisk:
 
 ```c
 int x = 0; // Shared variable
@@ -105,7 +60,7 @@ void *threadA(void *arg) { x = x + 1; return NULL; }
 void *threadB(void *arg) { x = x + 2; return NULL; }
 ```
 
-Vi ønsker at sluttresultatet skal bli `x = 3`, men hver update kan deles opp i flere CPU-instructions:
+Oppdateringen `x = x + 1` består konseptuelt av:
 
 ```text
 x = x + 1
@@ -115,56 +70,26 @@ x = x + 1
 3.STORE register → x
 ```
 
-Hvis begge threads leser `x = 0` før noen av dem lagrer resultatet, regner de videre med hver sin gamle verdi.
-
----
-
 ![Process Abstraction](images/LostUpdate.png){#fig-process-abstraction width=75% fig-align="center"}
 
----
+Begge threads kan lese `x = 0` før noen lagrer. Da overskriver den siste den andres oppdatering: sluttverdien kan bli `1` eller `2` i stedet for `3`. Dette kalles en **lost update**.
 
-Sluttresultatet blir `x = 2`, fordi B overskriver oppdateringen fra A. Hvis A lagrer sist, kan resultatet bli `x = 1`. Dette kalles en 
-
-`Lost Update` - én threads endring går tapt fordi begge brukte en gammel verdi.
-
-På mange CPU-arkitekturer kan en riktig justert `load` eller `store` av ett enkelt memory word være atomic. Men en større operasjon, som `read → calculate → write`, blir ikke atomic bare fordi hver enkelt `load` og `store` er det. En tilgang som må utføres i flere memory operations, kan også mangle atomicity.
-
-**Poenget:** Selv om hver thread utfører sine egne statements i riktig rekkefølge, kan den andre threaden få tilgang til shared state **mellom** operasjonene.
-
----
+Selv om en riktig justert load eller store av ett memory word kan være atomisk på hardware-nivå, blir ikke en hel read-modify-write atomisk av den grunn. Større eller ujusterte tilganger kan også kreve flere operasjoner. I C må vi bruke passende atomics eller synchronization for å unngå data races.
 
 ## The Too Much Milk Problem {.semantic-numbered}
 
-To personer deler et `kjøleskap`. Hvis kjøleskapet er tomt, skal `én av dem` kjøpe melk. 
-
-Problemet oppstår når begge sjekker kjøleskapet før noen av partene rekker å kjøpe melk:
-
-```text
-Person A                         Person B
-Check fridge → empty
-                                 Check fridge → empty
-Go to store                      Go to store
-Buy milk                         Buy milk
-
-Result: Both bought milk
-```
-
-Dette er det samme problemet som når to threads `sjekker shared state og deretter handler ut fra den`. At hver person gjør en fornuftig sjekk, er ikke nok. Tilstanden kan endre seg etter sjekken.
+To personer deler et kjøleskap. Når det er tomt, skal én kjøpe melk. Hvis begge sjekker før noen kjøper, kan begge ta samme beslutning. Problemet er at en sjekk av shared state kan bli utdatert før vi handler.
 
 ### Safety and Liveness
 
-Vi trenger to egenskaper for å si at løsningen fungerer:
+- **Safety:** Noe galt skal aldri skje. Maksimalt én person kjøper melk når det mangler.
+- **Liveness:** Noe som skal skje, skjer etter hvert. Noen kjøper melk hvis det mangler.
 
-- `Safety` - Det skjer aldri noe som ikke skal skje. Her skal **maksimalt én person** kjøpe melk.
-- `Liveness`- Noe som skal kunne skje, skjer etter hvert. Hvis det mangler melk, må **noen til slutt** kjøpe den.
-
-En løsning kan oppfylle safety, men likevel være ubrukelig hvis begge personene ender opp med å vente eller gi opp. Derfor må vi undersøke begge egenskapene.
-
-De tre løsningene nedenfor bruker en *forenklet modell* der lesing og skriving av flaggene er atomic, og compiler/CPU ikke endrer rekkefølgen.
+En løsning som aldri lar noen kjøpe, oppfyller safety, men ikke liveness. De følgende algoritmene antar atomiske flaggtilganger og en modell uten reordering, samt at threads som kan fortsette faktisk får kjøre.
 
 ### Solution 1 — One Note
 
-Begge bruker en felles lapp (`note`) for å vise at noen skal kjøpe melk:
+Begge bruker samme lapp for å markere at noen kjøper melk:
 
 ```text
 if (milk == 0) {
@@ -176,51 +101,31 @@ if (milk == 0) {
 }
 ```
 
-Dette ser riktig ut, men `sjekken av melk og sjekken av lappen er to separate operasjoner` (ikke atomiske). Scheduler kan stoppe en thread mellom dem.
-
----
-
 ![Process Abstraction](images/TMMSafetyViolated.png){#fig-tmmsafety-violated width=85% fig-align="center"}
 
----
-
-A tok avgjørelsen om at melk manglet ut fra en verdi som senere ble utdatert. Når A fortsetter, er lappen fjernet, og A kjøper melk selv om B allerede har gjort det.
+**Safety brytes.** A kan sjekke at melk mangler, bli avbrutt, og fortsette etter at B har kjøpt melk og fjernet lappen. A kjøper da basert på en utdatert sjekk. Sjekk og handling er ikke én atomisk operasjon. Begge kan også lese `note == 0` før noen setter lappen.
 
 ### Solution 2 — Two Notes
 
-Nå får hver person sin egen lapp. Begge setter opp sin lapp `før` de sjekker om den andre har satt opp en:
-
----
+Hver person setter opp sin egen lapp før de sjekker den andres.
 
 ![Process Abstraction](images/TMMLivelinessViolated.png){#fig-tmmliveliness-violated width=85% fig-align="center"}
 
----
-
-Dette hindrer at begge kjøper melk: Hvis én person allerede har meldt fra om at de vurderer å kjøpe, lar den andre være. `Safety er oppfylt.`
-
-Men dersom begge setter opp hver sin lapp før de sjekker den andre sin, ser begge at den andre har en lapp. Da lar `begge være å kjøpe melk`, selv om kjøleskapet fortsatt er tomt. Dermed bryter løsningen `Liveness`.
+Dette gir safety, men ikke liveness: hvis begge setter opp lappen før de sjekker, ser begge den andres lapp og lar være å kjøpe.
 
 ### Solution 3 — Asymmetric Waiting
 
-Vi gir personene litt forskjellige regler/regler. A venter til `B har fjernet lappen sin`, mens B kan ta avgjørelsen og fortsette uten å vente:
-
----
+A venter til B fjerner sin lapp, mens B tar avgjørelsen uten å vente.
 
 ![Process Abstraction](images/TMMAsymmetricSolution.png){#fig-tmmasymmetric-solution width=85% fig-align="center"}
 
----
-
-B blir alltid ferdig med sin del og fjerner `noteB`. Deretter får A sjekket om det allerede finnes melk. Hvis B kjøpte melk, lar A være. Hvis B ikke kjøpte, gjør A det. Dermed kan de ikke begge kjøpe, og noen kjøper når det trengs.
-
-Denne løsningen oppfyller både **safety og liveness**, men den er ganske komplisert for et så enkelt problem. A bruker dessuten `busy waiting` mens den venter på B.
-
----
+B avslutter først sin del. Deretter sjekker A om det fortsatt mangler melk. Under modellens forutsetninger oppfyller dette safety og liveness, men A bruker busy waiting og algoritmen er vanskeligere å kontrollere enn en vanlig lock.
 
 ## Why Low-Level Synchronization Is Difficult {.semantic-numbered}
 
 ### Busy Waiting
 
-`Busy Waiting` / `Spinning` — En thread venter ved å sjekke en betingelse om og om igjen, i stedet for å gi fra seg CPU-en og bli blokkert.
+Ved **busy waiting** (spinning) sjekker en thread en betingelse kontinuerlig:
 
 ```c
 while (noteB == 1) {
@@ -228,17 +133,11 @@ while (noteB == 1) {
 }
 ```
 
-Threaden gjør ikke `nyttig arbeid`, men bruker fortsatt CPU-tid. Hvis B må få CPU-tid for å fjerne lappen, kan A i mellomtiden bruke CPU-en på å vente på akkurat den threaden som må kjøre. 
-
-`Blocking` - er et alternativ der en thread kan sove mens den venter og vekkes når den kan fortsette. Hvordan dette fungerer, ser vi senere med locks og condition variables.TMM
+Threaden bruker CPU-tid uten nyttig arbeid, og kan forsinke threaden som må endre betingelsen. Ved **blocking** frigjøres CPU-en mens threaden venter. Koden er illustrerende; delte flagg må synkroniseres i C.
 
 ### Instruction Reordering
 
-Compilers og CPUs kan `endre rekkefølgen på memory operations` for å gjøre programmet raskere. 
-
-De må `bevare` korrekt oppførsel for den enkelte threaden, men en annen thread kan `oppleve operasjonene` i en annen rekkefølge enn vi forventet.
-
-Se på denne forenklede situasjonen fra forelesningen:
+Compiler og CPU kan endre rekkefølgen på memory operations for å forbedre performance, så lenge den observerbare oppførselen for en enkelt thread bevares. Andre threads kan imidlertid observere data i en uventet rekkefølge.
 
 ```text
 Thread A                         Thread B
@@ -247,13 +146,7 @@ pInitialized = true;                 ;
                                  use(p);
 ```
 
-A ønsker å gjøre `p` klar og `deretter` si fra med `pInitialized = true`. B venter på flagget før den bruker `p`. 
-
-Problemet er at `usynkroniserte memory operations` ikke gir B en sikker garanti for at den ser den ferdige verdien av `p` når flagget blir synlig. 
-
-Compiler-optimisering og CPU-reordering kan bidra til dette, og B sin venteloop er heller `ikke trygg C-synchronization`.
-
-`Memory Barrier` — En mekanisme som `begrenser reordering av memory operations` over et bestemt punkt. Den brukes i lavnivå-synchronization for å kontrollere hvordan memory accesses ordnes.
+B kan se `pInitialized == true` uten at dataene i `p` er synlige på riktig måte. **Memory barriers** begrenser reordering av memory operations og brukes for å sikre nødvendig ordering og visibility.
 
 ```text
 Memory operations before barrier
@@ -263,46 +156,17 @@ Memory operations before barrier
 Memory operations after barrier
 ```
 
-En memory barrier alene gjør ikke en vanlig, usynkronisert C-variabel trygg å dele mellom threads. I ekte C-kode bruker vi passende `atomic operations eller synchronization primitives`, som også gir nødvendige garantier om memory visibility og ordering.
+En barrier alene gjør ikke en vanlig usynkronisert C-variabel trygg å dele. Bruk passende atomic operations (f.eks. release/acquire) eller synchronization primitives som mutexes.
 
 ### Why Ad-Hoc Solutions Are a Problem
 
-Løsningene med lapper viser tre problemer med å bygge synchronization ved hjelp av vanlige variabler:
-
-- **Correctness:** Vi må kontrollere mange mulige thread interleavings for å vite om løsningen faktisk virker.
-- **Performance:** Busy waiting kan bruke CPU-tid uten at programmet gjør nyttig arbeid.
-- **Memory ordering:** Compiler og hardware kan bryte antakelser om hvilken rekkefølge andre threads ser memory operations i.
-
-Problemet blir enda vanskeligere med flere threads og CPU cores.
-
----
+Egne løsninger med vanlige variabler blir vanskelige å verifisere når antall threads og interleavings øker. Busy waiting kan sløse CPU-tid, og reordering kan bryte antakelsene i algoritmen. Derfor bruker vi etablerte synchronization primitives.
 
 ## A Better Solution — Structured Synchronization {.semantic-numbered}
 
-[Critical Section]{.term} — En del av koden der en thread aksesserer shared state - `som ikke skal endres samtidig av andre threads`.
+[Critical Section]{.term} — Kode som bruker shared state og må beskyttes mot motstridende tilganger.
 
-`Mutual Exclusion` — Prinsippet om at `maksimalt én thread om gangen` kan utføre en bestemt critical section beskyttet av samme mekanisme.
-
-En `lock` kan brukes til å sørge for mutual exclusion. En thread må først `acquire` locken, utføre arbeidet og deretter `release` den. Hvis en annen thread prøver å acquire den samme locken mens den er opptatt, må den vente. 
-
-Dette fungerer bare når `alle threads bruker samme lock` for å beskytte den delte tilstanden.
-
-```text
-Thread A                       Thread B
-Acquire lock                   Try to acquire lock
-    ↓                                 ↓
-Check milk                      Must wait
-    ↓                                 │
-Buy if needed                         │
-    ↓                                 │
-Release lock ─────────────────────────┘
-                                      ↓
-                                Acquire lock
-                                      ↓
-                                Check milk
-```
-
-Too Much Milk kan dermed skrives langt enklere:
+**Mutual exclusion** betyr at maksimalt én thread om gangen utfører en critical section beskyttet av samme lock.
 
 ```text
 lock.acquire();
@@ -314,6 +178,5 @@ if (milk == 0) {
 lock.release();
 ```
 
-Sjekken og avgjørelsen om å kjøpe melk ligger nå i `samme beskyttede critical section` (mellom acuire og release). Ingen annen thread som bruker den samme locken kan utføre sin tilsvarende sjekk og update samtidig.
+Hele sjekken og kjøpet beskyttes av locken. Ingen annen thread som bruker samme lock, kan sjekke og oppdatere tilstanden samtidig. Forutsetningen er at kjøpet oppdaterer shared state før locken frigjøres. Neste steg er å samle state og operasjoner i shared objects.
 
-Dette gir oss veien videre: Vi organiserer data som **shared objects** med tydelige regler for tilgang, og bruker etablerte synchronization primitives i stedet for å kontrollere alle mulige interleavings manuelt. Neste del handler om hvordan slike shared objects struktureres.

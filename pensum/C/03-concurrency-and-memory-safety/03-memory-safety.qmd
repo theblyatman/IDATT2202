@@ -5,70 +5,37 @@ toc-depth: 3
 
 ## Why Memory Safety Matters in C {.semantic-numbered}
 
-I Python, Java og TypeScript håndterer runtime mye av memory management for oss. I C kan vi arbeide direkte med memory gjennom pointers, og vi har selv ansvar for at en access holder seg innenfor objektet den gjelder. C har for eksempel ingen automatisk bounds checking ved `array[i]`, og `free()` forhindrer ikke at programmet senere forsøker å bruke den samme adressen.
+C gjør ikke automatisk bounds checking og frigjør ikke dynamiske allocations for deg.
 
 ::: {.callout-note .semantic-definition title="Definisjon"}
-`Memory safety` handler om at programmet bare leser og skriver memory som det har lov til å bruke, på et tidspunkt hvor det aktuelle objektet fortsatt eksisterer. Vi skiller særlig mellom `spatial safety` (riktig memory-område) og `temporal safety` (riktig lifetime). En pointer kan ha en tilsynelatende gyldig adresse uten at det er lov å dereference den.
+**Memory safety** krever gyldige memory accesses innenfor objektets grenser (spatial safety) mens objektet fortsatt eksisterer (temporal safety).
 :::
 
-| Error | Hva er problemet? |
+| Feil | Problem |
 |---|---|
-| Buffer overflow | Skriver utenfor kapasiteten til et buffer |
-| Out-of-bounds read | Leser utenfor et objekt |
-| Use-after-free | Bruker et objekt etter at det er frigjort |
-| Dangling pointer | Pointeren refererer til et objekt hvis lifetime er over |
+| Buffer overflow / out-of-bounds read | Write/read utenfor objektet |
+| Dangling pointer / use-after-free | Objektet eksisterer ikke lenger / brukes likevel |
 | Double free | Frigjør samme allocation flere ganger |
-| Uninitialized read | Leser en verdi før den er initialisert |
-| Memory leak | Mister muligheten til å frigjøre en allocation som ikke lenger trengs |
+| Uninitialized read | Leser før initialisering |
+| Memory leak | Mister tilgang til minne som skulle frigjøres |
 
-En memory leak er primært en resource management-feil, ikke nødvendigvis en ugyldig memory access. Over tid kan den likevel føre til at programmet går tom for memory. Flere av de andre feilene i tabellen kan gi `undefined behavior` (UB): C-standarden garanterer da ikke hva programmet gjør. At en bestemt kjøring virker riktig, betyr ikke at koden er korrekt.
-
----
+Flere av feilene gir undefined behavior. En leak er primært en ressursfeil, ikke nødvendigvis en ugyldig access.
 
 ## Buffer Capacity and Bounds {.semantic-numbered}
-
-Et `buffer` er et memory-område som brukes til å holde data midlertidig. Det kan ligge på stack, heap eller i static storage. En array med åtte `char` har plass til åtte bytes, uavhengig av hvor mange bytes vi faktisk har skrevet til den.
 
 ```c
 char buffer[8] = "hello";
 ```
 
-```text
-Index     0   1   2   3   4   5    6    7
-Value     h   e   l   l   o  \0   \0   \0
-          |-----------------------------|
-                     8 bytes
-```
-
-`sizeof buffer` er 8, mens `strlen(buffer)` er 5. Bufferet har plass til maksimalt sju bytes med string-innhold og én null terminator. For binære data trenger vi ikke en terminator, men da må vi holde styr på datalengden separat. For tekst i UTF-8 er antall bytes ikke nødvendigvis det samme som antall synlige tegn.
-
-En vanlig off-by-one-feil er å bruke `i <= n` i stedet for `i < n` når en array har `n` elementer. Det siste gyldige elementet er på index `n - 1`. C tillater å danne en pointer én posisjon forbi en array, men ikke å dereference den.
+- `sizeof buffer == 8`, `strlen(buffer) == 5`. Maks sju bytes tekst pluss `\0` (UTF-8 kan bruke flere bytes per tegn).
+- Binære data trenger ingen terminator, men krever eksplisitt lengde.
+- Bruk `i < n`, ikke `i <= n`. One-past pointer kan dannes, men ikke derefereres.
 
 ### The OS Does Not Know Every C Object
 
-Kernel og MMU håndhever memory protection gjennom blant annet virtual addresses, page tables og access permissions. De kjenner normalt ikke grensene til hver enkelt lokal C-array. Flere objekter kan ligge på den samme writable page-en, slik at en access som er ulovlig i C likevel er tillatt av hardware.
-
-```text
-Writable virtual page
-+-----------------------------------------------+
-| C object A | C object B | other data           |
-+-----------------------------------------------+
-       ^           ^
-   legal access    legal page, but not necessarily
-                   a legal access through A
-```
-
-Dersom vi får en `segmentation fault`, er det fordi operativsystemet ikke kan tillate den aktuelle memory accessen. Mange buffer overflows treffer imidlertid memory som allerede er mapped med riktig permission, og kan derfor ødelegge data uten at kernel oppdager feilen. En page fault som kernel kan løse normalt (f.eks. demand paging) er heller ikke det samme som en segmentation fault.
-
----
+MMU og kernel beskytter memory på page-nivå, ikke hver C-array. En ulovlig C-access kan treffe en tillatt writable page og skade andre objekter uten segmentation fault. En vanlig page fault som kernel kan løse er ikke det samme som SIGSEGV.
 
 ## Stack and Heap Buffer Overflow {.semantic-numbered}
-
-En `buffer overflow` oppstår når programmet skriver flere bytes enn det aktuelle bufferet har kapasitet til. I security-øvingen brukes `buffo.c` som et bevisst usikkert eksempel med en lokal `char`-array og lokale integer-variabler. Den sentrale observasjonen er at en overskriving kan endre andre objekter i samme process, selv om process isolation fungerer som den skal.
-
-### Stack Buffer Overflow
-
-En function call bruker normalt en `stack frame` til blant annet lokale variabler, lagrede registers og informasjon som er nødvendig for å fortsette etter at funksjonen avsluttes. Den nøyaktige strukturen avhenger av architecture, ABI, compiler og optimization. En return address kan eksempelvis ligge på stack eller håndteres gjennom et register, avhengig av systemet.
 
 ```text
 Conceptual stack frame (not a concrete layout)
@@ -79,38 +46,32 @@ Conceptual stack frame (not a concrete layout)
 +---------------------------+
 ```
 
-Hvis en lokal buffer overflow ødelegger andre lokale variabler, kan programmet beregne feil resultater eller ta feil beslutninger. Hvis control-flow-information blir ødelagt, kan programmet krasje eller få kontrollflyten endret. Dette er grunnen til at en stack buffer overflow kan være en security vulnerability, ikke bare en vanlig bug.
+Figuren viser bare en konseptuell stack frame. Faktisk layout avhenger av compiler, ABI, architecture og optimization; en return address kan også ligge i et register. Deklarasjonsrekkefølge bestemmer ikke plassering.
 
-Vi kan ikke avgjøre nøyaktig hvilke objekter som ligger etter en lokal array bare ved å se rekkefølgen på declarations i C-koden. Security-øvingen beskriver observasjoner fra en bestemt compiler og build; disse er ikke generelle regler for stack layout. Et program som skriver utenfor et objekt har allerede UB, selv om de synlige verdiene til andre variabler ikke endres.
-
-### Heap Buffer Overflow
-
-En heap-allocation kan også bli overskrevet. Dersom programmet har allokert flere objekter, kan en overflow skade innhold i andre allocations eller allocatorens interne metadata. Objekter på heap kan blant annet inneholde function pointers, slik at memory corruption der også kan påvirke control flow.
-
-| | Stack buffer overflow | Heap buffer overflow |
+| | Stack overflow (buffer) | Heap buffer overflow |
 |---|---|---|
-| Buffer ligger typisk i | En lokal variabel | Dynamisk allokert memory |
-| Mulig skade | Andre lokale objekter og lagret execution state | Andre allocations og allocator metadata |
-| Mulig konsekvens | Feil verdier, crash, endret control flow | Feil verdier, crash, endret control flow |
-| Forebygging | Bounds checking og riktig bufferkapasitet | Bounds checking, riktig allocation size og lifetime |
+| Kan skade | Lokale objekter, lagret execution state | Andre allocations, allocator metadata, function pointers |
+| Konsekvens | Feil verdier, crash, endret control flow | Feil verdier, crash, endret control flow |
+| Forebygging | Bounds checking og riktig kapasitet | Riktig allocation size, bounds og lifetime |
 
-En vanlig function return address er ikke en del av en ordinær heap-allocation. Det betyr likevel ikke at heap-overflows er ufarlige. Dette skillet er direkte relevant for H2023, oppgave 21.
-
----
+En vanlig return address ligger ikke i en ordinær heap-allocation, men begge overflow-typer kan påvirke kontrollflyt. Security-øvingen med `buffo.c` illustrerer corruption i samme process, ikke svikt i process isolation. Resultatene fra en bestemt build er ikke generelle C-regler.
 
 ## Safe Input and String Operations {.semantic-numbered}
 
-### Why gets() Is Unsafe
+`gets()` får ingen kapasitet, kan overskrive bufferet og ble fjernet i C11. Bruk `fgets()`:
 
-`gets()` er et historisk C-interface som leser fra stdin til et buffer uten å få oppgitt bufferets størrelse. Funksjonen kan derfor ikke vite når den må stoppe for å unngå overflow. Den ble fjernet fra C11 og skal ikke brukes i nye programmer.
+```c
+#include <stdio.h>
 
-`fgets(buffer, size, stdin)` får derimot både adressen til bufferet, dets kapasitet og streamen vi skal lese fra. Ved suksess leser den maksimalt `size - 1` bytes, og legger til `\0`. Den beholder newline dersom denne får plass. Det er **det andre argumentet**, størrelsen, som begrenser hvor mye funksjonen kan skrive.
+char *fgets(char *s, int n, FILE *stream);
+int snprintf(char *s, size_t n, const char *format, ...);
+```
 
-Det er viktig at størrelsen faktisk svarer til kapasiteten til objektet. Dersom `buffer` er en pointer til et heap-buffer, gir `sizeof buffer` størrelsen på pointeren, ikke allocationens størrelse. Vi må da lagre kapasiteten separat. Dette gjelder også når en array er sendt som en pointer til en funksjon.
+`fgets()` leser maksimalt `n - 1` bytes og legger til `\0` ved suksess; newline beholdes hvis den får plass. Returnerer `s`, eller `NULL` ved EOF før input eller feil. Bruk `ferror()` for å skille feil fra EOF. `sizeof buffer` gir kapasiteten bare når `buffer` er en faktisk array i scope, ikke en pointer.
 
 ### Reading a Bounded Text Line
 
-Lagre følgende som `safe_line.c`. Eksempelet håndterer vanlig tekstinput uten innebygde null bytes. Det avviser linjer som er for lange i stedet for å tolke den første delen av en lang linje som en fullstendig kommando.
+`safe_line.c`: tekst uten innebygde null bytes; avviser for lange linjer.
 
 ```c
 #include <stdio.h>
@@ -155,30 +116,26 @@ gcc -std=c11 -Wall -Wextra -pedantic safe_line.c -o safe_line
 printf 'hello\n' | ./safe_line
 ```
 
-Forventet output:
-
 ```text
 Received: hello
 ```
 
-Hvis linjen består av nøyaktig 31 bytes etterfulgt av newline, fyller `fgets()` bufferet uten å få plass til newline. `getchar()` leser da newline separat. Dersom det finnes enda en vanlig byte, er linjen for lang. I dette programmet avslutter vi ved feil; i en shell som skal fortsette, må vi også lese bort resten av den lange linjen før neste prompt.
+Et 32-byte buffer kan holde 31 bytes pluss terminator. Hvis newline mangler, sjekk neste byte: newline/EOF er tillatt, annen byte betyr for lang linje. I en shell som fortsetter, må resten av linjen leses bort.
 
 ### Copying and Formatting Strings
 
-| Function | Viktig begrensning |
+| Funksjon | Krav / fallgruve |
 |---|---|
-| `strcpy(dst, src)` | Caller må sikre plass til hele stringen inkludert `\0` |
-| `strncpy(dst, src, n)` | Kan gi en array uten null terminator dersom source er minst `n` bytes lang |
-| `memcpy(dst, src, n)` | Begge områder må ha minst `n` tilgjengelige bytes og må ikke overlappe |
-| `memmove(dst, src, n)` | Tillater overlapp, men krever fortsatt gyldige memory-områder |
-| `snprintf(dst, n, ...)` | Begrenset output, men returverdien må sjekkes for truncation |
-| `scanf("%15s", dst)` | Krever minst 16 bytes og leser bare ett whitespace-avgrenset ord |
+| `strcpy(dst, src)` (`<string.h>`) | Plass til hele stringen med `\0`, ingen overlapp |
+| `strncpy(dst, src, n)` | Skriver opptil `n` kildebytes og padder ved behov; ingen garanti for terminator ved lang source |
+| `memcpy(dst, src, n)` | Minst `n` gyldige bytes på begge sider, ingen overlapp |
+| `memmove(dst, src, n)` | Tillater overlapp, men krever gyldige områder |
+| `snprintf(dst, n, ...)` | Retur: ønsket antall bytes uten `\0`; negativ = feil, `>= n` = truncation ved positiv kapasitet |
+| `scanf("%15s", dst)` | Minst 16 bytes, leser ett whitespace-avgrenset ord; sjekk returverdi |
 
-Det finnes ingen funksjon som gjør et vilkårlig ugyldig buffer gyldig. En bounded function trenger fremdeles korrekt capacity, og source må oppfylle kravene til interfacet. For eksempel må en source som leses med `%s` være en gyldig null-terminated string, med mindre en egnet precision begrenser lesingen.
+Bounded functions krever korrekt kapasitet; `%s` krever null-terminated source eller egnet begrensende precision. Truncation kan være memory-safe, men gi feil resultat (f.eks. filename).
 
-`snprintf()` returnerer ved suksess antall bytes som ville blitt skrevet, uten terminatoren. Dersom returverdien er minst capacity, fikk ikke hele resultatet plass. Et negativt resultat angir feil. Truncation kan være memory-safe, men likevel funksjonelt feil, f.eks. hvis en filename blir endret.
-
-Lagre som `safe_label.c`:
+`safe_label.c`:
 
 ```c
 #include <stdio.h>
@@ -212,13 +169,7 @@ gcc -std=c11 -Wall -Wextra -pedantic safe_label.c -o safe_label
 id:Alice
 ```
 
-Her er `sizeof label` 16. Prefixet `id:` bruker tre bytes, slik at navnet maksimalt kan bruke tolv bytes før null terminator. Vi sjekker `n < 0` før cast til `size_t`, slik at vi ikke tolker en negativ feilretur som en vanlig lengde.
-
----
-
 ## Format String Vulnerabilities {.semantic-numbered}
-
-`printf()` tolker sitt første argument som en format string. Det er derfor forskjell på å sende tekst som data, og å sende tekst som selve format stringen.
 
 ```c
 // Incorrect pattern: do not use untrusted text as the format.
@@ -228,21 +179,15 @@ Her er `sizeof label` 16. Prefixet `id:` bruker tre bytes, slik at navnet maksim
 printf("%s", user_input);
 ```
 
-I den korrekte versjonen forteller vi `printf()` eksplisitt at det neste argumentet er en string. Eventuelle prosenttegn i `user_input` behandles som ordinær tekst. I den feilaktige versjonen kan funksjonen forsøke å tolke format specifiers uten at caller har oppgitt de argumentene som kreves. Det kan føre til UB, uønsket memory access eller crash.
-
-Dette gjelder også `fprintf()` og `snprintf()`. Størrelsebegrensningen i `snprintf()` beskytter output-bufferet, men gjør ikke en ukontrollert format string trygg. Bruk en fast format string, og sørg for at argumentene har riktig type. Denne feilen er relevant i lys av eksempelbesvarelsen til H2025, oppgave 23, hvor en command-line string brukes direkte som format.
-
----
+Bruk fast format string med riktig argumenttype. Ukontrollert formattekst kan tolke prosenttegn som specifiers og gi ugyldige accesses/UB. Dette gjelder også `fprintf()` og `snprintf()`; kapasitet alene gjør ikke en ukontrollert format string trygg (se H2025 oppgave 23).
 
 ## Allocation Sizes and Integer Overflow {.semantic-numbered}
 
-Når vi allokerer dynamiske arrays, må byte-størrelsen beregnes riktig. Et uttrykk som `count * sizeof *data` kan overskride det største tallet `size_t` kan representere. Unsigned arithmetic wraparound er definert i C, men resultatet kan være mye mindre enn størrelsen vi ønsket. En senere loop kan da skrive utenfor allocationen.
-
-Vi kan unngå dette ved å sjekke `count > SIZE_MAX / sizeof *data` før multiplikasjonen. `SIZE_MAX` finnes i `<stdint.h>`. `calloc(count, sizeof *data)` unngår å beregne produktet selv; på Linux håndterer libc også overflow i denne multiplikasjonen. Vi må fortsatt sjekke allokeringsresultatet og sette fornuftige grenser for input.
+`count * sizeof *data` kan wrappe i `size_t` og gi for liten allocation. Sjekk `count > SIZE_MAX / sizeof *data` før multiplikasjon (`<stdint.h>`). `calloc(count, sizeof *data)` unngår manuelt produkt; på Linux håndteres også produkt-overflow. Sjekk alltid allocation failure og rimelige inputgrenser.
 
 ### Checked Dynamic Allocation
 
-Lagre som `checked_array.c`. Programmet tar imot en positiv størrelse fra command line og begrenser ressursbruk til maksimalt 1 000 000 integers. Før konvertering sjekkes det at argumentet bare består av desimale sifre, slik at negative tall ikke godtas av den unsigned konverteringen.
+`checked_array.c`: positiv størrelse, maksimum 1 000 000 integers. `strtoumax()` (`<inttypes.h>`) gir `uintmax_t`; sjekk input og størrelse før cast til `size_t`.
 
 ```c
 #include <errno.h>
@@ -296,15 +241,9 @@ gcc -std=c11 -Wall -Wextra -pedantic checked_array.c -o checked_array
 Elements: 5, last: 7
 ```
 
-`uintmax_t` er en unsigned integer type som kan representere verdier fra de andre unsigned integer-typene. `strtoumax()` er et standard C-interface som ligner `strtol()`, men gir en unsigned verdi. Her kontrolleres størrelsen før cast til `size_t` og før multiplikasjon. `sizeof *data` evaluerer ikke pointeren i dette tilfellet, fordi `int` har en fast størrelse.
-
-Eksempelet er supplerende C-kunnskap: på eksamen er det normalt viktigere å kunne forklare riktig allocation size, sjekke returverdien fra `malloc()` og bruke `free()` enn å huske alle detaljene i denne inputvalideringen.
-
----
+`sizeof *data` evaluerer ikke pointeren her (fast `int`-størrelse). Det viktigste er riktig størrelse, overflow-check, `NULL`-check og `free()`.
 
 ## Object Lifetime and Ownership {.semantic-numbered}
-
-En memory address kan fortsatt finnes som en bitverdi etter at objektet på adressen har sluttet å eksistere. Det gir ikke pointeren gyldighet. `free()` avslutter lifetime til det allokerte objektet, og lokale automatic objects slutter å eksistere når execution forlater den aktuelle blocken.
 
 ### Dangling Pointers and Use-After-Free
 
@@ -317,17 +256,13 @@ if (p != NULL) {
 }
 ```
 
-Det er lov å sette pointervariabelen til `NULL` etter `free()`, men det er ikke lov å dereference det frigjorte objektet. Har programmet andre pointers til den samme allocationen, blir disse også ugyldige når objektet frigjøres. Å nullstille `p` oppdaterer ikke disse aliasene.
-
-En tilsvarende feil oppstår hvis en funksjon forsøker å returnere adressen til en lokal automatic variable. Objektet finnes ikke lenger når caller bruker returverdien. Returner heller verdien, skriv resultatet til et gyldig caller-eid objekt, eller returner en allocation som caller overtar ansvaret for å frigjøre.
+`free()` avslutter objektets lifetime. Nullstilling av `p` oppdaterer ikke aliases. `free(NULL)` er tillatt, men double free eller free av en interior pointer er ugyldig. Returner ikke adressen til en lokal automatic variable; returner en verdi, et caller-eid resultat eller en heap-allocation.
 
 ### Ownership and realloc()
 
-`Ownership` er en programmeringsregel om hvem som er ansvarlig for lifetime og frigjøring av en resource. C har ikke en automatisk ownership checker. Hvis en funksjon bare låner en pointer, skal den normalt ikke frigjøre objektet. Hvis den overtar ownership, må det være tydelig hvem som skal kalle `free()`.
+Ownership er ansvaret for å frigjøre en resource. En lånt pointer skal normalt ikke frigjøres av mottakeren. Ved `realloc(p, ny_størrelse)` med positiv størrelse: bruk en midlertidig pointer, slik at `p` fortsatt kan frigjøres hvis kallet feiler. Ved suksess må gamle aliases ikke brukes, selv om adressen ser lik ut.
 
-Ved `realloc()` kan allocationen bli flyttet. Hvis vi overskriver den opprinnelige pointeren med en feilretur, mister vi adressen til den gamle allocationen. Bruk derfor en midlertidig pointer, og oppdater eierens pointer først når operasjonen lykkes. Ved vellykket `realloc()` må gamle aliases til den opprinnelige allocationen ikke brukes, selv om den nye adressen ser lik ut.
-
-Lagre som `resize_buffer.c`. Her vet vi at de to størrelsene er små og positive. Ingen andre deler av programmet beholder pointers til bufferet mellom allokering og resizing.
+`resize_buffer.c`:
 
 ```c
 #include <stdio.h>
@@ -368,35 +303,25 @@ gcc -std=c11 -Wall -Wextra -pedantic resize_buffer.c -o resize_buffer
 hello world
 ```
 
-`free(NULL)` er tillatt og gjør ingenting. Det betyr ikke at en pointer som allerede er frigjort kan sendes til `free()` igjen. Det er dessuten viktig å bare frigjøre en allocation gjennom pointeren som refererer til starten av den, ikke gjennom en pointer til et element inne i allocationen.
-
 ### Lifetime Across Threads
 
-I forrige kapittel brukte vi synchronization til å koordinere shared state. Memory safety krever i tillegg at objektene fortsatt eksisterer mens andre threads bruker dem. Hvis main sender adressen til et argumentobjekt til en worker, må main sørge for at objektet ikke går ut av scope eller blir frigjort mens worker bruker det.
-
-Et vanlig trygt mønster er at main oppretter et argumentobjekt, sender `&args` til `pthread_create()`, og kaller `pthread_join()` før objektet forsvinner. For heap-allokerte arguments kan main frigjøre dem etter join, eller overføre ownership til worker. De to threadene må ikke begge anta at de eier samme allocation.
-
-En mutex alene garanterer ikke lifetime. Dersom én thread frigjør en resource mens en annen senere forsøker å ta en lock i den frigjorte ressursen, er det allerede for sent. Alle accesses, også den som avslutter lifetime, må følge en korrekt protocol. `volatile` løser verken data races eller dangling pointers.
-
----
+Hold argumenter og resultatobjekter gyldige til workers er ferdige med dem. Main kan frigjøre heap-argumenter etter join, eller overføre ownership til worker. Mutexen alene sikrer ikke lifetime: en thread må ikke forsøke å låse et objekt som allerede er frigjort. `volatile` løser verken lifetime eller data races.
 
 ## Defense in Depth {.semantic-numbered}
 
-Security-øvingen skiller mellom tryggere library functions, stack canaries og ASLR. Disse virker på forskjellige nivåer. Den viktigste løsningen er å fjerne den ugyldige memory accessen i source code. Andre mekanismer reduserer sannsynligheten for eller konsekvensen av at en gjenværende bug kan utnyttes.
+| Mekanisme | Formål | Fikser selve bugen? |
+|---|---|---|
+| Bounds checking | Hindre ugyldig access | Ja, for kontrollert operasjon |
+| Stack canary | Kontrollverdi sjekkes før return; oppdager enkelte stack-overflows | Nei |
+| ASLR / PIE | Gjør plassering av code/data mindre forutsigbar | Nei |
+| NX / execute permissions | Hindrer execution fra ikke-eksekverbare pages | Nei |
+| Least privilege / sandboxing | Begrenser skadeomfang | Nei |
 
-### Stack Canaries
-
-En `stack canary` er en kontrollverdi som compileren kan plassere i beskyttede stack frames. Før en funksjon returnerer, kontrolleres normalt at verdien fortsatt er uendret. Dersom kontrollen oppdager corruption, avsluttes programmet i stedet for å fortsette med potensielt ødelagt execution state.
-
-GCC har blant annet `-fstack-protector-strong` og `-fstack-protector-all`. Førstnevnte beskytter et utvalg funksjoner med relevante lokale objekter, mens sistnevnte ber compileren beskytte alle funksjoner. En canary er ikke generell bounds checking: en overflow som ødelegger data uten å endre canaryen kan forbli uoppdaget, og mekanismen beskytter ikke alle heap-objekter.
+`-fstack-protector-strong` beskytter utvalgte functions, `-fstack-protector-all` alle. Canary er ikke generell bounds checking og dekker ikke alle heap-feil. ASLR randomiserer blant annet stack, heap og libraries; PIE muliggjør normalt randomisering av hovedprogrammets code. NX hindrer ikke selve overskrivingen. Rett koden først.
 
 ### ASLR and PIE
 
-`Address Space Layout Randomization (ASLR)` varierer plasseringen av memory regions i den virtuelle address space-en. Det gjør adresser mindre forutsigbare på tvers av programstarter. Stack, heap, libraries og andre mappings kan påvirkes. Randomisering av selve hovedprogrammets code location støttes normalt når programmet er bygget som `Position Independent Executable (PIE)`.
-
-ASLR er ikke en erstatning for memory protection, og endrer ikke C-reglene for gyldig array access. Det gjør heller ikke alle adresser hemmelige eller garantert forskjellige i hver kjøring.
-
-Lagre som `address_layout.c`. Dette programmet observerer adressen til egne objekter uten å lese eller skrive utenfor dem.
+`address_layout.c` observerer egne objektadresser, uten ugyldige accesses:
 
 ```c
 #include <stdio.h>
@@ -429,27 +354,9 @@ gcc -std=c11 -Wall -Wextra -pedantic -fPIE -pie address_layout.c -o address_layo
 cat /proc/sys/kernel/randomize_va_space
 ```
 
-På Linux vil output normalt vise forskjellige adresser på tvers av kjøringer. Ikke forvent bestemte adresseverdier. `/proc/sys/kernel/randomize_va_space` viser Linux-innstillingen: `0` betyr deaktivert randomisering, `1` randomiserer blant annet stack og mmap-områder, og `2` inkluderer også randomisering av heap via brk. Vi leser bare innstillingen; det er ikke nødvendig å endre den for å forstå mekanismen. Ikke logg slike adresser unødvendig i et produksjonsprogram.
-
-### Non-Executable Memory and Least Privilege
-
-Med execute permissions kan operativsystemet begrense hvilke pages CPU får hente instructions fra. Data-, heap- og stack-pages trenger normalt ikke execute permission, og code-pages skal normalt ikke være writable. Dette reduserer muligheten for å kjøre data som machine code. Det stopper ikke selve overskrivingen eller alle former for endret control flow.
-
-`Least privilege` betyr at et program ikke bør ha flere permissions enn det trenger. Hvis et program med en memory corruption-feil kjører med begrensede rettigheter, kan det redusere hvilke andre resources som berøres. Process isolation og eventuell sandboxing begrenser skadeomfang, men fikser ikke feilen i programmet.
-
-| Mechanism | Primært formål | Fjerner buffer overflow-feilen? |
-|---|---|---|
-| Korrekt bounds checking | Hindre ugyldig access | Ja, for den kontrollerte operasjonen |
-| Stack canary | Oppdage enkelte former for stack corruption | Nei |
-| ASLR / PIE | Gjøre memory layout mindre forutsigbar | Nei |
-| NX / execute permissions | Hindre instruction execution fra ikke-eksekverbare pages | Nei |
-| Least privilege / isolation | Begrense skadeomfang | Nei |
-
----
+Linux: `randomize_va_space` 0 = av, 1 = blant annet stack/mmap, 2 = også heap via brk. Output kan variere; ikke forvent bestemte adresser eller at alle endres hver gang. Det er ikke nødvendig å endre systeminnstillingen. Unngå unødvendig logging av adresser i produksjon.
 
 ## Finding Memory Errors During Development {.semantic-numbered}
-
-Compiler warnings og code review kan finne en del feil før programmet kjøres. Bruk gjerne følgende i et lokalt utviklingsmiljø:
 
 ```bash
 gcc -std=c11 -Wall -Wextra -Wpedantic -Wformat=2 \
@@ -458,43 +365,17 @@ gcc -std=c11 -Wall -Wextra -Wpedantic -Wformat=2 \
 ./safe_label_debug Alice
 ```
 
-`AddressSanitizer` (ASan) instrumenterer memory accesses slik at mange out-of-bounds- og use-after-free-feil kan oppdages under kjøring. `UndefinedBehaviorSanitizer` (UBSan) kontrollerer flere typer UB, for eksempel enkelte ugyldige arithmetic operations. Disse verktøyene er GCC/Clang-funksjonalitet, ikke del av standard C. De er ikke fullstendige korrekthetsbevis, og tester må faktisk nå den feilaktige koden for å oppdage mange av feilene.
-
-`ThreadSanitizer` (TSan) er et annet verktøy som kan finne data races. Det bygges normalt separat fra ASan, med `-fsanitize=thread` og `-pthread` for thread-programmer. Ingen sanitizer erstatter riktig locking protocol eller ownership. Tilgjengeligheten kan variere med compiler, architecture og testmiljø.
-
-For et ferdig program kan compilerbaserte beskyttelser aktiveres uten at koden bevisst gjøres usikker:
+ASan finner mange bounds- og use-after-free-feil; UBSan finner flere typer undefined behavior. TSan finner data races, bygges separat med `-fsanitize=thread -pthread`. Verktøyene er ikke fullstendige korrekthetsbevis; testene må nå den feilaktige koden.
 
 ```bash
 gcc -std=c11 -Wall -Wextra -Wpedantic -Wformat=2 -O2 \
     -fstack-protector-strong -fPIE -pie safe_line.c -o safe_line
 ```
 
-Kjør testene både med og uten sanitizer, og inkluder tom input, maksimal gyldig lengde, for lang input og feil i resource allocation der det er praktisk mulig. Et program som består disse testene, kan fortsatt inneholde feil andre steder.
-
----
+Test tom input, maksimal gyldig lengde, for lang input og allocation failure der mulig. Compilerbaserte defenses supplerer, men erstatter ikke, korrekt kode.
 
 ## Exam Relevance {.semantic-numbered}
 
 ::: {.callout-important .semantic-exam title="Viktig til eksamen"}
-Studieguiden krever at vi kan resonnere rundt security implications of C, spesielt stack layout, stack buffer overflow og farlige funksjoner som `gets()`. Security-øvingen viser hvordan en overflow kan påvirke data i samme process, og hvordan forskjellige defenses virker.
+H2023 oppgave 21 tester stack/heap overflow og mitigation. H2024 oppgave 7 og 19 tester ASLR og code permissions; H2025 oppgave 19 tester `gets()`. Øv på bounded input, korrekt format string, allokering og lifetime, og forklar hvorfor en overflow ikke nødvendigvis gir SIGSEGV.
 :::
-
-| Exam | Task | Kompetanse |
-|---|---|---|
-| H2023 | 21 (9 points) | Forklare konsekvenser av stack- og heap-overflow og beskrive et mitigation |
-| H2024 | 7 (2 points) | Forklare formålet med ASLR |
-| H2024 | 19 (2 points) | Forstå write permissions for code segment |
-| H2025 | 19 (2 points) | Gjenkjenne `gets()` som usikker funksjon |
-| H2025 | 23 (10 points) | Argumenter og output; trygg bruk av format strings er en pedagogisk presisering av fasiten |
-
-Du bør kunne skrive en liten C-snutt som leser bounded input, sjekker en allocation, bruker en fast format string og frigjør memory korrekt. Du bør også kunne forklare hvordan memory corruption kan påvirke data og control flow, hvorfor en overflow ikke nødvendigvis utløser en segmentation fault, og hva canaries, ASLR og execute permissions faktisk beskytter mot.
-
-Detaljene om `strtoumax()`, sanitizers, PIE-flags og robust behandling av for lange linjer er supplerende C-kunnskap. De er inkludert for at egne programmer skal være korrekte, ikke fordi tidligere eksamener dokumenterer et krav om å kunne alle disse funksjonene og flaggene utenat. Eksakt compiler-spesifikk stack layout og praktisk utnyttelse av memory corruption er ikke nødvendig for demonstrasjonene her.
-
-## Sources
-
-- `C Programming Exam Study Guide.rtf` — krav til C og security.
-- `security-exercises.pdf`, §§1–3 — stack layout, buffer overflow, unsafe functions og defenses. `buffo.c` er ikke vedlagt separat; eksemplene her er selvstendige, trygge demonstrasjoner basert på beskrivelsen i øvingen. Oppgitte konkrete stack-layout-observasjoner behandles ikke som universelle C-regler. Øvingens formulering om størrelsesargumentet til `fgets()` er presisert.
-- `pensum-idatt2202-clean.txt`: `02-kernel-abstraction/03-dual-mode-operation.qmd` (memory protection og ASLR), `02-kernel-abstraction/02-process.qmd` (address space), `05-address-translation/08-address-translation-practical.qmd` (varierende adresser mellom kjøringer).
-- `exam-h2023-solutions.pdf.pdf`, oppgave 21; `idatt2202-exam-h2024-solutions.pdf.pdf`, oppgave 7 og 19; `idatt2202-exam-h2025-suggested-solution.pdf`, oppgave 19 og 23.
-- Supplerende standard C-, POSIX- og GCC-kunnskap: object lifetime, allocation overflow, format strings, bounded input og debugging-verktøy. Kodeeksemplene er egenproduserte.

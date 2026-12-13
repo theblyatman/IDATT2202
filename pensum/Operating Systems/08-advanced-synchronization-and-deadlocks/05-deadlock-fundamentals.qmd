@@ -5,7 +5,7 @@ toc-depth: 3
 
 ## Deadlock and Shared Resources {.semantic-numbered}
 
-I de forrige delene jobbet vi med å gjøre synchronization mer effektiv på flere CPU cores. Nå ser vi på et annet problem: **Hva skjer hvis flere threads venter på hverandre, slik at ingen av dem kommer videre?** Selv om hver lock brukes korrekt hver for seg, kan kombinasjonen av flere locks føre til at programmet stopper opp.
+Korrekt bruk av hver enkelt lock er ikke nok til å sikre liveness når flere locks kombineres.
 
 ::: {.callout-note .semantic-definition title="Definisjon"}
 [Deadlock]{.term} — En situasjon der **en gruppe threads venter på hverandre i en sirkel**. Hver thread trenger at en annen thread i sirkelen gjør noe før den selv kan fortsette, men ingen av dem kan utføre handlingen som de andre venter på.
@@ -13,20 +13,18 @@ I de forrige delene jobbet vi med å gjøre synchronization mer effektiv på fle
 
 ### Resources and Waiting
 
-`Resource` — Noe en thread trenger for å utføre arbeidet sitt. Det kan være en **mutex**, en ledig plass i en bounded buffer, memory eller andre begrensede ressurser. En thread kan bli nødt til å vente hvis ressursen ikke er tilgjengelig.
-
-Vi skiller mellom to typer ressurser:
+En **resource** er noe en thread trenger, for eksempel en mutex, memory eller ledig bufferplass.
 
 | Type | Hva betyr det? | Eksempel |
 |---|---|---|
 | **Preemptable** | Operativsystemet kan ta ressursen tilbake og gi den til noen andre uten å ødelegge arbeidet. | CPU-tid kan tas fra en thread ved et context switch. |
 | **Non-preemptable** | Ressursen kan ikke trygt tas fra eieren midt i bruken. | En mutex må normalt frigjøres av threaden som holder den. |
 
-At scheduler kan **preempte en thread fra CPU-en**, betyr ikke at den samtidig kan ta fra threaden alle locks den holder. Threaden kan bli stoppet midlertidig og senere fortsette med de samme lockene. Det er en viktig grunn til at deadlocks kan oppstå selv på systemer der scheduler hele tiden bytter mellom threads.
+Scheduler kan preempte CPU-tid uten å ta fra threaden mutexene den holder. En thread kan derfor stoppes og senere fortsette med de samme lockene.
 
 ### Two Locks: A Circular Wait
 
-Tenk at Thread A og Thread B trenger tilgang til de samme to ressursene, beskyttet av `lock1` og `lock2`. A prøver å ta `lock1` først, mens B prøver å ta `lock2` først.
+A og B trenger begge `lock1` og `lock2`, men tar dem i motsatt rekkefølge. Dette er to worker-funksjoner, ikke et komplett program:
 
 ```c
 #include <pthread.h>
@@ -57,8 +55,6 @@ void *threadB(void *arg) {
 }
 ```
 
-Dette er to worker-funksjoner, ikke et komplett program med `main()`. Begge skal etter planen frigjøre lockene, men de må først **få tak i begge**. Et bestemt execution order kan derfor føre til deadlock:
-
 ```text
 Step    Thread A                       Thread B
 -------------------------------------------------------------
@@ -73,19 +69,11 @@ Step    Thread A                       Thread B
                     Neither can continue
 ```
 
-A kan ikke komme videre før B frigjør `lock2`, men B kan ikke komme videre før A frigjør `lock1`. Begge har blitt blokkert **før de når `unlock()`-kallene sine**. Scheduler kan kjøre andre threads, men den kan ikke løse denne sirkelen ved å gi A og B mer CPU-tid.
-
-Legg merke til at dette ikke er en vanlig **data race**. Lockene beskytter fortsatt critical sections mot samtidig tilgang. Feilen er at **rekkefølgen på ressursforespørslene gjør det mulig å blokkere hverandre permanent**.
-
----
+Begge blokkeres før de når `unlock()`. A trenger at B frigjør `lock2`, og B trenger at A frigjør `lock1`. Mer CPU-tid løser ikke denne sirkelen. Dette er et liveness-problem, ikke en data race: mutexene kan fortsatt beskytte shared state korrekt.
 
 ## Deadlock vs. Starvation {.semantic-numbered}
 
-Både deadlock og starvation er problemer med **liveness**: Vi vil ikke bare at shared state skal være korrekt (*safety*), men også at threads faktisk skal komme videre og fullføre arbeidet sitt.
-
-`Starvation` — En thread får ikke gjort fremskritt på ubestemt tid, selv om andre threads i programmet kan fortsette å arbeide. For eksempel kan en reader i en writer-preferred readers/writers lock vente svært lenge dersom det stadig kommer nye writers.
-
-Forskjellen er **hvorfor threaden ikke kommer videre**:
+Begge er liveness-problemer: korrekt shared state (safety) er ikke nok hvis threads aldri kommer videre.
 
 | Deadlock | Starvation |
 |---|---|
@@ -93,36 +81,19 @@ Forskjellen er **hvorfor threaden ikke kommer videre**:
 | Ingen i den blokkerte sirkelen kan utføre handlingen som løser ventingen. | Andre threads kan fortsette og fullføre arbeid. |
 | Eksempel: A venter på B sin lock, mens B venter på A sin lock. | Eksempel: En reader blir stadig forbigått av nye writers. |
 
-**Deadlock fører til starvation for threadene som sitter fast, men starvation betyr ikke nødvendigvis deadlock.** En thread som stadig taper konkurransen om en lock, kan sulte uten at det finnes noen circular wait.
+**Starvation** betyr at en thread ikke får gjort fremskritt på ubestemt tid, for eksempel fordi nye writers stadig går foran en reader. Deadlock fører til starvation for de fastlåste threadene, men starvation alene innebærer ikke deadlock.
 
 ### Why a Deadlock May Not Happen Every Time
 
-De to mutex-funksjonene ovenfor vil ikke nødvendigvis deadlocke hver gang. Hvis A får kjørt ferdig hele critical section før B tar `lock2`, kan begge fullføre normalt. Feilen oppstår bare når execution order gjør at **begge får sin første lock før noen får sin andre**.
-
-```text
-Execution 1:                  Execution 2:
-A acquires lock1              A acquires lock1
-A acquires lock2              B acquires lock2
-A releases both               A waits for lock2
-B acquires both               B waits for lock1
-B releases both               DEADLOCK
-
-No deadlock                   Deadlock
-```
-
-Resultatet avhenger blant annet av scheduler, antall CPU cores og tidspunktet threadene forsøker å ta lockene. Et program kan derfor fungere i mange kjøringer før en uheldig interleaving utløser deadlock. **At vi ikke klarer å gjenskape feilen ved testing, betyr ikke at programmet er deadlock-free.**
-
----
+Hvis A får begge lockene og frigjør dem før B tar sin første, kan begge fullføre. Deadlock blir mulig når begge får sin første lock før noen får den andre. Scheduler, antall cores og timing påvirker hvilken interleaving som oppstår. Mange vellykkede testkjøringer er derfor ikke et bevis på at programmet er deadlock-free.
 
 ## Deadlocks Beyond Mutex Locks {.semantic-numbered}
 
-Deadlock handler ikke bare om to mutexes. Det samme problemet kan oppstå når threads kombinerer **locks, condition variables og blocking queues**. Felles for eksemplene er at én thread holder eller opptar en ressurs mens den venter på at en annen thread skal frigjøre noe.
+Threads kan også vente på signals, ledig bufferplass eller andre ressurser. Korrekte enkeltoperasjoner på shared objects garanterer ikke at kombinasjonen av dem er deadlock-free.
 
 ### Nested Waiting with Condition Variables
 
-En `condition variable` lar en thread vente på at shared state skal endres. Når en thread kaller `pthread_cond_wait(&cv, &lock2)`, frigjøres **`lock2` atomisk med at threaden begynner å vente**. Men funksjonen frigjør **ikke andre locks som threaden holder**.
-
-Se for deg dette forenklede hendelsesforløpet:
+`pthread_cond_wait(&cv, &lock2)` frigjør `lock2` atomisk med at threaden begynner å vente. Den frigjør **ikke andre locks**.
 
 ```text
 Thread A                           Thread B
@@ -138,13 +109,11 @@ Thread A                           Thread B
     └── waits for signal              └── cannot reach signal
 ```
 
-A venter på at B skal endre en betingelse og signalisere `cv`. B trenger imidlertid `lock1` før den kan gjøre dette. A holder fortsatt `lock1` og frigjør den ikke før `wait()` returnerer. Dermed kan ingen av dem komme videre.
-
-**Poenget er ikke at `pthread_cond_wait()` er feil.** Den frigjør akkurat mutexen som sendes inn, slik den skal. Deadlocken kommer av at A også holder **en annen lock** som den signalerende threaden trenger. Dette kalles **nested waiting**, og kan skje når ett shared object kaller funksjoner i et annet objekt mens det fortsatt holder sin egen lock.
+A venter på at B endrer en predicate og signaliserer `cv`, men B trenger `lock1`, som A fortsatt holder. A kan ikke frigjøre den før `wait()` returnerer. Dette kalles **nested waiting** og kan oppstå når en metode i ett shared object kaller en blokkerende metode i et annet mens den holder sin egen lock.
 
 ### Bidirectional Bounded Buffers
 
-Vi kan også få deadlock uten en klassisk syklus mellom to mutexes. Anta at Thread A sender data til `buffer1` og deretter henter data fra `buffer2`, mens Thread B gjør det motsatte.
+Anta at A sender til `buffer1` og mottar fra `buffer2`, mens B gjør det motsatte. Begge buffere har kapasitet 2 og inneholder allerede 1 item.
 
 ```text
 Thread A                          Thread B
@@ -156,25 +125,13 @@ Thread A                          Thread B
     └── buffer2.get()                 └── buffer1.get()
 ```
 
-Anta at **begge buffere har kapasitet 2 og allerede inneholder 1 item**. Den første `put()` fra hver thread fyller dens buffer. Den neste `put()` må vente fordi bufferen er full. Begge threads stopper dermed **før de kommer til `get()`-operasjonene** som kunne ha frigjort plass i den andre bufferen.
-
-```text
-buffer1: [FULL]  ← A waits to put more
-buffer2: [FULL]  ← B waits to put more
-
-A needs B to consume from buffer1.
-B needs A to consume from buffer2.
-
-Neither reaches get() → DEADLOCK
-```
-
-Her er **ledig bufferplass ressursen** threadene venter på. Hvis det bare er A og B som kan konsumere fra disse bufferne, har vi den samme sirkelen av venting som med to locks. At `put()` og `get()` hver for seg er thread-safe, er ikke nok til å sikre at hele programmet kommer videre.
+Første `put()` fra hver thread fyller dens buffer. Andre `put()` blokkerer begge før de når `get()`. A trenger at B konsumerer fra `buffer1`; B trenger at A konsumerer fra `buffer2`. Dersom ingen andre kan konsumere, er dette deadlock. Ressursen er her **ledig bufferplass**, ikke nødvendigvis en mutex.
 
 ### Dining Philosophers
 
-`Dining Philosophers` (kalt *Dining Lawyers* i forelesningen) er et klassisk eksempel på deadlock med flere threads og begrensede ressurser. Fem personer sitter rundt et bord med fem spisepinner. Hver trenger **to spisepinner** for å spise, og hver spisepinne kan bare brukes av én person om gangen.
+**Dining Philosophers** (*Dining Lawyers* i forelesningen): Fem personer sitter rundt et bord med fem spisepinner. Hver trenger begge tilstøtende pinner for å spise, og en pinne kan bare holdes av én person om gangen.
 
-Hvis alle først tar spisepinnen på høyre side og deretter prøver å ta den på venstre, kan alle ende opp med **én spisepinne hver**. Ingen får den andre spisepinnen, og ingen legger ned den første fordi de venter på å få spise ferdig.
+Hvis alle tar den høyre først, kan alle holde én pinne og vente på den neste:
 
 ```text
 P1 holds C1 → waits for C2
@@ -186,13 +143,11 @@ P5 holds C5 → waits for C1
           Circular waiting → DEADLOCK
 ```
 
-Dette illustrerer at **hver persons handling kan være fornuftig isolert sett**, men likevel føre til et problem når alle følger samme strategi samtidig. Eksempelet er samme type problem som de to mutexene, bare med flere threads og ressurser.
-
----
+Ingen frigjør sin pinne fordi alle venter på å få spise ferdig.
 
 ## Four Necessary Conditions for Deadlock {.semantic-numbered}
 
-For at deadlock skal være mulig, må **fire nødvendige betingelser** være til stede. Vi kan bruke dem til å undersøke hvorfor et program kan deadlocke og senere til å designe løsninger som hindrer det.
+Alle fire betingelsene må være til stede for denne typen ressurs-deadlock:
 
 | Condition | Hva betyr det? |
 |---|---|
@@ -201,32 +156,19 @@ For at deadlock skal være mulig, må **fire nødvendige betingelser** være til
 | **3. Wait while holding** | En thread holder én ressurs mens den venter på en annen. Kalles også *hold and wait* eller *multiple independent requests*. |
 | **4. Circular waiting** | Threads venter i en sirkel, slik at hver trenger en ressurs som holdes av noen andre i sirkelen. |
 
+Bounded resources uttrykker her begrenset, eksklusiv ressursbruk (mutual exclusion).
+
 ### Applying the Conditions to Dining Philosophers
 
-Vi kan kontrollere alle fire betingelsene i eksempelet med spisepinnene:
-
-1. **Bounded resources:** Det finnes bare fem spisepinner, og hver kan brukes av én person om gangen.
-2. **No preemption:** Ingen får tatt en spisepinne fra en annen som holder den.
-3. **Wait while holding:** Hver person holder sin første spisepinne mens vedkommende venter på den andre.
-4. **Circular waiting:** P1 venter på P2, P2 venter på P3, og slik fortsetter det til P5 venter på P1.
-
-Det er kombinasjonen av disse betingelsene som gjør deadlock mulig. **Hvis vi kan sørge for at minst én av betingelsene aldri oppstår, kan vi forhindre denne typen deadlock.** Hvordan vi gjør det, kommer i `06-deadlock-prevention.qmd`.
+Fem eksklusivt holdte spisepinner gir bounded resources. Ingen kan ta en pinne fra en annen (no preemption). Alle holder én mens de venter på den andre (hold and wait). P1 venter på P2, videre til P5 som venter på P1 (circular waiting). Hvis én av betingelsene elimineres, kan denne deadlocken ikke oppstå.
 
 ### Necessary Does Not Always Mean Sufficient
 
-Det er viktig å skille mellom **at et system kan havne i deadlock**, og **at systemet allerede er deadlocked**. At alle fire betingelsene kan oppfylles, betyr ikke at deadlock vil oppstå på hver kjøring.
-
-Det finnes også situasjoner der vi kan finne en sirkel av ventende threads, men der en annen thread utenfor sirkelen kan frigjøre en ekstra instans av ressursen. Da kan en av de ventende fortsette, og sirkelen kan brytes.
-
-Tenk for eksempel på Dining Philosophers når spisepinnene ligger i en felles samling, i stedet for at hver spisepinne er knyttet til en bestemt plass. En gruppe personer kan holde én spisepinne hver og vente på en til, mens en annen person allerede har **to spisepinner og kan spise ferdig**. Når denne personen legger fra seg spisepinnene, kan de ventende få det de trenger. Systemet trenger derfor ikke være deadlocked selv om deler av ventingen ser sirkulær ut.
-
-**De fire betingelsene er nødvendige, men ikke alltid tilstrekkelige for å konkludere med deadlock.** Vi må også undersøke hvilke konkrete ressurser som kan frigjøres, og hvem som kan frigjøre dem.
-
----
+At alle fire betingelsene kan oppstå i et program, betyr ikke at programmet allerede er deadlocked. Med flere instanser av en ressurstype kan en cycle finnes selv om en thread utenfor sirkelen kan frigjøre en ekstra instans. For eksempel kan en philosopher med to pinner fra en felles samling spise ferdig og gi dem til ventende personer. Vurder derfor både de konkrete requests og hvilke ressurser som kan frigjøres.
 
 ## Resource Allocation Graphs {.semantic-numbered}
 
-En **resource allocation graph** gjør det lettere å se hvem som eier ressurser og hvem som venter. Vi tegner threads og ressurser som forskjellige noder, og bruker piler til å vise forholdet mellom dem.
+En **resource allocation graph** viser threads, ressurser og avhengigheter. `Thread → Resource` betyr request/venting, mens `Resource → Thread` betyr allocation/eierskap.
 
 ```text
 (Thread A) ─────► [lock2]    A waits for lock2
@@ -236,16 +178,8 @@ En **resource allocation graph** gjør det lettere å se hvem som eier ressurser
 [lock1]   ─────► (Thread A) A owns lock1
 ```
 
-Når vi følger pilene, får vi en sirkel:
-
 ```text
 Thread A → lock2 → Thread B → lock1 → Thread A
 ```
 
-Denne sirkelen forklarer **hvorfor ingen kan fortsette**: Alle venter på en ressurs som noen andre i sirkelen holder. Når hver ressurs har **bare én instans** og ressursene ikke kan preemptes, er en slik syklus et tegn på deadlock.
-
-Hvis en ressurstype derimot har **flere instanser**, må vi være mer forsiktige. En syklus alene trenger ikke bety deadlock, fordi en annen thread kan frigjøre en instans og gjøre det mulig for en ventende thread å fortsette.
-
-Hovedideen er derfor å undersøke **hvem som holder hva, hva hver thread venter på, og om noen faktisk kan frigjøre ressursen som trengs**. Den samme måten å tenke på bruker vi videre når vi ser på deadlock prevention, avoidance og detection.
-
----
+Med én instans per ressurs, ikke-preemptable ressurser og blokkerende requests, betyr en cycle deadlock. Med flere instanser må vi også undersøke om andre threads kan frigjøre ressurser og bryte sirkelen.

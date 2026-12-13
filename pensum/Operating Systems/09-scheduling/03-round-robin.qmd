@@ -1,4 +1,3 @@
-
 ---
 title: "Round Robin Scheduling"
 toc-depth: 3
@@ -10,11 +9,11 @@ toc-depth: 3
 `Round Robin (RR)` — En **preemptive scheduling policy** der hver READY thread får bruke CPU-en i en begrenset periode, kalt et `time quantum` eller en `time slice`. Hvis threaden fortsatt kan kjøre når tiden er brukt opp, flytter scheduler den bakerst i ready queue og lar neste thread få CPU-en.
 :::
 
-FIFO lar vanligvis én CPU-bound job kjøre helt ferdig før neste får begynne. Round Robin gjør noe annet: **CPU-tiden fordeles i flere korte omganger**, slik at også jobs som står langt bak i køen får startet før de første jobbene er fullført. Det er særlig nyttig når vi ønsker rask respons fra flere tasks som kjører samtidig.
+I motsetning til FIFO lar RR ventende jobs få CPU-tid før tidligere jobs er ferdige. Dette forbedrer ofte first response.
 
 ### Time Slices and the Ready Queue
 
-Anta at tre jobs er READY ved `t = 0`. A trenger 5 ticks, B trenger 3 ticks og C trenger 1 tick. Vi bruker `quantum = 2` og ser bort fra context-switch overhead.
+A, B og C er READY ved `t = 0`, med runtimes 5, 3 og 1. Quantum er 2 ticks, uten context-switch overhead.
 
 ```text
 Time:    0     2     4   5     7   8   9
@@ -26,8 +25,6 @@ Job A: 5 ticks    Job B: 3 ticks    Job C: 1 tick
 Quantum: 2 ticks
 ```
 
-Scheduler gjennomfører dette i følgende rekkefølge:
-
 | Time | Running job | Hva skjer? | Ready queue etterpå |
 |---|---|---|---|
 | 0–2 | A | Quantum utløper; A har 3 ticks igjen | B, C, A |
@@ -37,43 +34,23 @@ Scheduler gjennomfører dette i følgende rekkefølge:
 | 7–8 | B | B er ferdig | A |
 | 8–9 | A | A er ferdig | Tom |
 
-Legg merke til at **C ikke trenger å bruke hele quantumet**. Når C er ferdig etter én tick, frigjøres CPU-en med en gang. Tilsvarende ville en thread som blokkerer på I/O før quantumet er brukt opp, gått til `WAITING` i stedet for å bli lagt direkte bakerst i ready queue.
+En job som fullfører før quantumet utløper, frigjør CPU-en med en gang. En job som blokkerer på I/O, går til WAITING i stedet for bakerst i READY.
 
 ### What Happens When a Quantum Expires?
 
-Når en RUNNING thread har brukt sin tildelte CPU-tid, kan et `timer interrupt` føre kontrollen over til kernel. Scheduler undersøker om andre threads er READY. Hvis den velger å bytte thread, lagrer kernel CPU-state til den nåværende threaden, setter den tilbake til `READY` og gjennomfører et `context switch` til den neste.
+Når quantumet utløper, kan et timer interrupt gi kernel kontroll. Ved et faktisk bytte:
 
-```text
-Thread A: RUNNING
-        │
-        ▼
- Time quantum expires
-        │
-        ▼
- Timer interrupt → Kernel
-        │
-        ├── Save A's CPU state
-        ├── Move A to end of READY queue
-        ├── Select Thread B
-        └── Restore B's CPU state
-                       │
-                       ▼
-                Thread B: RUNNING
-```
+1. Kernel lagrer CPU-state for A og legger A bakerst i ready queue.
+2. Scheduler velger neste READY thread B.
+3. Kernel gjenoppretter B sin CPU-state og lar B kjøre.
 
-Dette er et forenklet eksempel der det faktisk finnes en annen READY thread. **Et timer interrupt betyr ikke nødvendigvis at kernel må bytte thread.** Hvis A er den eneste som kan kjøre, kan scheduler la A fortsette.
-
----
+Hvis A er eneste runnable thread, kan A få fortsette uten et context switch.
 
 ## Choosing the Time Quantum {.semantic-numbered}
 
-`Time Quantum` — Den maksimale perioden en thread normalt får kjøre før scheduler kan preempte den for å gi CPU-en til en annen READY thread. Størrelsen på quantumet bestemmer hvor ofte Round Robin veksler mellom jobs.
+`Time quantum` er den maksimale CPU-tiden en thread normalt får kjøre i én omgang før den kan preemptes.
 
 ### Short vs. Long Time Quantum
-
-Et **kort quantum** gjør at mange jobs får kjøre tidlig. Dermed kan en interaktiv task reagere raskere, selv om en lang beregning allerede bruker CPU-en. Ulempen er at scheduler må bytte mellom threads oftere.
-
-Et **langt quantum** reduserer antall context switches. Til gjengjeld kan andre jobs vente lenge før de får sin første time slice. Hvis quantumet er like langt som eller lengre enn alle jobbene, oppfører Round Robin seg som FIFO: hver job rekker å fullføre før den må gi fra seg CPU-en.
 
 | Quantum | Fordel | Ulempe |
 |---|---|---|
@@ -81,42 +58,23 @@ Et **langt quantum** reduserer antall context switches. Til gjengjeld kan andre 
 | **Langt** | Mindre scheduling overhead | Andre jobs kan vente lenge på sin tur |
 | **Lengre enn alle jobs** | Oppfører seg som FIFO for denne workloaden | Ingen gevinst fra time slicing |
 
-Hvis quantumet ble så kort som én CPU-instruction, ville threads vekslet nesten hele tiden. I en modell der bytting er gratis, kan dette gjøre at korte jobs blir ferdige forholdsvis tidlig. På en virkelig CPU er byttingen ikke gratis, så et ekstremt kort quantum kan føre til at mye CPU-tid går til scheduler i stedet for nyttig arbeid.
+Hvis quantumet er minst like langt som alle CPU-only jobs, oppfører RR seg som FIFO for workloaden. Ved svært korte quanta kan overhead dominere, selv om first response blir god i en modell med gratis context switches.
 
 ### Context Switching and Cache Overhead
 
-Kostnaden ved et context switch er mer enn å lagre og gjenopprette CPU-registere. Når Thread B overtar etter Thread A, trenger B kanskje data som ikke lenger ligger i CPU-cache. CPU-en må da hente inn B sine data, og dette kan fortrenge cache lines som A ville brukt når den senere fortsetter.
+Context switches krever lagring og gjenoppretting av CPU-registere. Når B overtar CPU-en, kan arbeidsdataene til A dessuten fortrenges fra CPU-cache. Når A fortsetter, kan den måtte hente dataene på nytt. Korte quanta gir normalt flere interrupts, context switches og mindre cache reuse; kostnaden avhenger av hardware og workload.
 
-```text
-Thread A runs → A's data in CPU cache
-       │
-       ▼
-Context switch to Thread B
-       │
-       ▼
-B fetches its data into CPU cache
-       │
-       ▼
-A resumes later → may need to fetch data again
-```
-
-**Kortere quantum betyr vanligvis flere slike bytter.** Derfor må scheduler balansere ønsket om rask respons mot kostnaden ved interrupts, context switches og redusert cache reuse. Hvor mye overhead dette gir, avhenger av hardware og workload.
-
-`Simultaneous Multithreading (SMT)` er noe annet enn Round Robin: Der kan én fysisk CPU core holde flere hardware thread contexts og utnytte ledige execution resources mellom dem. Round Robin er derimot en **scheduling policy i operativsystemet** som bestemmer hvordan runnable software threads deler CPU-tid.
-
----
+**SMT (Simultaneous Multithreading)** er ikke RR: SMT lar én fysisk core ha flere hardware thread contexts og dele execution resources. RR fordeler CPU-tid mellom software threads.
 
 ## Worked Example: FIFO vs. Round Robin {.semantic-numbered}
 
-Vi bruker workloaden fra `CPU Scheduling Exercises`, Exercise 2. Tre jobs ankommer samtidig ved `t = 0`, og alle trenger 10 ticks CPU-tid. Vi antar én CPU, ingen I/O og **ingen context-switch overhead**, slik simulatoren gjør.
+Fra CPU Scheduling Exercises, Exercise 2: Tre jobs ankommer ved 0, én CPU, ingen I/O eller context-switch overhead.
 
 | Job | Arrival | Runtime |
 |---|---:|---:|
 | A | 0 | 10 |
 | B | 0 | 10 |
 | C | 0 | 10 |
-
-Vi bruker de samme begrepene som i `01-scheduling-fundamentals.qmd`:
 
 ```text
 First response = firstRun - arrival
@@ -126,7 +84,7 @@ Waiting        = turnaround - runtime
 
 ### FIFO and RR with Quantum 10
 
-Med FIFO kjører A ferdig først, deretter B og C. Round Robin med `q = 10` gir **akkurat samme rekkefølge**, fordi hver job rekker å fullføre innen én time slice.
+Hver job fullfører innen ett quantum. FIFO og RR med `q = 10` gir derfor samme schedule.
 
 ```text
 Time:     0         10        20        30
@@ -134,8 +92,6 @@ Time:     0         10        20        30
 CPU:      |    A     |    B    |    C    |
           |----------|---------|---------|
 ```
-
-A får første CPU-tid ved `t = 0` og fullfører ved `t = 10`. B starter ved `t = 10` og fullfører ved `t = 20`, mens C starter ved `t = 20` og fullfører ved `t = 30`.
 
 ```text
 Average first response = (0 + 10 + 20) / 3 = 10
@@ -145,7 +101,7 @@ Average waiting        = (0 + 10 + 20) / 3 = 10
 
 ### RR with Quantum 5
 
-Når vi reduserer quantumet til 5 ticks, rekker ingen job å bli ferdig på første runde. Scheduler lar derfor A, B og C kjøre 5 ticks hver, før de får sin andre og siste runde.
+Alle må ha to time slices. Første kjøring skjer ved 0, 5 og 10, mens completion er 20, 25 og 30.
 
 ```text
 Time:     0     5    10    15    20    25    30
@@ -153,8 +109,6 @@ Time:     0     5    10    15    20    25    30
 CPU:      |  A  |  B  |  C  |  A  |  B  |  C  |
           |-----|-----|-----|-----|-----|-----|
 ```
-
-Her starter alle tidligere, men A blir ferdig senere enn med FIFO. Vi får `firstRun = 0, 5, 10` og `completion = 20, 25, 30`.
 
 ```text
 Average first response = (0 + 5 + 10) / 3 = 5
@@ -164,7 +118,7 @@ Average waiting        = (10 + 15 + 20) / 3 = 15
 
 ### RR with Quantum 1
 
-Med `q = 1` kjører scheduler A, B og C én tick hver, før den begynner på neste runde. Dette gjentas til alle har brukt sine 10 ticks.
+A, B og C får én tick hver per runde. De starter ved 0, 1 og 2 og fullfører ved 28, 29 og 30.
 
 ```text
 Time:     0  1  2  3  4  5  6  ...  27 28 29 30
@@ -172,8 +126,6 @@ Time:     0  1  2  3  4  5  6  ...  27 28 29 30
 CPU:      | A| B| C| A| B| C| A| ...   | A| B| C|
           |--|--|--|--|--|--|--|       |--|--|--|
 ```
-
-A, B og C begynner ved henholdsvis `t = 0`, `t = 1` og `t = 2`. Men fordi jobbene deler CPU-en nesten helt frem til slutten, blir de ikke ferdige før `t = 28`, `29` og `30`.
 
 ```text
 Average first response = (0 + 1 + 2) / 3 = 1
@@ -190,9 +142,7 @@ Average waiting        = (18 + 19 + 20) / 3 = 19
 | RR, `q = 5` | 5 | 25 | 15 |
 | RR, `q = 10` | 10 | **20** | **10** |
 
-**Dette er den viktigste forskjellen:** Med kort quantum får alle jobs **starte tidligere**, men når jobbene har lik lengde, blir gjennomsnittlig fullføringstid dårligere. Round Robin gjør ikke selve CPU-arbeidet kortere. Med null overhead blir den siste jobben ferdig ved `t = 30` i alle fire tilfellene, men fordelingen av completion times er forskjellig.
-
-Vi kan kontrollere beregningene med simulatoren fra øvingsarket:
+Kortere quantum gir bedre first response, men dårligere gjennomsnittlig turnaround for disse like lange jobbene. Med null overhead er siste completion 30 i alle tilfeller.
 
 ```bash
 cd ostep-homework/cpu-sched
@@ -202,21 +152,17 @@ python3 scheduler.py -p RR -q 5 -l 10,10,10 -c
 python3 scheduler.py -p RR -q 10 -l 10,10,10 -c
 ```
 
-`-p` velger scheduling policy, `-q` bestemmer quantumet i ticks, `-l` oppgir runtimes og `-c` skriver ut resultatene. Simulatoren kaller tiden til første kjøring `response time`. Når vi sammenligner med forelesningens `response time` om fullføring av en task, må vi i stedet se på `turnaround time` i simulatoren.
-
----
+`-q` angir quantum, `-p` policy, `-l` runtimes og `-c` viser resultatene. Response time i simulatoren betyr first response.
 
 ## When Round Robin Works Well — and Poorly {.semantic-numbered}
 
 ### Different vs. Equal Job Lengths
 
-Når jobs har **svært forskjellig lengde**, kan Round Robin hjelpe de korte jobbene med å komme i gang uten å vente på at en lang jobb blir ferdig. Ved korte time slices kan den derfor ligne på SJF: korte jobs vil ofte fullføre før lange jobs, selv om scheduler ikke kjenner jobbenes runtimes.
-
-Når alle jobs derimot er **like lange**, vil Round Robin med korte quanta la dem gjøre litt arbeid hver og bli ferdige nesten samtidig. FIFO kunne i stedet fullført én og én mye tidligere. Dermed kan FIFO gi bedre average turnaround time for denne workloaden, selv om Round Robin gir lavere first response time.
+Med svært ulike runtimes og korte quanta kan RR tilnærme SJF: korte jobs får CPU-tid tidlig og fullfører ofte før lange jobs. Scheduler trenger ikke kjenne runtime på forhånd. Med like lange jobs lar RR dem derimot fullføre nesten samtidig, mens FIFO fullfører én og én tidligere.
 
 ### I/O-Bound and Compute-Bound Jobs
 
-Round Robin kan fungere dårlig når en `I/O-bound` job trenger svært kort CPU-tid mellom I/O-operasjoner, men må vente bak lange `compute-bound` time slices. Tenk at Thread I bruker CPU-en i 1 ms før den venter på I/O i 10 ms. Samtidig har vi to compute-bound threads, A og B, som hver kan bruke et helt quantum på 100 ms.
+Thread I trenger 1 ms CPU etterfulgt av 10 ms I/O. To compute-bound threads A og B bruker hele quantumet på 100 ms.
 
 ```text
 Quantum = 100 ms
@@ -228,16 +174,10 @@ Quantum = 100 ms
 201       I finally gets CPU again
 ```
 
-Thread I ble klar allerede ved `t = 11`, men fikk ikke CPU-en igjen før `t = 201`. Den ventet altså **190 ms i READY**, selv om den bare trengte svært lite CPU-tid for å fortsette. Dette kan gjøre interaktive programmer trege og redusere hvor effektivt I/O-enheter blir brukt.
-
-Det er derfor ikke nok å gi alle runnable threads like mye CPU-tid. Vi må også se på **når de trenger CPU-en**. Dette leder videre til `Max-Min Fairness` og `Multi-Level Feedback Queue`, som forsøker å håndtere ulike CPU-behov bedre.
+I er READY ved 11 ms, men får ikke CPU-en før 201 ms: 190 ms venting i READY. Den trenger lite CPU, men trenger den raskt etter hver I/O-operasjon. RR kan derfor gi treg interaktiv respons og dårlig I/O-utnyttelse i blandede workloads.
 
 ### Fairness and Predictability
 
-Round Robin gir kontinuerlig READY threads mulighet til å få CPU-tid etter tur. Med en endelig ready queue og samme quantum for alle unngår vi at én CPU-bound thread holder CPU-en permanent mens de andre står og venter. Dette gir en form for **fair CPU sharing**, men betyr ikke at alle brukere eller applications nødvendigvis opplever like god performance.
-
-En application kan for eksempel ha mange runnable threads og dermed få flere time slices enn en application med bare én thread. Noen tasks trenger dessuten ikke hele sin CPU-andel. Derfor må vi skille mellom **lik CPU-tid per thread**, **fairness mellom applications** og **rask respons for brukeren**.
-
-Round Robin kan også være nyttig når stabil fremdrift er viktigere enn at hver enkelt jobb blir raskt ferdig. Ved streaming kan flere samtidige videostrømmer få regelmessig service, slik at hver strøm fortsetter å levere data i et forutsigbart tempo.
+Med en endelig ready queue og samme quantum for alle får kontinuerlig READY threads CPU-tid etter tur. Det hindrer starvation i den enkle modellen, men er ikke nødvendigvis rettferdig per application: en application med flere threads kan få større CPU-andel. Regelmessig service kan likevel være nyttig, for eksempel for samtidige videostrømmer.
 
 ---

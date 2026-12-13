@@ -4,657 +4,135 @@ title: "Upcalls"
 
 ## Implementing Upcalls {.semantic-numbered}
 
-Så langt har communication mellom application og kernel hovedsakelig gått denne veien:
-
-```text
-Application -> System Call -> Kernel
-```
-
-Application ber altså kernel om å utføre en protected operation.
-
-Men noen ganger skjer en event som **kernel må informere application om**, uten at application først har gjort en system call.
-
-Da trenger vi communication andre veien:
-
-```text
-Kernel -> Upcall -> Application
-```
+System calls lar application be kernel om en tjeneste. Noen events må derimot varsles fra kernel til application uten at programmet selv kontinuerlig spør etter dem.
 
 ::: {.callout-note .semantic-definition title="Definisjon"}
-[Upcall]{.term} — En mechanism hvor kernel overfører control til en predefined user-level handler for å varsle processen om en event.
+[Upcall]{.term} — En mekanisme der kernel overfører control til en predefined user-level handler for å varsle en process om et event.
 :::
 
-Boka beskriver dette som en form for **virtualized interrupt eller exception på user level**.
-
-```text
-Hardware Interrupt / Exception
-→ delivers event to Kernel
-
-Upcall
-→ delivers event from Kernel to User Process
-```
-
-I UNIX implementeres upcalls hovedsakelig som `signals`.
-
----
+Upcalls kan ses som virtualized interrupts og exceptions på user level. UNIX signals er et konkret eksempel.
 
 ## Why Do Applications Need Upcalls? {.semantic-numbered}
 
-En application kan ofte hente informasjon fra kernel gjennom system calls.
-
-Men system calls fungerer best når application **selv vet når den trenger kernel**.
-
-Ved asynchronous events kan kernel måtte varsle application umiddelbart:
-
-```text
-Event Occurs
-     ↓
-Kernel detects event
-     ↓
-Application needs notification
-     ↓
-Upcall
-```
-
-Boka beskriver flere use cases:
-
----
-
 ### Preemptive User-Level Threads
 
-En application kan implementere flere user-level threads selv.
-
-En periodic timer-upcall kan da brukes til å gi application runtime mulighet til å bytte mellom threads:
-
-```text
-Timer Event
-    ↓
-Kernel
-    ↓
-Upcall
-    ↓
-User-Level Thread Runtime
-    ↓
-Switch Thread
-```
-
-Dette ligner på hvordan kernel selv bruker timer interrupts for å kontrollere CPU execution.
-
----
+Et user-level thread library kan bruke timer notifications til å få control tilbake og velge en annen user thread, i likhet med hvordan kernel bruker timer interrupts til scheduling.
 
 ### Asynchronous I/O Notification
 
-En normal blocking I/O operation kan se slik ut:
-
-```text
-Request I/O
-    ↓
-Wait
-    ↓
-I/O completes
-    ↓
-Continue
-```
-
-Med asynchronous I/O kan processen i stedet fortsette med annet arbeid:
-
-```text
-Start I/O
-    ↓
-Application continues working
-    ↓
-I/O completes
-    ↓
-Kernel sends Upcall
-```
-
-Application trenger dermed ikke hele tiden å spørre kernel om operationen er ferdig.
-
----
+Ved blocking I/O må thread-en vente til operasjonen er ferdig. Med asynchronous I/O kan application gjøre annet arbeid og få en notification når data er klare. Dermed slipper den kontinuerlig polling.
 
 ### Interprocess Communication
 
-En event fra en annen process kan noen ganger kreve immediate attention fra en annen process.
-
-Kernel kan da bruke en upcall for å informere processen:
-
-```text
-Process A
-    ↓
-Event
-    ↓
-Kernel
-    ↓
-Upcall
-    ↓
-Process B
-```
-
-Boka bruker blant annet debugger-events og logout notifications som eksempler.
-
----
+Kernel kan levere et signal når en annen process trenger å varsle en process, for eksempel en debugger event eller en logout notification. Senderen må ha nødvendige permissions.
 
 ### User-Level Exception Handling
 
-Processor exceptions går først til kernel:
-
-```text
-Application
-    ↓
-Processor Exception
-    ↓
-Kernel
-```
-
-Men application kan ha sin egen runtime eller exception handler som skal håndtere eventen.
-
-Kernel kan da sende eventen videre som en upcall:
-
-```text
-Processor Exception
-        ↓
-Kernel
-        ↓
-Upcall
-        ↓
-User-Level Exception Handler
-```
-
----
+En processor exception håndteres først av kernel. Hvis den skal rapporteres videre til application, kan kernel levere et signal slik at en user-level runtime eller handler kan reagere. Ikke alle exceptions er restartable.
 
 ### Resource Allocation Changes
 
-Applications kan også tilpasse seg hvor mye resources de får.
-
-Hvis kernel endrer application sin resource allocation kan den varsle processen gjennom en upcall.
-
-```text
-Resource Allocation Changes
-        ↓
-Kernel
-        ↓
-Upcall
-        ↓
-Application adapts
-```
-
----
-
+Et OS kan bruke upcalls til å informere application når dens resource allocation endres, slik at programmet kan tilpasse arbeidet sitt.
 
 ## UNIX Signals {.semantic-numbered}
 
-Boka bruker `UNIX Signals` som et konkret eksempel på upcalls.
-
-`Signal` — En asynchronous notification fra kernel til en process om at en bestemt event har oppstått.
-
-Konseptuelt:
-
-```text
-Event
-  ↓
-Kernel
-  ↓
-Signal
-  ↓
-User Process
-```
-
-UNIX signal mechanismen består av flere deler:
-
-```text
-UNIX Signals
-├── Signal Types
-├── Signal Handlers
-├── Signal Stack
-├── Signal Masking
-└── Saved Processor State
-```
-
----
+Et **signal** er en notification til en process/thread om et bestemt event. Mange signals oppstår asynkront, mens for eksempel en `SIGSEGV` fra en memory fault kan være synkron med instructionen som utløste den.
 
 ### Signal Types
 
-Kernel definerer et begrenset sett med `signal types`.
-
-Eksempler:
-
-```text
-SIGINT
-SIGTERM
-SIGSEGV
-```
-
-Signaltypen forteller processen **hvilken event som har oppstått**.
-
-Konseptuelt:
-
-```text
-Event
-  ↓
-Signal Type
-  ↓
-Process
-```
-
-Ulike signal types kan derfor behandles forskjellig.
-
----
+| Signal | Typisk årsak |
+|---|---|
+| `SIGINT` | Interrupt request, ofte Ctrl+C. |
+| `SIGTERM` | Request om å avslutte processen. |
+| `SIGSEGV` | Ulovlig memory access. |
 
 ### Signal Handlers
 
-En process kan definere en `Signal Handler`.
+[Signal Handler]{.term} — En user-level function som kan utføres når et bestemt signal leveres. En process kan installere en handler eller bruke default action for signaltypen. Enkelte signals, som `SIGKILL` og `SIGSTOP`, kan ikke fanges eller ignoreres.
 
-[Signal Handler]{.term} — En user-level function som kjøres når processen mottar en bestemt signal type.
-
-Konseptuelt:
-
-```text
-Signal
-   ↓
-Signal Type
-   ↓
-Signal Handler
-```
-
-Dette ligner på interrupt handling i kernel:
-
-```text
-Interrupt
-    ↓
-Interrupt Handler
-```
-
-mens signals fungerer på user level:
-
-```text
-Signal
-    ↓
-Signal Handler
-```
-
-Hver process kan definere sine egne handlers.
-
-Hvis processen ikke definerer en handler for en bestemt signal type, bruker kernel en predefined default action.
-
----
+Handleren kjører i user mode, ikke i kernel mode. Den har fortsatt begrensede rettigheter.
 
 ### Signal Stack
 
-Når kernel sender en upcall må signal handler kunne execute som vanlig user code.
-
-Den trenger derfor en stack.
-
-Boka beskriver to possibilities:
-
-```text
-Signal Handler
-
-├── Normal User Stack
-│
-└── Separate Signal Stack
-```
-
-En `Signal Stack` er en egen stack i user memory som kan brukes mens signal handler kjører.
-
-Konseptuelt:
-
-```text
-Normal Execution
-     ↓
-User Stack
-
-Signal arrives
-     ↓
-Signal Handler
-     ↓
-Signal Stack
-```
-
-Signal stack ligger fortsatt i **user memory**.
-
-Dette er altså ikke det samme som `Kernel Stack`.
-
-```text
-Kernel Stack
-→ protected kernel memory
-
-Signal Stack
-→ user memory
-```
-
----
+Signal handler trenger en user stack. Den kan bruke vanlig user stack eller en separat alternate signal stack. Sistnevnte kan være nyttig hvis den vanlige stacken ikke er egnet, for eksempel ved stack overflow. Signal stack er fortsatt user memory og må ikke forveksles med kernel interrupt stack.
 
 ### Signal Masking
 
-Et nytt signal kan oppstå mens en signal handler allerede kjører.
-
-Dette kan skape problemer dersom samme handler blir interrupted igjen og igjen.
-
-UNIX støtter derfor `Signal Masking`.
-
-`Signal Masking` — Midlertidig utsettelse av bestemte signals.
-
-```text
-Signal arrives
-    ↓
-Signal is masked
-    ↓
-defer delivery
-    ↓
-signal becomes unmasked
-    ↓
-deliver signal
-```
-
-Dette ligner på `Interrupt Masking` som vi tidligere så i kernel:
-
-```text
-Interrupt Masking
-→ defer hardware interrupts
-
-Signal Masking
-→ defer user-level signals
-```
-
-Et masked signal forsvinner altså ikke nødvendigvis.
-
-Delivery blir utsatt.
-
----
+Signal masking lar en thread utsette delivery av bestemte signals. Et masked signal kan bli pending og leveres senere når det unmaskes. Vanlige UNIX-signals kan coalesce (flere forekomster blir én pending notification); de er ikke nødvendigvis køet individuelt. Handleren kan også selv ha en midlertidig mask som hindrer uønsket nested handling.
 
 ### Saving Processor State
 
-Dette er den viktigste mekanismen bak upcalls.
-
-Anta at processen kjører:
-
-```text
-instruction 40
-instruction 41
-instruction 42
-instruction 43
-```
-
-En event oppstår etter instruction 41:
-
-```text
-instruction 40
-instruction 41
-      ↓
-    SIGNAL
-      ↓
-Signal Handler
-```
-
-Når signal handler senere er ferdig må original execution kunne fortsette:
-
-```text
-Signal Handler
-      ↓
-restore state
-      ↓
-instruction 42
-instruction 43
-```
-
-Kernel må derfor bevare processens `CPU State`.
-
-Boka trekker spesielt frem:
-
-```text
-Program Counter
-Stack Pointer
-General Registers
-```
-
-Konseptuelt:
-
-```text
-User Process CPU State
-        ↓
-      SAVE
-        ↓
-Signal Handler
-        ↓
-     RESTORE
-        ↓
-Original User Process
-```
-
-Dette bygger direkte på mekanismene vi allerede har sett ved `Safe Mode Transfer`.
-
----
+Kernel må bevare PC, SP, registers og processor status fra den opprinnelige execution. Ellers kunne handleren overskrevet intermediate values eller return point. Kernel etablerer en signal frame med nødvendig saved context og forbereder execution state for handleren.
 
 ## Delivering a Signal {.semantic-numbered}
 
-Vi kan nå se på hele mekanismen.
+1. Et event oppstår, for eksempel en annen process sender et signal eller en fault rapporteres.
+2. Kernel registrerer signalet og avgjør om det kan leveres, basert på signal mask og disposition.
+3. Før return til user mode bevarer kernel den opprinnelige user context og etablerer handlerens signal frame på valgt user stack.
+4. Kernel setter prepared PC til handlerens entry point, med riktige arguments og SP.
+5. Return-from-kernel starter handleren i user mode i stedet for å fortsette direkte i den avbrutte koden.
 
-Anta at application kjører normalt:
-
-```text
-USER MODE
-
-Application
-    ↓
-normal execution
-```
-
-Så oppstår en event.
-
-Kernel får først kontroll over CPU-en:
-
-```text
-Application
-    ↓
-Event
-    ↓
-Kernel
-```
-
-Kernel må nå forberede user process slik at neste User Mode execution starter i signal handler i stedet for der processen opprinnelig kjørte.
-
-Konseptuelt:
-
-```text
-Original User Execution
-        ↓
-Event
-        ↓
-Kernel
-        ↓
-Save Original CPU State
-        ↓
-Prepare Signal Stack
-        ↓
-Set saved PC
-→ Signal Handler
-        ↓
-Return to User Mode
-        ↓
-Signal Handler Executes
-```
-
-Det sentrale trikset er altså:
-
-```text
-Normally:
-
-return from kernel
-→ resume application
-
-
-With signal:
-
-return from kernel
-→ start signal handler
-```
-
-Kernel endrer den prepared user state slik at return-from-kernel mechanismen begynner execution i signal handler.
-
----
+Dette gjenbruker safe mode transfer-mekanismen fra tidligere i kapittelet.
 
 ## Returning from a Signal Handler {.semantic-numbered}
 
-Signal handler skal vanligvis bare kjøre midlertidig.
-
-Når den er ferdig må processen gå tilbake til den computation som ble interrupted.
-
-```text
-Original Program
-      ↓
-Signal
-      ↓
-Signal Handler
-      ↓
-Return
-      ↓
-Original Program
-```
-
-Kernel gjenoppretter den saved processor state:
-
-```text
-Saved Program Counter
-Saved Stack Pointer
-Saved Registers
-        ↓
-RESTORE
-        ↓
-Original Execution
-```
-
-Den komplette flyten blir:
-
-```text
-Application Running
-        ↓
-Event
-        ↓
-Kernel
-        ↓
-Save User State
-        ↓
-Prepare Signal Handler
-        ↓
-Return to User Mode
-        ↓
-Signal Handler
-        ↓
-Return through Kernel
-        ↓
-Restore Original User State
-        ↓
-Application Continues
-```
-
----
+Når handleren returnerer, brukes en kontrollert return path, for eksempel en signal trampoline som ber kernel gjenopprette original context (`sigreturn` på Linux). Kernel må validere state som returneres, slik at en user-controlled signal frame ikke kan gi kernel privileges. Execution kan deretter fortsette eller restartes der det er relevant.
 
 ## Interrupts vs. Upcalls {.semantic-numbered}
 
-Upcalls bygger på en idé vi allerede kjenner.
+| Kernel interrupt | User-level upcall / signal |
+|---|---|
+| Hardware event overfører control til kernel. | Kernel forbereder delivery til user code. |
+| Kernel handler | User signal handler |
+| Interrupt vector table | Signal disposition/configuration |
+| Protected kernel interrupt stack | User stack eller alternate signal stack |
+| Interrupt masking | Signal masking |
 
-```text
-Hardware Interrupt
-
-Hardware
-   ↓
-Kernel
-   ↓
-Kernel Handler
-```
-
-Et upcall gjør noe lignende på user level:
-
-```text
-Upcall / Signal
-
-Kernel
-   ↓
-User Process
-   ↓
-User Handler
-```
-
-Dermed kan vi tenke:
-
-```text
-Interrupt
-→ event delivery to kernel
-
-Upcall
-→ event delivery to user process
-```
-
-Boka beskriver derfor upcalls som en form for:
-
-> **virtualized interrupts and exceptions**
-
----
+Begge mekanismer må bevare execution state. Forskjellen er privilege level og hvem som kontrollerer delivery.
 
 ## Small C Example — UNIX Signal {.semantic-numbered}
 
-Et enkelt signal kan observeres i C:
+Lagre som `upcall.c`. Følgende variant bruker `write()` i handleren i stedet for `printf()`, siden `printf()` ikke er async-signal-safe:
 
 ```c
 #include <signal.h>
-#include <stdio.h>
 #include <unistd.h>
+#include <errno.h>
 
 void handler(int signal_number)
 {
-    printf("Received signal: %d\n", signal_number);
+    int saved_errno = errno;
+    (void)signal_number;
+    const char message[] = "Received SIGTERM\n";
+    write(STDOUT_FILENO, message, sizeof(message) - 1);
+    errno = saved_errno;
 }
 
 int main(void)
 {
     signal(SIGTERM, handler);
-
     while (1) {
         sleep(5);
     }
-
-    return 0;
 }
 ```
-
-Compile:
 
 ```bash
 gcc upcall.c -o upcall
 ```
 
-Start programmet:
-
 ```bash
 ./upcall
 ```
 
-Fra en annen terminal kan vi sende:
+Fra en annen terminal, finn PID og send signalet:
 
 ```bash
 kill -TERM <pid>
 ```
 
-Konseptuelt:
-
-```text
-kill
- ↓
-Kernel receives request
- ↓
-SIGTERM pending for process
- ↓
-Kernel delivers signal
- ↓
-handler(...)
-```
-
-Dette er et konkret UNIX-eksempel på en `upcall`.
-
----
+Bytt `<pid>` med riktig tall. Handleren skriver meldingen, og programmet fortsetter fordi custom disposition erstatter default action for SIGTERM. Avslutt med Ctrl+C i terminalen hvor programmet kjører. Ved mer avansert signal handling brukes ofte `sigaction()`.
 
 ## Complete Upcall Model {.semantic-numbered}
 
-Vi kan samle hele mechanismen:
-
-![Safe Mode Transfer](images/Upcall.png){#fig-process-abstraction width=90% fig-align="center"} 
+![Safe Mode Transfer](images/Upcall.png){#fig-process-abstraction width=90% fig-align="center"}

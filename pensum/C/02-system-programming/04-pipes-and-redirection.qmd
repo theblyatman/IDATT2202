@@ -5,9 +5,7 @@ toc-depth: 3
 
 ## Composing I/O {.semantic-numbered}
 
-I File I/O lærte vi å bruke `read()` og `write()` på file descriptors. Vi kan bruke de samme funksjonene på en pipe, selv om pipe-en ikke er en vanlig fil på disk. Dette gjør at processes kan kommunisere med hverandre gjennom det samme I/O-interface-et som de bruker til filer og terminaler.
-
-En shell utnytter dette sammen med `fork()` og `exec()`. Mellom de to kallene kan child endre sine file descriptors, slik at det nye programmet leser fra eller skriver til en annen resource enn terminalen. Programmet trenger ikke selv å vite at det kjører i en pipeline.
+En shell bruker descriptors, `fork()` og `exec()` til å koble programmer sammen. Eksemplene forutsetter at standard descriptors 0, 1 og 2 er åpne.
 
 | Function | Header | Formål |
 |---|---|---|
@@ -16,19 +14,15 @@ En shell utnytter dette sammen med `fork()` og `exec()`. Mellom de to kallene ka
 | `dup2()` | `<unistd.h>` | Koble en bestemt descriptor til samme resource som en annen |
 | `read()`, `write()`, `close()` | `<unistd.h>` | Bruke og lukke descriptors |
 
-Alle disse er POSIX-funksjoner som vi bruker gjennom libc på Linux, ikke funksjoner definert av standard C. Kodeeksemplene her forutsetter at standard descriptors 0, 1 og 2 er åpne ved programstart, slik de normalt er når vi starter et program fra terminalen.
-
 ## Pipes {.semantic-numbered}
 
 ### Creating a Pipe with pipe()
 
-En **pipe** er en byte stream som kernel bufferer midlertidig i memory. Den har én read end og én write end. Vi kan tenke på den som en producer-consumer-forbindelse, der producer skriver bytes og consumer leser dem i samme rekkefølge.
+Header: `<unistd.h>`. `pipe()` oppretter én unidirectional byte stream i kernel. Retur: 0 eller -1; de faktiske descriptor-numrene skrives til `pipefd[0]` (read) og `pipefd[1]` (write). Ikke hardkod 3 og 4.
 
 ```c
 int pipe(int pipefd[2]);
 ```
-
-Vi gir funksjonen et array med plass til to integers. Kernel oppretter pipe-en, og libc gjør de to descriptor-verdiene tilgjengelige i arrayet. `pipe()` returnerer `0` ved success og `-1` ved failure (med `errno` satt). Det er altså **ikke** returverdien fra `pipe()` som er en file descriptor.
 
 ```c
 int pipefd[2];
@@ -43,18 +37,9 @@ if (pipe(pipefd) == -1) {
 | `pipefd[0]` | Read end |
 | `pipefd[1]` | Write end |
 
-```text
-write(pipefd[1], ...)                      read(pipefd[0], ...)
-          |                                           ^
-          v                                           |
-          +------------ [ Kernel buffer ] ------------+
-```
-
-`0` og `1` i `pipefd[0]` og `pipefd[1]` er array indices, ikke nødvendigvis descriptor-numrene. Hvis standard descriptors er åpne og ingen andre descriptors er i bruk, får vi vanligvis 3 og 4. Bruk alltid verdiene i arrayet, ikke hardkod disse tallene.
-
 ### Reading and Writing a Pipe
 
-En pipe har begrenset bufferkapasitet. Med vanlig blocking I/O kan en `write()` vente når det ikke er ledig plass, og en `read()` vente når det ikke er data tilgjengelig. En pipe har ingen file offset som vi kan endre med `lseek()`.
+En pipe har begrenset kapasitet, ingen `lseek()`-offset og ingen message boundaries. Bruk returverdien fra `read()`; flere writes kan bli lest samlet eller fordelt. Med blocking I/O gjelder:
 
 | Situasjon | Resultat ved blocking I/O |
 |---|---|
@@ -64,27 +49,9 @@ En pipe har begrenset bufferkapasitet. Med vanlig blocking I/O kan en `write()` 
 | Full pipe, readers finnes | `write()` kan blocke til plass frigjøres |
 | Ingen read references igjen | `write()` genererer `SIGPIPE`; hvis signalet ignoreres eller håndteres slik at kallet returnerer, feiler det med `EPIPE` |
 
-En pipe bevarer rekkefølgen på bytes, men har ikke innebygde message boundaries. Hvis producer skriver to strings, kan consumer få dem i én `read()` eller fordelt på flere kall. Derfor må vi bruke returverdien fra `read()` for å vite hvor mye data som faktisk ble mottatt. Hvis vi trenger messages, må programmene avtale et format, for eksempel linjer avsluttet med `\n`.
-
 ### A Pipe Between Parent and Child
 
-For at to processes skal bruke samme pipe, kan parent opprette den **før** `fork()`. Begge processes arver da descriptors til samme kernel resource, selv om de har separate address spaces.
-
-```text
-Parent: pipe(p), then fork()
-
-Parent descriptor table            Child descriptor table
-p[0] ----+                          +---- p[0]
-         +----> read end <----------+
-p[1] ----+                          +---- p[1]
-         +----> write end <---------+
-
-              Same kernel pipe
-```
-
-I følgende eksempel sender parent tekst til child. Parent lukker read end, child lukker write end, og child leser helt frem til EOF. Vi bruker en liten melding som er mindre enn POSIX sin garanterte minimumsverdi for `PIPE_BUF` (512 bytes). En vanlig blocking pipe-write av denne størrelsen fullføres samlet ved success; vi sjekker likevel resultatet.
-
-Lagre som `pipe_message.c`:
+Opprett pipe før `fork()` slik at begge arver samme pipe. **`pipe_message.c`:** parent skriver, child leser til EOF. Parent lukker read end, child lukker write end. `fwrite()` håndterer bytes uten terminator; flush før `_exit()`. Meldingen er mindre enn POSIX minimum `PIPE_BUF` (512 bytes); ved større writes håndteres partial transfers som i File I/O.
 
 ```c
 #include <errno.h>
@@ -167,54 +134,27 @@ gcc -std=c11 -Wall -Wextra pipe_message.c -o pipe_message
 Hello from parent!
 ```
 
-`sizeof(message) - 1` utelater stringens null terminator. Vi bruker `fwrite()` i child fordi `read()` gir bytes, ikke nødvendigvis en ferdig C string. Bufferet er mindre enn meldingen, så child må lese flere ganger. `fflush(stdout)` er nødvendig her fordi `_exit()` ikke flusher libc sine streams.
-
-Ved større writes må vi håndtere partial writes som i File I/O-kapittelet. Signalene `SIGPIPE` og `EINTR` behandles mer systematisk i Signals-kapittelet.
-
 ### Closing Pipe Ends and EOF
 
-Det er ikke nok at producer er ferdig med å skrive. Kernel må også vite at ingen andre processes kan skrive mer til pipe-en. Så lenge en åpen reference til write end finnes, kan en tom pipe fortsatt gi blocking `read()` i stedet for EOF.
-
-```text
-Parent: close(p[0])  -> write(p[1], ...) -> close(p[1])
-                                                 |
-Child:  close(p[1])  -> read(p[0], ...) -> read() == 0
-```
-
-Hvis child glemmer `close(p[1])`, holder den selv en write reference åpen. Da kan den bli stående og vente på EOF som aldri kommer. Det samme skjer hvis parent beholder write end åpen mens den venter på child med `waitpid()`.
+`read()` returnerer EOF først når bufferet er tomt og alle write references er lukket. Hvis consumer selv beholder write end, eller parent venter før den lukker write end, kan consumer vente for alltid.
 
 ## Duplicating File Descriptors {.semantic-numbered}
 
 ### dup()
 
-`dup()` oppretter en ekstra descriptor i samme process. Den returnerer det laveste ledige descriptor-nummeret, eller `-1` ved feil. Begge descriptors refererer til samme **open file description**, slik at de blant annet deler file offset og file status flags for en vanlig fil. De er ikke to separate åpninger av filen.
+Header: `<unistd.h>`. Returnerer laveste ledige descriptor eller `-1`. Den nye og gamle descriptoren refererer til samme open file description (delt offset/status flags). Begge kan lukkes uavhengig.
 
 ```c
 int dup(int oldfd);
 ```
 
-Hvis `oldfd` lukkes etter et vellykket `dup()`, kan vi fortsatt bruke den nye descriptoren. Kernel lukker ikke ressursen bare fordi én reference forsvinner.
-
 ### dup2()
 
-Med `dup()` bestemmer kernel hvilket descriptor-nummer vi får. `dup2()` lar oss derimot velge det selv, noe vi trenger når vi vil endre `stdin`, `stdout` eller `stderr`.
+Header: `<unistd.h>`. `dup2(oldfd, newfd)` erstatter `newfd` atomisk med en referanse til `oldfd` sin resource; retur `newfd` eller `-1`. Hvis samme gyldige nummer, no-op. Kopierer ikke bytes. Etter `dup2(4, 1)` kan fd 4 lukkes uten å lukke fd 1. `stdout` er `FILE *`, `STDOUT_FILENO` er integer.
 
 ```c
 int dup2(int oldfd, int newfd);
 ```
-
-`oldfd` er descriptoren vi ønsker å kopiere. `newfd` er nummeret vi ønsker å bruke for den nye referansen. Hvis `newfd` allerede er åpen, erstattes den atomisk ved success. `dup2()` returnerer `newfd` ved success og `-1` ved failure. Hvis begge argumentene er samme gyldige descriptor, gjør funksjonen ingenting og returnerer nummeret.
-
-```text
-Before dup2(4, 1):               After dup2(4, 1):
-
-fd 1 ---> Terminal                fd 1 ---+
-fd 4 ---> output.txt              fd 4 ---+---> output.txt
-```
-
-`dup2()` kopierer ikke bytes fra en fil til en annen. Den endrer bare hvilken resource descriptoren peker på. Etterpå kan vi lukke fd 4 uten at fd 1 slutter å fungere. Rekkefølgen på argumentene er viktig: `dup2(4, 1)` endrer fd 1, mens `dup2(1, 4)` endrer fd 4.
-
-På POSIX bruker vi disse constants fra `<unistd.h>`:
 
 | Constant | Value | Stream |
 |---|---:|---|
@@ -222,13 +162,9 @@ På POSIX bruker vi disse constants fra `<unistd.h>`:
 | `STDOUT_FILENO` | 1 | `stdout` |
 | `STDERR_FILENO` | 2 | `stderr` |
 
-`stdout` er en `FILE *` fra libc, mens `STDOUT_FILENO` er et heltall. Derfor bruker vi `printf()` eller `fprintf(stdout, ...)` med streams, men `dup2(fd, STDOUT_FILENO)` med descriptors.
-
 ### Saving and Restoring stdout
 
-Dette eksempelet demonstrerer `dup()` og `dup2()` i én process, uten å bruke fork. Vi lagrer original stdout, sender en linje til filen og gjenoppretter deretter stdout. Vi flusher streamen før hver endring slik at data som ligger i libc-bufferet ikke havner på feil sted.
-
-Lagre som `save_stdout.c`:
+**`save_stdout.c`:** lagre stdout med `dup()`, redirect med `dup2()`, gjenopprett originalen. Flush libc-bufferet før hver endring, ellers kan output havne feil. Original stdout trenger ikke være terminalen.
 
 ```c
 #include <fcntl.h>
@@ -285,13 +221,11 @@ Back on original stdout
 Written to file
 ```
 
-Første linje kommer fra programmet, andre fra `cat`. Den opprinnelige stdout kan selv være redirectet, så vi gjenoppretter den opprinnelige destinationen, ikke nødvendigvis terminalen.
-
 ## Redirection in a Child Process {.semantic-numbered}
 
 ### Shell Operators and Descriptor Operations
 
-I shell kan vi skrive `command > output.txt`. Shell tolker `>` som en operator, åpner filen og konfigurerer stdout før den starter programmet. Selve `>` og filnavnet sendes normalt ikke videre som argumenter til command.
+Shell tolker redirection før exec; operator og filnavn fjernes fra commandens argv. Oppgi mode ved `O_CREAT`.
 
 | Shell syntax | Open flags | Destination descriptor |
 |---|---|---|
@@ -300,13 +234,9 @@ I shell kan vi skrive `command > output.txt`. Shell tolker `>` som en operator, 
 | `cmd < in.txt` | `O_RDONLY` | `STDIN_FILENO` |
 | `cmd 2> err.txt` | `O_WRONLY \| O_CREAT \| O_TRUNC` | `STDERR_FILENO` |
 
-Ved `O_CREAT` gir vi også en mode, for eksempel `0644`. `umask` kan fjerne permissions. `O_TRUNC` tømmer innholdet i en eksisterende vanlig fil ved åpning, mens `O_APPEND` gjør at writes legges på slutten.
-
 ### Output Redirection with fork(), dup2() and exec()
 
-Vi kan implementere den samme mekanismen som shell bruker for `echo hello > redirected.txt`. Parent oppretter en child. Child åpner filen, endrer stdout og starter `echo`. Parent beholder sitt eget descriptor-oppsett og venter på child.
-
-Lagre som `redirect.c`:
+**`redirect.c`:** child åpner filen, kobler den til stdout og starter `echo`. Descriptors overlever normalt exec, og parentens stdout er uendret.
 
 ```c
 #include <errno.h>
@@ -367,11 +297,9 @@ Child finished
 hello
 ```
 
-Et vellykket `execvp()` erstatter programmet i child, men beholder descriptors som ikke er merket close-on-exec. Derfor skriver `echo` til filen selv om det ikke selv har åpnet `redirected.txt`. Parent sin stdout er uendret fordi descriptor-tabellene til parent og child er separate.
-
 ### Input Redirection and stderr
 
-For å implementere `sort < names.txt` bruker vi samme child-mønster, men åpner filen for lesing. Følgende fragment erstatter child-branchen i eksempelet over:
+Fragmentet erstatter child-branchen for `sort < names.txt`. For `2>` velges `STDERR_FILENO`. Rekkefølgen betyr noe: `cmd > out.txt 2>&1` kobler begge til filen; `cmd 2>&1 > out.txt` kobler stderr til den opprinnelige stdout.
 
 ```c
 if (pid == 0) {
@@ -393,15 +321,11 @@ if (pid == 0) {
 }
 ```
 
-For `2>` endrer vi `STDERR_FILENO` i stedet for stdout. En vanlig `>` endrer ikke stderr, så feilmeldinger kan fortsatt vises i terminalen.
-
-Shell behandler redirections fra venstre til høyre. `cmd > out.txt 2>&1` kobler først stdout til filen og deretter stderr til samme resource (`dup2(1, 2)`). `cmd 2>&1 > out.txt` gjør det motsatte: stderr beholder forbindelsen til det opprinnelige stdout, mens stdout senere endres til filen. `2>&1` lager en duplicate av den nåværende referansen, ikke en dynamisk kobling som følger senere endringer.
-
 ## Pipelines Between Programs {.semantic-numbered}
 
 ### Connecting Two Child Processes
 
-For en pipeline som `ls | grep txt` oppretter shell først en pipe og deretter to children. Den første kobler stdout til write end, mens den andre kobler stdin til read end. Begge lukker de originale pipe-descriptorene etter at de har konfigurert standard descriptors.
+Opprett én pipe i parent før begge forks. Left child: `dup2(p[1], STDOUT_FILENO)`; right child: `dup2(p[0], STDIN_FILENO)`. Lukk begge originale pipe ends i hver child og parent. Start begge children før wait, ellers kan producer blokkere på full pipe.
 
 ```text
 Parent
@@ -422,13 +346,9 @@ Parent: close both ends, then wait for both children.
 * Each close is a separate C function call.
 ```
 
-Det er én nødvendig `dup2()` per child i en enkel pipeline med to commands. Andre redirections kan kreve flere kall. Parent må opprette begge children før den venter: ellers kan producer fylle pipe-bufferet og blocke mens parent venter på at den skal bli ferdig, uten at consumer er startet.
-
 ### Complete Example: A Two-Command Pipeline
 
-For å få et forutsigbart resultat bruker vi `printf 'alpha\nbeta\nalphabet\n' | grep alpha` i stedet for `ls`. Her er `printf` en ekstern executable som startes med `execvp()`, ikke libc-funksjonen med samme navn. I C-koden bruker vi `\n` i string literalen, slik at argumentet inneholder faktiske newline-tegn.
-
-Lagre som `pipeline.c`:
+**`pipeline.c`:** to children, én pipe. Parent må lukke begge pipe ends før waiting; ved feil i andre fork lukkes ends og den første child reapes. Output fra eksterne programmer kan variere.
 
 ```c
 #include <errno.h>
@@ -519,13 +439,9 @@ alpha
 alphabet
 ```
 
-`grep` leser fra fd 0 og filtrerer linjer som inneholder `alpha`. Når producer terminerer, lukkes dens stdout. Siden parent og consumer allerede har lukket sine write references, vil `grep` lese EOF når bufferet er tomt. Begge children kan kjøre samtidig, men rekkefølgen på bytes fra producer bevares.
-
-Her sjekker vi begge child exit statuses og returnerer failure hvis én feiler. Dette er et valg for demonstrasjonen, ikke nøyaktig shell-semantikk: Bash returnerer som standard status fra siste command, og `pipefail` endrer dette. `grep` returnerer normalt 1 dersom ingen linjer matcher, ikke bare ved teknisk feil.
-
 ### Descriptor Ownership in a Pipeline
 
-Etter vellykket `dup2()` og `close()` i begge children har vi følgende oppsett (forutsatt terminal som opprinnelig standard I/O):
+Følg fd 0 og 1 per process. Etter `dup2()` holder standard descriptoren en referanse, selv om originaldescriptoren lukkes. Parent trenger ingen pipe references under wait.
 
 | Process | fd 0 | fd 1 | fd 2 | Original pipe ends |
 |---|---|---|---|---|
@@ -533,11 +449,9 @@ Etter vellykket `dup2()` og `close()` i begge children har vi følgende oppsett 
 | Producer | Terminal | Pipe write end | Terminal | Begge lukket |
 | Consumer | Pipe read end | Terminal | Terminal | Begge lukket |
 
-Hvis parent holder write end åpen, kan consumer aldri få EOF så lenge parent venter på consumer. Hvis producer eller andre processes holder en unødvendig read reference åpen, kan producer heller ikke nødvendigvis oppdage at den egentlige consumer har avsluttet. Derfor er det viktig å lukke **begge** original-descriptorene i begge children etter `dup2()`.
-
-For tre commands, `A | B | C`, trenger vi normalt to pipes. B får stdin fra første pipe og stdout til andre pipe. A og C trenger bare én endring hver. Parent må sørge for at alle ubrukte pipe ends blir lukket. En generell shell som håndterer et vilkårlig antall commands er en videreføring av dette mønsteret, ikke nødvendig for å forstå en enkel pipeline.
-
 ## Common Mistakes {.semantic-numbered}
+
+Ved lukkede standard descriptors kan `open()`/`pipe()` returnere 0, 1 eller 2. Da kan `dup2(oldfd, newfd)` være no-op, og et blindt `close(oldfd)` lukke den descriptoren som skulle beholdes. Eksemplene antar åpne standard descriptors.
 
 | Mistake | Consequence |
 |---|---|
@@ -550,26 +464,10 @@ For tre commands, `A | B | C`, trenger vi normalt to pipes. B får stdin fra fø
 | Bruker `%s` direkte etter `read()` | Bytes er ikke nødvendigvis null-terminated |
 | Bruker `printf()` før descriptor-endring uten å flushe | Buffered output kan havne på feil sted |
 
-I kode som også må støtte lukkede standard descriptors, må vi håndtere at `open()` eller `pipe()` kan gi descriptor 0, 1 eller 2. Da kan `dup2(oldfd, newfd)` være en no-op fordi numrene er like, og et etterfølgende `close(oldfd)` kan lukke den standard descriptoren vi ville beholde. Eksemplene forutsetter åpne standard descriptors for å holde fokus på selve mekanismen. I mer generelle programmer må vi unngå å lukke descriptors som fremdeles skal brukes, også i dette tilfellet.
-
 ## Exam Relevance {.semantic-numbered}
+
+Kunne følge fd 0 og 1 per process, riktig `dup2()`-rekkefølge, EOF og hvorfor begge children må startes før wait.
 
 ::: {.callout-important .semantic-exam title="Viktig til eksamen"}
 Quiz 03, spørsmål 9 og 10, tester henholdsvis stdout-redirection og hvordan shell starter en pipeline. Programming API exercises §2.5 foreslår å utvide minimal shell med `dup2()` for redirection og `pipe()` for pipelines. Eksamen 2025, oppgave 22, tester den enklere shell-strukturen med `fork()`, `execvp()` og `waitpid()`; den krever ikke en pipeline.
 :::
-
-Du bør kunne forklare og skrive et enkelt mønster for `pipe()`, `dup2()`, `fork()`, `execvp()` og `close()`, inkludert hvorfor parent må lukke begge pipe ends og starte begge children før venting. For code tracing bør du kunne følge hvilke resources fd 0 og 1 peker på i hver process, og avgjøre når `read()` kan returnere EOF. Robust `EINTR`-håndtering, nøyaktige shell-exit-regler og spesialtilfeller med lukkede standard descriptors er supplerende POSIX-kunnskap.
-
-Quiz 03, spørsmål 10, har en formulering om at `dup2()` kalles to ganger i hver child. I den enkle pipeline-modellen i pensum er det én nødvendig `dup2()` per child, altså to til sammen. En faktisk shell kan gjøre ekstra descriptor-operasjoner, så antallet observerte system calls er implementation-dependent.
-
-### Sources
-
-- C Programming Exam Study Guide – standard streams, POSIX API og simple shell.
-- `pensum/Background/03-linux-unix/04-redirection-pipes.qmd` – shell operators og standard descriptors.
-- `pensum/Operating Systems/03-programming-interface/02-input-output.qmd` – Pipes, Redirecting with `dup2()`.
-- `pensum/Operating Systems/03-programming-interface/03-implementing-a-shell.qmd` – Redirection, Pipelines, Closing Unused Pipe Ends.
-- `programming-api-exercises-2.pdf`, §2.5 – extensions til minimal shell.
-- `Operativsystemer_alle_quizer_oppdatert.pdf`, Quiz 03, spørsmål 9–10.
-- Eksamen H2025, oppgave 22 – grunnleggende shell-struktur.
-
-Kodeeksemplene er egenproduserte demonstrasjoner av mekanismene fra kildene. Detaljene om `dup()`, `SIGPIPE`, `PIPE_BUF`, `EINTR`, buffering og feilhåndtering er supplerende POSIX/C-kunnskap.

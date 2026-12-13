@@ -5,78 +5,50 @@ toc-depth: 3
 
 ## Synchronization Design Patterns {.semantic-numbered}
 
-Vi har lært å bruke `locks` når flere threads deler data, og `condition variables` når en thread må vente på at noe endrer seg. 
-
-Nå ser vi hvordan disse mekanismene brukes til å lage shared objects med forskjellige regler for hvem som får fortsette.
-
-En vanlig mutex slipper bare én thread inn om gangen. Men det passer ikke alltid:
-
-- Noen ganger vil vi la flere threads `lese samtidig` 
-- Andre ganger må vi vente til `alle threads er ferdige med en arbeidsfase`
-- Eller sørge for at `ventende threads slipper til i riktig rekkefølge`.
-
-| Shared object | Hva skal synchronization sikre? |
+| Shared object | Synchronization-regel |
 |---|---|
-| **Readers/Writers Lock** | Flere readers samtidig. Men bare én writer og ingen readers mens en writer skriver |
-| **Synchronization Barrier** | Ingen thread fortsetter før alle har nådd samme punkt |
-| **FIFO Blocking Bounded Queue** | Threads som venter på køen, skal få utføre operasjonene i riktig rekkefølge |
+| **Readers/Writers Lock** | Flere samtidige readers, eller én eksklusiv writer |
+| **Synchronization Barrier** | Ingen fortsetter før alle har nådd samme punkt |
+| **FIFO Blocking Bounded Queue** | Ventende threads får utføre operasjoner i riktig rekkefølge |
 
-Alle tre bygges opp med `state variables` som beskriver hva som skjer, en `lock` som beskytter dem, og `condition variables` for threads som foreløpig ikke kan fortsette.
-
----
+Alle tre bruker state variables, en intern lock og condition variables. Forskjellen ligger i hvilke predicates som avgjør når en thread kan fortsette.
 
 ## Readers/Writers Lock {.semantic-numbered}
 
 ### The Readers/Writers Problem
 
-Tenk deg en `shared data structur`e som flere threads bruker. Hvis alle `bare leser`, kan de gjøre det samtidig uten å endre dataene. 
-
-Men dersom én thread skal skrive, må den ha `eksklusiv tilgang`. Ellers kan andre threads lese data mens de blir oppdatert, eller to writers kan overskrive hverandres endringer.
-
 ::: {.callout-note .semantic-definition title="Definisjon"}
-`Readers/Writers Lock (RWLock)` — En lock som skiller mellom `read access` og `write access`. En vanlig mutex beskytter all tilgang likt. Mens en RWLock lar flere readers bruke objektet samtidig så lenge ingen writer har tilgang.
+**Readers/Writers Lock (RWLock)** — Tillater flere samtidige readers, men gir en writer eksklusiv tilgang. Ingen andre readers eller writers kan bruke dataene mens en writer har tilgang.
 :::
-
----
 
 ![Process Abstraction](images/ReadWriteLocks.png){#fig-process-abstraction width=95% fig-align="center"}
 
----
-
-RWLock er spesielt nyttig når mange threads `leser ofte, men skriver sjelden`, for eksempel ved oppslag i en database eller en datastruktur i kernel. Hvis nesten alle operasjonene skriver, eller det er lite contention, kan en vanlig mutex være enklere uten at RWLock gir noen særlig fordel.
-
----
+RWLock kan øke parallelliteten ved mange lesinger og få skrivinger, f.eks. oppslag i en datastruktur. Ved mye skriving eller lite contention kan vanlig mutex være enklere og like effektiv.
 
 ### Concurrent Readers and Exclusive Writers
 
-En RWLock tilbyr fire hovedoperasjoner:
-
-| Operation | Hva gjør den? |
+| Operation | Oppgave |
 |---|---|
-| `startRead()` | Venter til en reader får tilgang, og registrerer at den leser |
-| `doneRead()` | Registrerer at readeren er ferdig, og kan vekke en writer |
-| `startWrite()` | Venter til ingen leser eller skriver, og gir writer eksklusiv tilgang |
-| `doneWrite()` | Frigjør write access og vekker ventende threads |
+| `startRead()` | Venter på read access og registrerer aktiv reader |
+| `doneRead()` | Avregistrerer reader og kan vekke writer |
+| `startWrite()` | Venter til ingen leser eller skriver og registrerer aktiv writer |
+| `doneWrite()` | Frigjør write access og varsler waiters |
 
 ```text
 Reader: startRead()  ─► Read shared data  ─► doneRead()
 Writer: startWrite() ─► Update shared data ─► doneWrite()
 ```
 
-En viktig detalj er at RWLock har **en intern mutex**, men den holdes ikke gjennom hele lese- eller skrivearbeidet. Mutexen beskytter bare RWLock-objektets egne tellere mens en thread registrerer at den begynner eller avslutter en operasjon. Selve read/write-tilgangen kontrolleres av disse tellerne. Derfor kan flere readers være aktive samtidig.
+RWLockens **interne mutex** beskytter tellerne i metodene, ikke hele lese- eller skrivearbeidet. Etter `startRead()` er read access registrert selv om den interne mutexen er frigjort. Derfor kan flere readers arbeide samtidig.
 
 ### RWLock State Variables
 
-For å vite hvem som kan fortsette, lagrer RWLock fire tellere:
-
-| State variable | Hva teller den? |
+| State variable | Betydning |
 |---|---|
-| `activeReaders` | Threads som har fått read access og ikke er ferdige |
-| `activeWriters` | Threads som har fått write access (maksimalt 1) |
-| `waitingReaders` | Threads som venter på read access |
-| `waitingWriters` | Threads som venter på write access |
-
-I tillegg har objektet **én intern mutex** og to condition variables: `readGo` for ventende readers og `writeGo` for ventende writers. I C kan disse samles i en `struct`:
+| `activeReaders` | Readers med tilgang |
+| `activeWriters` | Writers med tilgang (0 eller 1) |
+| `waitingReaders` | Readers som venter |
+| `waitingWriters` | Writers som venter |
 
 ```c
 #include <pthread.h>
@@ -90,22 +62,7 @@ typedef struct {
 } RWLock;
 ```
 
-```text
-                  RWLock
-          ┌──────────────────────┐
-          │ State variables      │
-          │ activeReaders        │
-          │ activeWriters        │
-          │ waitingReaders       │
-          │ waitingWriters       │
-          ├──────────────────────┤
-          │ Synchronization      │
-          │ mutex                │
-          │ readGo / writeGo     │
-          └──────────────────────┘
-```
-
-De sentrale **invariants** er at `activeWriters` aldri kan være større enn `1`, og at `activeReaders` må være `0` når `activeWriters == 1`. Når vi oppdaterer tellerne under mutexen, kan andre threads stole på at disse reglene blir bevart.
+Mutexen beskytter alle tellerne; `readGo` og `writeGo` brukes til å varsle hver gruppe. Invariants: `activeWriters` er 0 eller 1, og når `activeWriters == 1`, må `activeReaders == 0`.
 
 ### Read and Write Operations
 
@@ -161,7 +118,7 @@ With writer preference: Reader B must WAIT
 Reader A finishes ──► Writer W can proceed
 ```
 
-Writer preference hindrer at *nye* readers fortsetter å slippe inn foran en ventende writer. Til gjengjeld kan readers selv måtte vente lenge hvis det stadig kommer nye writers. **Det finnes altså et valg mellom performance og fairness.**
+Writer preference hindrer at *nye* readers fortsetter å slippe inn foran en ventende writer. Til gjengjeld kan readers selv måtte vente lenge hvis det stadig kommer nye writers. Writer preference er ikke en generell FIFO- eller starvation-freedom-garanti. Valget av prioritering påvirker fairness og performance.
 
 For å kontrollere en RWLock kan vi prøve forskjellige execution orders: én reader alene, en writer etterfulgt av en reader, eller en reader → writer → reader. Ved **single-stepping** følger vi én mulig rekkefølge om gangen. **Model checking** prøver systematisk flere mulige interleavings for å lete etter feil i synchronization.
 
@@ -171,32 +128,19 @@ For å kontrollere en RWLock kan vi prøve forskjellige execution orders: én re
 
 ### What Is a Synchronization Barrier?
 
-Når et program deler opp en beregning mellom flere worker-threads, kan hver thread jobbe med sin egen del av dataene. Men neste arbeidsfase kan være avhengig av at **alle threads har fullført forrige fase**.
-
-`Synchronization Barrier` — Et felles ventepunkt der ingen thread får fortsette før **alle de forventede threadene har nådd barrieren**. Hver thread kaller `checkin()` når den er klar, og funksjonen returnerer først når alle har sjekket inn.
-
----
+En **synchronization barrier** er et ventepunkt der ingen av de forventede threadene kan fortsette før alle har nådd barrieren.
 
 ![Process Abstraction](images/SyncronizationBarrier.png){#fig-synchronization-barrier width=75% fig-align="center"}
 
----
-
-Et eksempel er `MapReduce`: threads utfører først `map` parallelt, møtes ved en barrier, sender data videre og møtes ved en ny barrier før `reduce`-fasen. Hvis en thread gikk videre for tidlig, kunne den forsøkt å bruke resultater som andre threads ennå ikke hadde produsert.
+Ved f.eks. MapReduce kan workers fullføre map, møtes ved en barrier, utveksle data og møtes igjen før reduce. Da starter ingen neste fase før nødvendige resultater er klare.
 
 ### The `checkin()` Operation
 
-En enkel barrier trenger bare noen få variabler:
-
-- `numThreads` — hvor mange threads som må komme frem.
-- `numEntered` — hvor mange threads som har kalt `checkin()`.
-- `lock` — beskytter tellerne.
-- `allCheckedIn` — condition variable for threads som venter på resten.
-
-Når en thread kommer til barrieren, tar den locken og øker `numEntered`. Er den `ikke den siste`, kaller den `wait()`, som slipper locken og blokkerer threaden. Når den `siste threaden` øker telleren til `numThreads`, kaller den `broadcast()` og vekker alle som venter.
+En barrier har `numThreads` (antall forventede threads), `numEntered` (antall ankomster), én mutex og CV-en `allCheckedIn`. Hver ankomst øker telleren under locken. Den siste ankomsten kaller `broadcast()`; de øvrige venter til alle har kommet frem.
 
 ### Single-Use Barrier
 
-Her er en enkel POSIX-variant av `checkin()` for en barrier som **bare brukes én gang**. Vi antar at objektet er initialisert med `numEntered = 0` og riktig `numThreads`, og at mutex og condition variable allerede er initialisert.
+POSIX-eksempel; `numEntered` starter på 0, `numThreads` er antall deltakere, og mutex/CV er initialisert.
 
 ```c
 typedef struct {
@@ -222,18 +166,16 @@ void checkin(Barrier *b) {
 }
 ```
 
-Alle tellerne oppdateres mens mutexen holdes. De første threadene slipper mutexen **inne i `pthread_cond_wait()`**, så de hindrer ikke andre threads i å sjekke inn. Når den siste threaden sender `broadcast()`, kan de ventende threadene etter hvert ta mutexen igjen, se at telleren har nådd `numThreads`, og fortsette.
-
-Vi bruker fortsatt `while`, siden en thread kan våkne uten at alle har kommet frem. I denne implementasjonen blir `numEntered` aldri nullstilt, så den samme barrieren kan **ikke brukes trygt i flere arbeidsfaser**.
+Waiters slipper mutexen i `pthread_cond_wait()`, slik at de andre kan sjekke inn. Den siste ankomsten vekker alle. Hver waiter tar mutexen igjen og sjekker telleren i `while`, også ved spurious wakeups. Telleren nullstilles ikke, så denne barrieren kan bare brukes én gang.
 
 ### Reusable Barriers
 
-Hvis threads skal gå gjennom flere arbeidsfaser, må barrieren kunne brukes om igjen. Det holder ikke å sette `numEntered = 0` med én gang den siste threaden ankommer: andre threads kan fortsatt være i ferd med å våkne fra forrige `checkin()`. Hvis vi nullstiller for tidlig, kan disse threadene tro at de må vente på en helt ny runde.
+Det holder ikke å nullstille `numEntered` idet den siste threaden ankommer. Tidligere waiters kan fortsatt vente på mutexen, og etter en for tidlig nullstilling kan de tro at de venter på en ny runde.
 
-En **reusable barrier** bruker derfor to ventefaser og to condition variables:
+En reusable barrier kan organiseres i to ventefaser:
 
-1. **All checked in:** `numEntered` teller ankomster. Den siste threaden vekker alle som venter på `allCheckedIn`.
-2. **All leaving:** `numLeaving` teller threads som har passert første ventefase. Den siste vekker de andre via `allLeaving` og gjør klar tellerne for neste runde.
+1. **All checked in:** `numEntered` teller ankomster. Den siste vekker de andre via `allCheckedIn`.
+2. **All leaving:** `numLeaving` teller dem som har passert første fase. Den siste vekker de øvrige via `allLeaving` og klargjør neste runde.
 
 ```text
 Phase 1: ARRIVE                 Phase 2: LEAVE
@@ -249,19 +191,15 @@ C ─┘       (wait)               C ─┘      (wait)
                                        Next iteration
 ```
 
-Den andre fasen sørger for at **ingen starter neste `checkin()` før alle har passert den forrige**. Dermed kan tellerne nullstilles på riktig tidspunkt. Dette mønsteret er nyttig i iterative beregninger, der de samme worker-threadene jobber videre gjennom mange faser.
+Fasene må holdes adskilt også når raske threads kommer tilbake til neste runde: bruk en eksplisitt fase/generation eller en tilsvarende to-fase-protokoll, og sjekk predicates under mutexen. Da kan ikke en waiter blande tellerne fra to runder.
 
-En **synchronization barrier** må ikke forveksles med en **memory barrier**. Den første venter på *andre threads*, mens den andre begrenser reordering og sørger for nødvendig rekkefølge og synlighet av memory operations.
-
----
+En synchronization barrier venter på andre threads; en memory barrier begrenser reordering og sikrer nødvendig memory ordering.
 
 ## FIFO Blocking Bounded Queue {.semantic-numbered}
 
 ### Why a Blocking Queue May Be Unfair
 
-Vi har allerede brukt en **blocking bounded queue**, der consumers venter på `itemAdded` når køen er tom, og producers venter på `itemRemoved` når køen er full. Denne løsningen beskytter queue-state og sørger for korrekt venting, men gir **ingen garanti for hvilken ventende thread som får fortsette først**.
-
-Årsaken er **Mesa semantics**. Når en producer kaller `signal()`, blir en ventende consumer gjort `READY`. Signalet gir ikke consumeren mutexen med en gang. En annen consumer kan derfor rekke å ta locken og fjerne det nye itemet før den ventende threaden får kjøre.
+En vanlig blocking queue gir ikke nødvendigvis FIFO for ventende threads. Med Mesa semantics får en signalisert waiter ikke mutexen direkte:
 
 ```text
 Consumer A: remove() ──► queue empty ──► WAIT
@@ -275,25 +213,17 @@ Consumer B: remove() ──► takes lock ──► removes 10
 Consumer A: takes lock ──► queue empty ──► WAIT again
 ```
 
-Hvis dette skjer om og om igjen, kan Consumer A vente svært lenge selv om det stadig blir lagt inn nye items. Koden kan altså være **thread-safe**, men likevel ha et **starvation-problem**.
+Hvis B stadig kommer først, kan A bli stående og vente selv om køen fungerer korrekt. Thread safety garanterer ikke starvation-freedom.
 
 ### Starvation-Freedom and FIFO Ordering
 
-`Starvation-freedom` betyr at en thread som venter på å sette inn eller fjerne et item, skal få fortsette etter et begrenset antall passende operasjoner fra andre threads. Det holder ikke at *noen* gjør progress; også den ventende threaden må få sin tur.
+**Starvation-freedom** betyr at en waiter etter hvert får fortsette, forutsatt at passende ressurser blir tilgjengelige og threads får kjøre. **Bounded waiting** stiller et sterkere krav om begrenset forbikjøring. FIFO ordering gir tur etter ankomstrekkefølge (her: separat for insert og remove). Dette gjelder rekkefølgen på threads, ikke bare på items i arrayet.
 
-`FIFO ordering` stiller et sterkere krav: threads som har kommet først til en `remove()`- eller `insert()`-operasjon, skal få fullføre i samme rekkefølge. Dette er mer enn at **items ligger i FIFO-rekkefølge i selve arrayen**. Vi må også styre **rekkefølgen mellom ventende threads**.
-
-| Vanlig blocking queue | FIFO blocking queue |
-|---|---|
-| `signal()` vekker en waiter, men en ny thread kan komme først | Den neste ventende threaden får sin reserverte tur |
-| Korrekt queue-state | Korrekt queue-state **og** kontrollert venterekkefølge |
-| En thread kan bli forbigått gjentatte ganger | FIFO-rekkefølge hindrer slik forbikjøring |
-
-I et worker-pool der alle consumers er likeverdige, er det ikke alltid nødvendig å garantere en bestemt rekkefølge. Men hvis hver request skal få en forutsigbar tur, trenger vi sterkere regler.
+En vanlig blocking queue kan la nye threads overta en ressurs før tidligere waiters. En FIFO blocking queue reserverer turen til den neste kvalifiserte waiteren. Det er særlig nyttig når requests skal behandles i forutsigbar rekkefølge.
 
 ### One Condition Variable per Waiting Thread
 
-Med en vanlig condition variable står flere threads i samme waiting group, og vi har begrenset kontroll over hvem som vekkes. En løsning er å lage **én egen condition variable per ventende thread** og lagre dem i en waiting queue.
+En egen CV per waiter gjør det mulig å vekke akkurat den threaden som står først i riktig waiting queue.
 
 ```text
 Consumers waiting to remove:
@@ -307,7 +237,7 @@ When an item is available:
   signal(cvA)  ──► Consumer A is the next eligible waiter
 ```
 
-Objektet har én waiting queue for consumers (`removeQueue`) og én for producers (`insertQueue`). Når en operasjon gjør det mulig for en annen thread å fortsette, velger objektet condition variablen **først i den riktige waiting queue-en** og signaliserer akkurat den threaden.
+`removeQueue` inneholder consumers; `insertQueue` inneholder producers. Når state endres, signaliserer objektet den neste kvalifiserte waiteren. Vi må i tillegg kontrollere hvem sin tur det er.
 
 ### FIFO Waiting Queues and Position Tracking
 
