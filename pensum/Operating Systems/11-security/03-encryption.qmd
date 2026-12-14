@@ -1,0 +1,56 @@
+---
+title: "Encryption and Cryptography"
+toc-depth: 3
+---
+
+## Encryption {.semantic-numbered}
+
+Encryption omformer plaintext (M) til ciphertext (C) ved hjelp av en key. Decryption gjenoppretter plaintext med riktig key.
+
+$$C = E(M, K_E), \qquad M = D(C, K_D)$$
+
+Algoritmen kan være offentlig kjent. Sikkerheten skal ikke avhenge av at algoritmen er hemmelig, men av at nødvendige keys holdes hemmelige. En kjent plaintext og tilhørende ciphertext skal ikke gjøre det praktisk mulig å finne nøkkelen i et sikkert system.
+
+## Symmetric and Asymmetric Encryption {.semantic-numbered}
+
+| | Symmetric | Asymmetric (public key) |
+|---|---|---|
+| Keys | Én delt, hemmelig key | Public/private key pair per principal |
+| Encryption for secrecy | Shared key | Mottakerens public key |
+| Decryption | Samme shared key | Mottakerens private key |
+| Fordel | Effektiv for mye data | Ingen delt hemmelighet nødvendig på forhånd |
+| Utfordring | Sikker key distribution | Autentisere public keys; høyere beregningskostnad |
+
+Symmetric encryption kan brukes for full disk encryption. En passphrase kan brukes til å beskytte eller utlede en key. Dersom to parter ikke allerede har en shared secret eller en sikker måte å etablere den på, er symmetric encryption alene utilstrekkelig.
+
+Asymmetric encryption gjør at Alice kan sende en hemmelig melding til Bob ved å bruke Bobs public key. Bare Bob skal ha private key som kan dekryptere meldingen. For toveis kommunikasjon må begge ha tilgang til den andres autentiske public key. Private keys skal aldri utveksles.
+
+```text
+Alice: plaintext → encrypt with Bob's public key → ciphertext
+Bob:   ciphertext → decrypt with Bob's private key → plaintext
+```
+
+## Secrecy, Authentication and Integrity {.semantic-numbered}
+
+| Egenskap | Betydning |
+|---|---|
+| Confidentiality / secrecy | Uautoriserte kan ikke lese meldingen |
+| Authentication | Mottaker kan kontrollere hvem meldingen kommer fra |
+| Integrity | Mottaker kan oppdage uautoriserte endringer |
+
+En digital signature lages med avsenderens private signing key og verifiseres med avsenderens public key. Dette gir authentication og integrity når nøkkelen er autentisk, men skjuler ikke meldingen. Forelesningen illustrerer dette som «encrypt with private key»; i praksis er signing en egen cryptographic operation. Encryption alene garanterer heller ikke integrity eller authentication; det krever en passende autentisert mekanisme.
+
+## Session Keys and Kerberos {.semantic-numbered}
+
+Public-key operations er relativt kostbare. Derfor bruker systemer ofte asymmetric cryptography til å autentisere partene og etablere en midlertidig symmetric session key. Deretter beskyttes den videre kommunikasjonen med session key. Ferske challenges i forelesningens eksempel viser at partene faktisk deltar i denne sessionen.
+
+Hvis hver bruker måtte dele en separat hemmelighet med alle andre, ville key management bli vanskelig. Kerberos bruker i stedet en trusted authentication server:
+
+1. Alice og Bob deler hver sin hemmelighet med serveren.
+2. Alice ber serveren om en session key for kommunikasjon med Bob.
+3. Serveren leverer key og en ticket som Bob kan åpne med sin egen hemmelighet.
+4. Alice og Bob kan bruke session key uten å ha avtalt en felles hemmelighet på forhånd.
+
+Serveren er en sentral del av TCB. Hvis den kompromitteres, kan tilliten til utstedte keys og tickets brytes. Det er nok å forstå prinsippet, ikke å memorere meldingsformatene i protokollen.
+
+*Kilde: Lecture 12 – Security, slides 9–18; Quiz 11, spørsmål 7–9; H2023 oppgave 22.*

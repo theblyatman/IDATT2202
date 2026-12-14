@@ -1,0 +1,52 @@
+---
+title: "Security Principles and Access Control"
+toc-depth: 3
+---
+
+## Security Principles {.semantic-numbered}
+
+En **principal** er en aktør som systemet kan identifisere og tildele rettigheter, f.eks. en bruker, et program eller en administrator. OS-et beskytter ressurser som filer, memory og devices mot uautorisert tilgang.
+
+| Begrep | Formål |
+|---|---|
+| Authentication | Bekrefte hvem en principal er |
+| Authorization | Bestemme hvilke operasjoner en principal får utføre |
+| Encryption | Beskytte informasjon over en usikker kanal |
+| Auditing | Registrere hvem som gjorde hva, slik at hendelser kan undersøkes i etterkant |
+
+Authentication gir ikke automatisk tilgang. Etter at en bruker er autentisert, må systemet fortsatt kontrollere om vedkommende har tillatelse til den aktuelle operasjonen.
+
+## Access Control Matrix {.semantic-numbered}
+
+En access control matrix beskriver hvilke operasjoner hver principal kan utføre på hver beskyttet ressurs.
+
+| Principal | notes.txt | program | private.txt |
+|---|---|---|---|
+| Alice | read, write | execute | read, write |
+| Bob | read | execute | – |
+
+Radene representerer principals, kolonnene ressurser og cellene tillatte operasjoner. En access control list (ACL) beskriver rettighetene til en ressurs, tilsvarende en kolonne i matrisen. App permissions på en smartphone følger samme idé.
+
+### Unix Permissions and Set-UID
+
+Unix/FFS lagrer owner, group og permission bits i filens inode. Rettighetene `r`, `w` og `x` gjelder owner, group og others. To hard links til samme inode deler derfor permissions; de har ikke hver sin rettighetsliste. Se [Permissions](../../Background/03-linux-unix/03-permissions.qmd) for `chmod` og octal notation.
+
+Når et vanlig executable med set-UID-bit kjøres, kan prosessens effective UID bli filens eier. Et root-eid set-UID-program kan dermed utføre privilegerte operasjoner på vegne av en vanlig bruker, dersom systemet tillater det. En feil i et slikt program kan få større konsekvenser enn i et vanlig user program.
+
+## Principle of Least Privilege {.semantic-numbered}
+
+Hver principal skal ha **akkurat de rettighetene som er nødvendige** for oppgaven. Dette begrenser skaden hvis et program har en vulnerability.
+
+- Minimer mengden kode i kernel mode og antall root-eide set-UID-programmer.
+- Kjør server daemons med begrensede rettigheter, ikke som root uten behov.
+- Gi apps og brukere bare nødvendige permissions.
+
+Utfordringen er å vite på forhånd hvilke rettigheter en tjeneste faktisk trenger. For få rettigheter hindrer legitim bruk; for mange øker konsekvensene av en feil.
+
+## Trusted Computing Base (TCB) {.semantic-numbered}
+
+TCB er komponentene vi må stole på for at sikkerhetspolicyen håndheves. En storage server kan for eksempel ha tilgang til mange brukeres data og må selv kontrollere hvilke forespørsler som er autorisert. Hvis serveren kompromitteres, kan tilgangskontrollen den håndhever svikte.
+
+Microkernel-design og least privilege reduserer mengden privilegert kode, men fjerner ikke behovet for å stole på komponenter som håndhever policyen.
+
+*Kilde: Lecture 12 – Security, slides 3–6; Quiz 11, spørsmål 1, 2 og 4; H2025 oppgave 11.*

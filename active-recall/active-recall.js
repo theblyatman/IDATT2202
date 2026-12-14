@@ -2,7 +2,7 @@
   'use strict';
   const root = new URL(document.querySelector('meta[name="quarto:offset"]')?.content || './', location.href);
   const relativePath = decodeURIComponent(location.pathname.slice(root.pathname.length)).replace(/\.html$/, '.qmd');
-  if (!/^pensum\/Operating Systems\/(0[1-9]|10)-[^/]+\/[^/]+\.qmd$/.test(relativePath)) return;
+  if (!/^pensum\/(?:Operating Systems\/(?:0[1-9]|1[01])-[^/]+|C\/0[1-3]-[^/]+)\/[^/]+\.qmd$/.test(relativePath)) return;
   const main = document.querySelector('main.content');
   if (!main) return;
   const section = document.createElement('section');
@@ -44,7 +44,15 @@
     .then(response => { if (!response.ok) throw new Error('Question bank unavailable'); return response.json(); })
     .then(bank => {
       const reviewed = new Map(bank.pilot.questions.map(q => [q.id, q]));
-      const all = bank.questions.filter(q => q.qmd_path === relativePath && reviewed.has(q.id) && q.answer_status !== 'needs_review' && q.correct_option_ids?.length === 1 && q.options.some(o => o.id === q.correct_option_ids[0]));
+      const all = bank.questions.filter(q =>
+        q.qmd_path === relativePath &&
+        reviewed.has(q.id) &&
+        q.include_in_default_practice === true &&
+        q.answer_status !== 'needs_review' &&
+        Array.isArray(q.correct_option_ids) &&
+        q.correct_option_ids.length === 1 &&
+        q.options.some(o => o.id === q.correct_option_ids[0])
+      );
       if (!all.length) { section.remove(); return; }
       let queue, index, correct, missed;
       function start(items, moveFocus = true) { queue = shuffle(items); index = 0; correct = 0; missed = []; render(); if (moveFocus) section.querySelector('h2').focus(); }
@@ -94,7 +102,7 @@
           group.disabled = true; check.remove();
           const answer = q.options.find(o => o.id === q.correct_option_ids[0]);
           feedback.className = `ar-feedback ${isCorrect ? 'ar-correct' : 'ar-incorrect'}`;
-          feedback.append(el('strong', isCorrect ? 'Riktig!' : 'Ikke helt riktig.'), el('p', isCorrect ? review.explanation : `Riktig svar: ${answer.text} ${review.explanation}`));
+          feedback.replaceChildren(el('strong', isCorrect ? 'Riktig!' : 'Ikke helt riktig.'), el('p', isCorrect ? review.explanation : `Riktig svar: ${answer.text} ${review.explanation}`));
           actions.append(button(index + 1 === queue.length ? 'See results' : 'Next question', () => { index++; render(); section.querySelector('h2').focus(); }));
         });
       }

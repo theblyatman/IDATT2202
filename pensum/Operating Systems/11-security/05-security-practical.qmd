@@ -1,0 +1,96 @@
+---
+title: "Security Practical"
+toc-depth: 3
+---
+
+## Exercise 1 – Predict the Damage {.semantic-numbered}
+
+Canvas-eksempelet `buffo.c` (bevisst usikker kode, kun til analyse):
+
+```c
+#include <stdio.h>
+
+int main()
+{
+    int a = 0;
+    char buf[10];
+    int b = 0;
+
+    gets(buf);
+    printf("a=%d, b=%d\n", a, b);
+}
+```
+
+**Task (adapted from security-exercises.pdf, §1):** Identify the insecure function. Draw a possible stack frame, explain where the null terminator is written for input of 9, 10, 11 and 12 bytes, and distinguish a user-mode vulnerability from a kernel vulnerability.
+
+<details>
+<summary>Fasit og modell</summary>
+
+`gets()` har ingen parameter for buffer capacity. `buf[10]` har gyldige indekser 0–9; maksimalt 9 bytes tekst + `\0` får plass. Input på 10 bytes krever 11 bytes lagring. Fra dette punktet har C-programmet undefined behavior.
+
+I øvingens forenklede modell ligger `b` rett etter `buf` i økende adresser, med 4-byte little-endian `int`. Ved input av ASCII `A` viser modellen:
+
+| Input bytes | Plassering av terminator | Modellens b |
+|---:|---|---:|
+| 9 | Siste byte i buf | 0 |
+| 10 | Utenfor buf, første byte i b | 0 |
+| 11 | Andre byte i b | 65 |
+| 12 | Tredje byte i b | 16705 |
+
+`A` er 65 (0x41); to slike bytes gir `65 + 65 * 256 = 16705`. Dette er en illustrasjon av byte representation, ikke garantert C-output. Compiler kan plassere objektene annerledes, legge inn padding eller optimalisere dem bort. Feilen ligger i user-mode programmet.
+
+</details>
+
+## Exercise 2 – Consequences of Overflow {.semantic-numbered}
+
+**Task (adapted from security-exercises.pdf, §2 and H2023 Q21):** Explain why an overflow can corrupt locals, saved frame information and a return address. Compare stack and heap overflows. Why might a `printf()` before a crash fail to appear when stdout is redirected?
+
+<details>
+<summary>Fasit</summary>
+
+En stack overflow kan korrumpere andre objekter eller saved control data; en heap overflow kan korrumpere allokerte data og eventuelle function pointers. Ingen bestemt rekkefølge eller offset kan utledes fra C-deklarasjonene alene. Hvis en prosess avsluttes unormalt, kan en uflushet stdio-buffer gå tapt (redirected stdout er ofte fully buffered). Return-to-libc og ROP illustrerer hvorfor endret control flow kan være farlig selv når data pages ikke er executable.
+
+</details>
+
+## Exercise 3 – Defences and Safe Input {.semantic-numbered}
+
+**Task (adapted from security-exercises.pdf, §3):** Explain what stack protection, ASLR and NX achieve. Replace `gets()` with bounded input and explain why the size argument matters.
+
+<details>
+<summary>Fasit og sikker kode</summary>
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+int main(void)
+{
+    int a = 0, b = 0;
+    char buf[10];
+
+    if (fgets(buf, sizeof buf, stdin) == NULL)
+        return EXIT_FAILURE;
+
+    buf[strcspn(buf, "\n")] = '\0';
+    printf("a=%d, b=%d\n", a, b);
+    return EXIT_SUCCESS;
+}
+```
+
+```bash
+gcc -std=c11 -Wall -Wextra -fstack-protector-all -o safe safe.c
+./safe
+```
+
+`fgets(buf, sizeof buf, stdin)` leser høyst 9 bytes og legger til `\0` ved success. Returverdien sjekkes før bufferet brukes. Newline fjernes dersom den ble lest. En lang linje kan bli avkortet; resten ligger fortsatt i input stream. Dersom hele linjen er nødvendig, må programmet også håndtere truncation.
+
+Stack canary oppdager enkelte korrupte stack frames før return. ASLR gjør adresser mindre forutsigbare; NX hindrer execution fra beskyttede data pages. De erstatter ikke bounded input. På Linux kan `cat /proc/sys/kernel/randomize_va_space` vise ASLR-policy: 0 = av, 1 = randomisering av bl.a. stack og mappings, 2 = også heap-randomisering.
+
+</details>
+
+::: {.callout-note}
+Øvingsarket inneholder compiler-spesifikke stack-offsets og observasjoner av undefined behavior. Bruk kildeprogrammene til å forstå mekanismen, ikke som en garanti for identisk output. Den usikre koden er ikke en anbefalt implementasjon.
+:::
+
+*Kilde: Canvas `buffo.c`, security-exercises.pdf §§1–3; H2023 oppgave 21 og H2025 oppgave 19. Oppgavene er bearbeidet; de originale øvingsinstruksjonene finnes i øvingsarket.*

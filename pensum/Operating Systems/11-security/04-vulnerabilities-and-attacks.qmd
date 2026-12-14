@@ -1,0 +1,64 @@
+---
+title: "Vulnerabilities, Attacks and Defences"
+toc-depth: 3
+---
+
+## Security Vulnerabilities {.semantic-numbered}
+
+En vulnerability er en svakhet som kan utnyttes til å bryte security policy. Sterk encryption er ikke nok dersom en angriper kan utnytte feil i andre deler av systemet. En bug i et user program kjører i utgangspunktet med prosessens rettigheter; en kernel vulnerability kan ramme hele systemets beskyttelse. Least privilege begrenser konsekvensene av en kompromittert prosess.
+
+## Buffer Overflow {.semantic-numbered}
+
+En **buffer overflow** oppstår når programmet skriver utenfor kapasiteten til et buffer. C har ikke automatisk bounds checking. Hvis adressene fortsatt er writable i prosessens address space, kan feilaktige writes endre andre objekter uten at MMU oppdager det.
+
+| Buffer på stack | Buffer på heap |
+|---|---|
+| Kan overskrive local variables og saved execution state, inkludert return address | Kan overskrive andre dynamisk allokerte objekter, allocator metadata eller function pointers |
+| Endret return address kan endre hvor CPU fortsetter etter return | Endret function pointer kan endre hvilken funksjon som senere kalles |
+
+En overflow kan gi korrupte data, crash eller endret control flow. Den nøyaktige effekten avhenger av compiler, memory layout og aktive beskyttelsesmekanismer. Den gir ikke automatisk kernel access.
+
+`gets()` leser en linje uten å vite hvor stort bufferet er. Funksjonen kan derfor skrive utenfor et array og ble fjernet fra C11. Se [Security Practical](05-security-practical.qmd) for kodeanalyse og korrekt `fgets()`.
+
+### Return-to-libc and ROP
+
+Return-to-libc er en form for code reuse der endret control flow fører til at en eksisterende library function kjøres. Return-Oriented Programming (ROP) gjenbruker korte sekvenser av eksisterende machine instructions (gadgets). Begge utnytter eksisterende executable code fremfor å kjøre ny kode fra en data-buffer. Derfor er en non-executable stack alene ikke tilstrekkelig beskyttelse.
+
+## Defences {.semantic-numbered}
+
+| Mekanisme | Hvordan den hjelper | Begrensning |
+|---|---|---|
+| Bounds checking / `fgets()` | Forhindrer den aktuelle out-of-bounds write | Må brukes korrekt |
+| Stack canary | Kontrollverdi mellom utsatte stack-objekter og saved control data sjekkes før return | Oppdager enkelte overflows; hindrer ikke alle feil |
+| ASLR | Randomiserer virtuelle adresser til bl.a. stack, heap og libraries | Fjerner ikke bug; adresser kan fortsatt lekke eller bli gjettet |
+| NX (non-executable memory) | Hindrer instruction execution fra beskyttede data pages | Hindrer ikke overskriving eller code reuse |
+| Least privilege / isolation | Begrenser tilgang og skade dersom en prosess kompromitteres | Retter ikke bug |
+
+Position-independent executable (PIE) gjør det mulig å randomisere hovedprogrammets code location. På 32-bit systems er det mindre plass til address randomization enn på 64-bit systems, slik at ASLR ofte gir mindre entropy. Randomization er derfor en mitigation, ikke en garanti mot angrep.
+
+## Historical Security Attacks {.semantic-numbered}
+
+### Tenex Password Attack
+
+Tenex sammenlignet passord tegn for tegn og returnerte ved første mismatch. Kombinasjonen av early return og page faults ved page boundaries kunne avsløre informasjon om hvor langt sammenligningen hadde kommet. Dette er en **side channel**: programmet lekker informasjon gjennom observerbare bivirkninger selv om det ikke returnerer hemmeligheten direkte. Poenget er å unngå hemmelighetsavhengige lekkasjer, ikke bare beskytte passordfilen.
+
+### Other Examples
+
+| Eksempel | Svakhet og læringspunkt |
+|---|---|
+| Morris Worm (1988) | Password guessing, sendmail debug access og unsafe input i fingerd; flere kjente svakheter kan kombineres |
+| Ping of Death | Kernel validerte ikke størrelsen ved reassembly av IP fragments; malformed input kan føre til denial of service |
+| UNIX talk | En feil i et root-eid set-UID-program (signal handler); privilegert kode gir større skadepotensial |
+| Netscape | Forutsigbar random seed basert på tid svekket session keys; manipulert patch illustrerer behov for integrity og autentiske updates |
+| Code Red, Nimda, Slammer | Utnyttet kjente programfeil og spredte seg mellom maskiner; patching reduserer risikoen |
+| Thompson / Trusting Trust | En kompromittert compiler kan produsere endrede binaries selv om kildekoden ser korrekt ut; også verktøykjeden må kunne stoles på |
+
+Sikkerhetsproblemer gjelder også fysiske systemer og embedded devices, slik som biler og medisinsk utstyr (slide 28). Forelesningens self-reproducing program illustrerer hvordan kode kan gjengi seg selv; hovedpoenget i Thompson-eksempelet er tillit til compiler og build chain.
+
+## Security Lessons and Disclosure {.semantic-numbered}
+
+Et kompromittert system kan inneholde ukjente backdoors. Det kan derfor være vanskelig å oppdage innbruddet og å gjenopprette en pålitelig state. Security handler også om å redusere attack surface, rette bugs og kontrollere hvem vi stoler på.
+
+Responsible disclosure innebærer å varsle utviklerne om en svakhet og gi dem mulighet til å rette den før offentliggjøring. Bug bounty programs belønner rapportering innenfor avtalte rammer. Salg av urettede zero-day vulnerabilities til ukjente aktører gir etiske utfordringer.
+
+*Kilde: Lecture 12 – Security, slides 20–36; Canvas-forberedelser; security-exercises.pdf, del 1–3; H2023 oppgave 21; H2024 oppgave 7 og 19; H2025 oppgave 19.*
