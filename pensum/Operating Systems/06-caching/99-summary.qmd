@@ -1,0 +1,694 @@
+---
+title: "Caching and Virtual Memory – Summary"
+toc-depth: 3
+---
+
+## 1. Cache Concept {.semantic-numbered}
+
+[Full gjennomgang](01-cache-concept.qmd)
+
+**Cache:** En raskere kopi av data fra et tregere nivå i memory hierarchy. Programmet bruker de samme adressene uavhengig av hvor dataene faktisk finnes; caching er normalt transparent.
+
+```{.text .code-model}
+Virtual address ──► TLB / MMU ──► Physical address
+                                        │
+                                        ▼
+                                  Memory cache
+                                ┌───────┴───────┐
+                               HIT             MISS
+                                │               │
+                           Return data    Fetch block from
+                                          lower level
+                                                │
+                                          Fill and return
+```
+
+| Hendelse | Hva mangler? | Håndtering |
+|---|---|---|
+| Cache miss | Data eller instructions | Hent block fra neste nivå |
+| TLB miss | Address translation | Page table lookup / walk |
+| Page fault | Brukbar mapping eller tillatelse | Exception, kernel håndterer tilgang |
+
+En cache er nyttig når hits er mye billigere enn misses, og tilstrekkelig mange accesses blir hits.
+
+### Locality and Cache Blocks
+
+**Temporal locality:** Nylig brukte adresser vil sannsynligvis brukes igjen snart. Eksempel: instructions i en loop eller en gjentatt tilgang til samme variabel.
+
+**Spatial locality:** Adresser nær en nylig brukt adresse vil sannsynligvis brukes snart. Eksempel: sekvensiell array-traversering eller instructions i en sammenhengende code region.
+
+**Cache block / cache line:** En sammenhengende gruppe bytes som hentes og lagres som én enhet. En enkelt load kan derfor hente med seg andre verdier som senere blir hits.
+
+```{.text .code-model}
+8 integers × 4 bytes; block size = 16 bytes
+
+           Cache block 0                 Cache block 1
+      ┌─────┬─────┬─────┬─────┐     ┌─────┬─────┬─────┬─────┐
+      │ a[0]│ a[1]│ a[2]│ a[3]│     │ a[4]│ a[5]│ a[6]│ a[7]│
+      └─────┴─────┴─────┴─────┘     └─────┴─────┴─────┴─────┘
+Addr: 1000  1004  1008  100C        1010  1014  1018  101C (hex)
+             MISS   HIT   HIT        MISS
+             └─ Fetch block 0        └─ Fetch block 1
+```
+
+Forutsatt tom cache, ingen eviction eller prefetching. En cache line er ofte 64 bytes; en memory page er ofte 4 KiB. De er forskjellige enheter. Større blocks utnytter spatial locality, men kan hente unødvendige bytes.
+
+**Prefetching:** Starter en forventet fremtidig fetch før programmet faktisk ber om dataene. Egner seg ved forutsigbare, særlig sekvensielle, access patterns; feil prediksjon kan sløse med bandwidth og cache capacity.
+
+### Cache Performance
+
+$$
+L_{avg}=hL_{hit}+(1-h)L_{miss}
+$$
+
+$h$ er hit rate, og $L_{miss}$ er total miss latency (inkludert lookup). Med 90 % hits, 1 ns hit og 100 ns miss: $L_{avg}=10.9$ ns. Hvis oppgaven i stedet oppgir ekstra miss penalty, bruk $L_{hit}+(1-h)\cdot\text{penalty}$.
+
+### Cache Writes
+
+**Write buffer:** Holder ventende writes slik at CPU kan fortsette mens neste nivå oppdateres. En etterfølgende load må likevel se den nyeste verdien, eventuelt via forwarding.
+
+```{.text .code-model}
+Cache: X = 10     Write buffer: X = 20
+                         │
+Read X ──────────────────┴──► 20 (latest value)
+```
+
+| Policy | Ved write | Trade-off |
+|---|---|---|
+| Write-through | Oppdater cache og send videre straks | Mer traffic, buffer kan skjule latency |
+| Write-back | Oppdater cache, sett dirty bit | Færre writes; dirty victim må håndteres |
+| Write-allocate | Hent block ved write miss, oppdater | Nyttig hvis block gjenbrukes |
+| No-write-allocate | Send write miss videre uten å fylle cache | Unngår å fylle cache med ubrukte blocks |
+
+```{.text .code-model}
+Write-through: CPU ──► Cache ──► Lower level
+Write-back:    CPU ──► Cache [dirty] ──► Lower level later
+                                       (e.g. on eviction)
+```
+
+Write policy bestemmer når en oppdatering sendes videre; buffering bestemmer hvordan ventende writes håndteres. Neste nivå er ikke nødvendigvis disk.
+
+## 2. Memory Hierarchy {.semantic-numbered}
+
+[Full gjennomgang](02-memory-hierarchy.qmd)
+
+**Memory hierarchy:** Små, raske caches holder kopier av data fra større og tregere nivåer. Målet er illusjonen av stort, raskt memory ved at de fleste accesses treffer øvre nivåer.
+
+```{.text .code-model}
+         Faster / smaller / higher cost per byte
+                          ▲
+                       ┌─────┐
+                       │ L1  │  I-cache / D-cache, per core
+                    ┌──┴─────┴──┐
+                    │    L2     │
+                 ┌──┴───────────┴──┐
+                 │       L3        │  often shared
+              ┌──┴─────────────────┴──┐
+              │      DRAM / RAM       │  page cache
+           ┌──┴───────────────────────┴──┐
+           │       Local storage         │  persistent
+        ┌──┴─────────────────────────────┴──┐
+        │     Remote storage / servers      │
+        └───────────────────────────────────┘
+                          ▼
+         Slower / larger / lower cost per byte
+```
+
+| Level | Illustrativ hit cost | Illustrativ capacity |
+|---|---:|---:|
+| L1 | 1 ns | 64 KB |
+| L2 | 4 ns | 256 KB |
+| L3 | 12 ns | 2 MB |
+| DRAM | 100 ns | 10 GB |
+| Data center DRAM | 100 µs | 100 TB |
+| Local non-volatile memory | 100 µs | 100 GB |
+| Local disk | 10 ms | 1 TB |
+| Data center disk | 10 ms | 100 PB |
+| Remote data center disk | 200 ms | 1 XB |
+
+Tallene er størrelsesordener fra pensum, ikke universelle hardwareverdier. Remote storage er ikke et obligatorisk trinn i en vanlig CPU-load.
+
+**Multi-level TLB:** En liten L1 TLB kan støttes av en større L2 TLB, slik at en miss i L1 ikke alltid krever page table walk. TLB cacher translations, ikke data blocks.
+
+**DRAM:** Arbeidsminne fra CPU-ens perspektiv, samtidig som kernel kan bruke RAM som cache for filinnhold på storage.
+
+**Cooperative caching:** Flere maskiner deler samlet cache capacity; remote DRAM kan være raskere enn disk. Lokal storage kan også cache remote innhold, som nettsider.
+
+*Capacity gap · Expensive misses · Locality · Hit cost vs. size*
+
+## 3. When Caches Work and When They Do Not {.semantic-numbered}
+
+[Full gjennomgang](03-when-caches-work-and-when-they-dont.qmd)
+
+### Working Set Model
+
+**Working set:** Data og instructions som et program bruker aktivt i en bestemt periode. Når working set omtrent får plass i cache, gir gjenbruk høy hit rate etter en innledende oppvarming.
+
+```{.text .code-model}
+Hit rate                        Hit rate (Zipf workload)
+100%│           ─────────       100%│                    /
+    │        ╭──                    │                /
+    │      ╭─╯                      │            /
+    │    ╭─╯                        │        /
+    │  ╭─╯  ↑ Knee                  │    /
+  0%└──────────────► Cache size   0%└──────────────────► log(size)
+            Working set                 Gradual improvement
+```
+
+**Knee of the curve:** Kapasiteten der en stor nok del av working set får plass. Mer cache gir deretter avtakende gevinst, men ikke nødvendigvis 100 % hits.
+
+**Thrashing:** Blocks erstattes før de rekker å bli gjenbrukt. Oppstår typisk når det aktive working set ikke får plass, eller placement conflicts gjør den effektive kapasiteten for liten.
+
+```{.text .code-model}
+1 cache slot, alternating references A B A B
+
+Reference:   A      B      A      B
+Slot:       [A]    [B]    [A]    [B]
+Result:      M      M      M      M
+                  evict  evict  evict
+                    A      B      A
+```
+
+**Phase changes:** Working set endres når programmet går over til en annen fase. Context switches kan også fortrenge cached data fra tidligere processes, men tømmer ikke automatisk hele CPU-cachen. Resultatet kan være **bursty miss rates**.
+
+**Working sets across processes:** Summen av aktive datamengder kan overstige shared cache eller RAM, slik at processes fortrenger hverandres data.
+
+**Memory-hierarchy-aware algorithms:** Deler arbeidet i chunks som får plass på et raskt nivå, slik at data gjenbrukes før eviction. External sorting er et eksempel: sorter deler i RAM, og merge dem etterpå.
+
+```{.text .code-model}
+Large input on disk
+       │ split
+       ├── Chunk A ── sort in RAM ── Sorted A ─┐
+       ├── Chunk B ── sort in RAM ── Sorted B ─┼── Merge
+       └── Chunk C ── sort in RAM ── Sorted C ─┘
+```
+
+### Zipf Model
+
+**Zipf distribution:** Requests fordeles etter popularitet fremfor ett avgrenset working set. Noen få objekter er svært populære, mens mange sjeldne objekter utgjør en long tail.
+
+$$
+\operatorname{Frequency}(k)\propto\frac{1}{k^\alpha}
+$$
+
+$k$ er rank (1 = mest populær). Pensummodellen bruker $1<\alpha<2$. Ved $\alpha=1.5$ har rank 1, 2 og 10 relativ frekvens 1, 0.354 og 0.032. Uttrykket er ikke en normalisert sannsynlighet.
+
+| Working Set | Zipf |
+|---|---|
+| Aktiv datamengde med relativt tydelig størrelse | Popularitetsfordeling med heavy tail |
+| Knee når working set får plass | Gradvis gevinst, ingen tydelig terskel |
+| For liten cache kan gi thrashing | Liten cache kan holde populære objekter |
+| Program phases, process memory | Web proxy, nettsider, medieinnhold |
+
+## 4. Memory Cache Lookup {.semantic-numbered}
+
+[Full gjennomgang](04-memory-cache-lookup.qmd)
+
+**Cache entry:** Inneholder normalt tag, valid bit og data block. Hit krever en gyldig entry med matchende tag. Dirty bit kan brukes ved write-back.
+
+```{.text .code-model}
+Physical address: [     Tag     | Index | Block offset ]
+                                    │           │
+                                    ▼           │
+Cache:                        Selected set      │
+                         ┌───┬───┬─────┬────────┐
+                         │ V │ D │ Tag │ Data   │
+                         └───┴───┴─────┴────────┘
+                           valid + tag match?   └──► Byte in block
+```
+
+**Placement flexibility:** Antall cache entries en block kan ligge i. Mer fleksibilitet gir færre placement conflicts, men krever flere tag comparisons. Software caches kan bruke hash tables, trees eller lister. Hardware må gjøre lookup raskt.
+
+### Cache Organizations
+
+| Organization | Tillatt plassering | Lookup |
+|---|---|---|
+| Fully associative | Alle entries | Alle tags, ofte parallelt |
+| Direct mapped | Én fast entry | Én tag |
+| Set associative | En av flere ways i ett bestemt set | Tags i valgt set |
+
+```{.text .code-model}
+Four cache entries, memory blocks 0 and 4
+
+Fully associative      Direct mapped          2-way set associative
+┌──────┬──────┐        Line 0 [0 OR 4]         ┌──────┬──────┐
+│  B0  │  B4  │        Line 1 [  --  ]   Set 0│  B0  │  B4  │
+├──────┼──────┤        Line 2 [  --  ]        ├──────┼──────┤
+│  --  │  --  │        Line 3 [  --  ]   Set 1│  --  │  --  │
+└──────┴──────┘                               └──────┴──────┘
+Any entry              Same index             Same set, two ways
+                       → conflict
+```
+
+**Conflict miss:** Blocks konkurrerer om samme tillatte plassering selv om andre entries er ledige. Direct mapped har bare én mulig victim. Set associative velger mellom ways i samme set; fully associative kan velge blant alle entries.
+
+### Formulas and Address Fields
+
+For byte address $a$, block size $B$, cache capacity $C$, associativity $k$:
+
+$$
+\begin{aligned}
+\text{Block number}&=\lfloor a/B\rfloor\\
+\text{Block offset}&=a\bmod B\\
+\text{Entries}&=C/B\\
+\text{Sets}&=C/(B\cdot k)\\
+\text{Set index}&=\text{Block number}\bmod\text{Sets}
+\end{aligned}
+$$
+
+Direct mapped: $k=1$. Fully associative: ett set. For en vanlig power-of-two modulo-basert cache er offset bits $\log_2 B$, index bits $\log_2(\text{Sets})$ og resten tag bits.
+
+Eksempel: 2 MiB cache med 64 B lines har 32 768 entries; med 8 ways blir det 4096 sets. Fully associative lookup over alle entries kan kreve mye hardware.
+
+### Page Coloring
+
+**Page coloring:** Kernel velger physical frames slik at prosessens pages fordeles over forskjellige grupper av cache sets i en physically indexed cache. Frames med samme color bruker tilsvarende sets og kan konkurrere om de samme ways.
+
+```{.text .code-model}
+Virtual pages           Physical frames              Cache sets
+Page A ───────────────► Frame 0   (color 0) ────┐
+Page B ───────────────► Frame 64  (color 0) ────┴──► Group 0
+Page C ───────────────► Frame 1   (color 1) ───────► Group 1
+
+Spread pages across colors to reduce conflicts.
+```
+
+I pensumets modulo-baserte modell:
+
+$$
+\text{Colors}=\frac{C}{k\cdot\text{Page size}}=\frac{2\text{ MiB}}{8\cdot4\text{ KiB}}=64
+$$
+
+Color 0 gjentas hver 256 KiB; hver color har 32 KiB cache capacity (8 pages). Ni pages med samme color kan konkurrere om åtte ways selv om cachen totalt er mye større. Page coloring endrer ikke VA og er ikke replacement. Reell hardware-indeksering kan avvike fra modellen.
+
+RAM kan konseptuelt ses som fully associative for virtual pages: en page kan plasseres i en egnet ledig frame, men lookup skjer via page tables, ikke parallelle cache-tags.
+
+## 5. Replacement Policies {.semantic-numbered}
+
+[Full gjennomgang](05-replacement-policies.qmd)
+
+**Replacement policy:** Velger hvilken resident page eller cache block som må fjernes når en miss oppstår og alle tillatte plasser er opptatt. Clean data kan normalt forkastes dersom de kan gjenskapes; dirty data må bevares.
+
+| Policy | Victim | Husk |
+|---|---|---|
+| Random | Tilfeldig tillatt entry | Lite bookkeeping |
+| FIFO | Eldst innlastede page | Hit endrer ikke køen |
+| MIN (optimal) | Page brukt lengst frem i tid, eller aldri igjen | Krever framtidskunnskap; teoretisk nedre grense |
+| LRU | Page som ikke er brukt på lengst tid | Hit oppdaterer recency; utnytter temporal locality |
+| LFU | Page med færrest accesses | Popularitet; gamle counters kan trenge aging |
+
+**Reference string:** Rekkefølgen pages etterspørres. En page er en del av virtual memory; en frame er fysisk plass i RAM. Tell også faults ved første innlasting i ledige frames.
+
+```{.text .code-model}
+3 frames, references: A B C A D
+
+Before D:       [ A | B | C ]
+                  ↑
+                 hit A just occurred
+
+FIFO:          [ D | B | C ]   evict A (oldest loaded)
+LRU:           [ A | D | C ]   evict B (oldest use)
+MIN:           depends on references AFTER D
+```
+
+### Exam Example — H2025, Question 25
+
+Tre frames, alle tomme. Reference string: `A B C A D B E F A C D`.
+
+```{.text .code-model}
+Reference   A B C A D B E F A C D
+
+FIFO F1     A A A A D D D D A A A
+     F2     - B B B B B E E E C C
+     F3     - - C C C C C F F F D
+     Fault  F F F . F . F F F F F   = 9
+
+LRU  F1     A A A A A A E E E C C
+     F2     - B B B D D D F F F D
+     F3     - - C C C B B B A A A
+     Fault  F F F . F F F F F F F   = 10
+
+MIN  F1     A A A A A A A A A C C
+     F2     - B B B B B E F F F F
+     F3     - - C C D D D D D D D
+     Fault  F F F . F . F F . F .   = 7
+
+F = fault; . = hit; - = empty frame
+```
+
+MIN kan velge mellom pages som aldri brukes igjen; flere korrekte frame layouts kan gi samme optimale fault count. LRU kan være dårligere enn FIFO for en bestemt sequence.
+
+| Reference string (3 empty frames) | FIFO | LRU | MIN |
+|---|---:|---:|---:|
+| H2023 Q16: `ABABCBDDDAEAEFABC` | 9 | 9 | 7 |
+| H2025 Q25: `ABCADBEFACD` | 9 | 10 | 7 |
+| Caching exercises §3: `7 0 1 2 0 3 0 4 2 3 0 3 2 1 2 0 1 7 0 1` | 15 | 12 | 9 |
+
+Fremgangsmåte: tegn én rad per frame, gå fra venstre til høyre, behold frame contents ved hit, oppdater FIFO/LRU bookkeeping riktig, og se bare på framtidige references ved MIN.
+
+### Sequential Scans and Belady's Anomaly
+
+**Repeated sequential scan:** Med fire frames og `ABCDE ABCDE ABCDE` får FIFO og LRU 15 faults av 15 accesses. MIN får 7; LRU er ikke alltid en god prediksjon hvis working set er større enn kapasiteten.
+
+**Belady's anomaly:** Flere frames kan gi flere faults ved FIFO. FIFO med tre frames gir 9 faults, med fire frames 10 faults, for `ABCDABEABCDE`.
+
+```{.text .code-model}
+FIFO:       A B C D A B E A B C D E
+3 frames:   F F F F F F F . . F F .   9 faults
+4 frames:   F F F F . . F F F F F F  10 faults
+```
+
+**Stack property:** Med $k$ slots er de cached pagene et delsett av pagene i samme policy med $k+1$ slots (samme reference history). MIN og LRU har stack property og får derfor ikke Belady's anomaly; FIFO har den ikke.
+
+*Velg policy ut fra access pattern, miss cost, placement constraints og bookkeeping. LFU passer stabil popularitet; LRU passer temporal locality; Random passer enkel, rask hardware. Variabel object size og ulik fetch cost kan også påvirke valg.*
+
+### Clock and Nth Chance
+
+Eksakt LRU krever registrering av hver access; kernel kan ikke ta en trap ved hver load/store. **Used/accessed bits** gir en billigere indikasjon på aktivitet siden siste nullstilling.
+
+**Clock (Second Chance):** En hand scanner frames i en sirkulær liste. `used=1` gir en ny sjanse: nullstill biten og gå videre. `used=0` gjør pagen til victim.
+
+```{.text .code-model}
+              A(1)  ◄── hand starts here
+               │
+          ┌────┴────┐
+          ▼         ▲
+        B(1)       D(1)
+          │         ▲
+          └──► C(0) ┘
+
+A: 1 → 0, continue
+B: 1 → 0, continue
+C: 0 → replace with X(1)
+Next hand position: D
+```
+
+**Nth Chance:** Teller sweeps uten bruk; en registrert access nullstiller telleren. Reclaim først etter N sjekker uten aktivitet.
+
+**Synchronous replacement:** Velg og håndter victim når en fault trenger plass. **Asynchronous reclamation:** Background kernel thread scanner og cleaner pages på forhånd, slik at ledige frames raskere kan skaffes.
+
+## 6. Memory-Mapped Files {.semantic-numbered}
+
+[Full gjennomgang](06-memory-mapped-files.qmd)
+
+**Memory-mapped file:** En fil kobles til en region i virtual address space. Programmet kan lese og eventuelt skrive filinnhold med vanlige load/store-instructions fremfor separate I/O-system calls. Mapping betyr ikke at hele filen lastes inn i RAM.
+
+**Page cache:** Physical frames i RAM som kernel bruker til å cache filinnhold. Både vanlig file I/O og memory mappings kan gjenbruke de samme file pages.
+
+```{.text .code-model}
+                     File on storage
+                            │
+                            ▼
+                     Page cache (RAM)
+                    ┌───────┴────────┐
+                    │                │
+              read(): copy     mmap(): mapping
+                    │                │
+               User buffer      Virtual addresses
+                    │                │
+                buffer[i]         mapped[i]
+```
+
+| read()/write() | mmap() |
+|---|---|
+| Eksplisitte system calls | Loads/stores etter mapping |
+| Kopiering til/fra user buffer | Kan mappe eksisterende cached frames |
+| Random access via lseek() + read() | Random access via pointer/index |
+| Kostnad: syscall og kopiering | Kostnad: mapping, faults og translation |
+
+**Zero-copy I/O:** Unngår en ekstra kopi mellom page cache og user buffer, ikke all dataoverføring. **Pipelining:** Behandling kan begynne før hele filen er lest. **IPC:** Shared mappings lar processes dele file pages. Store filer kan mappes selv om bare deler er resident.
+
+### Mapping and File Offsets
+
+```{.text .code-model}
+Virtual mapping (contiguous)         Physical RAM        File
+0x70000000 ┌───────────┐                               ┌────────┐
+           │  Page 0   │ ───────────► Frame 7 ◄─────── │ Page 0 │
+0x70001000 ├───────────┤                               ├────────┤
+           │  Page 1   │ ───────────► Frame 2 ◄─────── │ Page 1 │
+0x70002000 ├───────────┤                               ├────────┤
+           │  Page 2   │ not present                   │ Page 2 │
+           └───────────┘                               └────────┘
+```
+
+$$
+\text{File offset}=\text{Mapping file offset}+VA-\text{Mapping start}
+$$
+
+Med mapping start `0x70000000`, file offset 0 og VA `0x70001080`: file offset `0x1080` = 4224 bytes = page 1 + 128 bytes (4 KiB pages).
+
+Mapping offset skal være page-aligned. Antall pages for en fil som mappes fra offset 0: $\lceil\text{file size}/\text{page size}\rceil$. Quiz-eksempel: 9 KiB fil, 4 KiB pages → 3 pages, 3 KiB ubrukt kapasitet i siste page. Dette er avrundet mapping-kapasitet, ikke nødvendigvis 12 KiB resident RAM.
+
+### Demand Paging and Eviction
+
+```{.text .code-model}
+Load / store to mapped virtual address
+                  │
+        TLB lookup / page table
+                  │
+      ┌───────────┴───────────┐
+   Present + allowed      Not present
+      │                       │
+  Access frame            Page fault
+                              │
+                    Validate mapping + permissions
+                              │
+                 Find file + offset / backing data
+                      ┌───────┴───────┐
+                 Already cached     Not cached
+                      │               │
+                 Reuse frame     Allocate frame
+                                      │
+                               I/O if needed
+                      └───────┬───────┘
+                           Update PTE
+                              │
+                      Restart instruction
+```
+
+En gyldig page fault kan løses uten disk-I/O hvis data allerede ligger i page cache. Ved nødvendig I/O kan threaden blokkeres og scheduler kjøre andre threads. Ulovlig tilgang kan gi `SIGSEGV`. TLB kan fylles på nytt når instruksjonen gjenopptas.
+
+**Core map:** Registrerer physical frames. **Reverse mapping:** Lar kernel finne hvilke PTEs som peker til en bestemt frame, også ved shared pages.
+
+```{.text .code-model}
+Process A PTE ───┐
+Process B PTE ───┼──► Physical frame F (victim)
+TLB entries  ────┘               │
+                                 ▼
+                 Disable old mappings / invalidate TLBs
+                                 │
+                      Preserve dirty contents
+                                 │
+                      Reuse F for another page
+```
+
+Rekkefølgen må koordineres med pågående accesses og write-back. TLB shootdown kan være nødvendig for å invalidere stale translations på andre cores.
+
+### Dirty and Use Bits
+
+| Bit | Formål |
+|---|---|
+| Dirty / modified | Pagen er endret; innholdet må bevares før eviction |
+| Use / accessed | Pagen har vært brukt siden siste nullstilling; brukes av replacement |
+
+**Background cleaning:** Skriver dirty pages tilbake før RAM trengs akutt. Kernel må koordinere TLB consistency, nye writes og dirty tracking, ellers kan en modifisert page feilaktig behandles som clean.
+
+**Emulating dirty bit:** Gjør en logisk writable page midlertidig read-only og invalider gamle writable TLB entries. Første lovlige store gir en protection fault; kernel registrerer dirty state, gjenoppretter permission og restarter instruksjonen.
+
+**Emulating use bit:** Gjør en resident page midlertidig not present og invalider relevant TLB entry. Første lovlige access gir fault; kernel registrerer bruk og gjenoppretter mappingen. Dette innebærer ikke nødvendigvis disk-I/O.
+
+```{.text .code-model}
+Dirty emulation: R--  ── first allowed write ──► fault ──► RW-, dirty=1
+Use emulation:   P=0  ── first allowed access ─► fault ──► P=1, used=1
+```
+
+Midlertidig bookkeeping må ikke forveksles med ekte access permissions.
+
+### mmap() in C
+
+`mmap()` returnerer mappingens startadresse eller `MAP_FAILED`. `munmap()` fjerner mappingen; `close()` lukker descriptoren, men fjerner ikke en eksisterende mapping.
+
+```c
+#include <sys/mman.h>
+
+// Assume a valid fd for a nonempty file, and length = file size.
+char *p = mmap(NULL, length, PROT_READ, MAP_PRIVATE, fd, 0);
+if (p == MAP_FAILED) {
+    // Handle error before accessing p.
+} else {
+    char first = p[0];
+    // Use first ...
+    munmap(p, length);
+}
+```
+
+| Argument | Betydning |
+|---|---|
+| `NULL` | La kernel velge VA |
+| `length` | Mappingens lengde i bytes |
+| `PROT_READ`, `PROT_WRITE` | Tillatte accesses |
+| `MAP_SHARED`, `MAP_PRIVATE` | Type mapping |
+| `fd` | File descriptor fra open() |
+| `0` | File offset (page-aligned) |
+
+```{.text .code-model}
+MAP_SHARED                       MAP_PRIVATE (after write)
+Process A ──┐                   Process A ──► Original page
+            ├─► File page                          │
+Process B ──┘       │                              ▼
+                    ▼                             File
+               Backing file     Process B ──► Private copy
+```
+
+**MAP_SHARED:** Writes kan bli synlige for andre mappings og skrives tilbake til filen. `msync(p, length, MS_SYNC)` ber om synkronisering; sjekk returverdi. **MAP_PRIVATE:** Writes gir private endringer via Copy-on-Write; originalfilen endres ikke av dem. `PROT_WRITE` alene bestemmer ikke mapping type.
+
+Ved performance-måling: Sammenlign sequential/random access, warm/cold page cache og real/user/sys time. mmap kan redusere syscalls ved random access, men disk-I/O kan dominere ved cold cache. Ikke sammenlign én cold kjøring med én warm kjøring som om de var like.
+
+## 7. Virtual Memory {.semantic-numbered}
+
+[Full gjennomgang](07-virtual-memory.qmd)
+
+**Demand-paged virtual memory:** Kernel gjør pages resident når de trengs, og frigjør frames ved å forkaste eller lagre mindre aktive pages. Hele address space trenger ikke få plass i RAM samtidig.
+
+### Backing Storage and Resident Set
+
+| Region | Backing / eviction |
+|---|---|
+| Code/text | Executable; clean pages kan hentes på nytt |
+| Shared libraries | Library files; pages kan deles |
+| Initialized data | Opprinnelige verdier fra executable; private endringer må bevares |
+| Heap / stack | Anonymous memory; zero-on-reference og eventuell swap |
+| Memory-mapped files | File offsets; dirty shared pages kan kreve write-back |
+
+**Backing storage:** Stedet en page kan hentes fra eller bevares når den ikke er resident. File-backed memory har en fil som backing; anonymous memory trenger ikke en disk-kopi fra starten. Private file changes kan få anonymous backing gjennom CoW.
+
+**Ephemeral memory:** Data som normalt bare skal bevares mens prosessen lever. Frames og eventuell swap-plass kan frigjøres ved termination.
+
+**Virtual address space:** Prosessens virtuelle adresser med mappings og permissions. **Resident set:** Pagene som faktisk har fysiske frames akkurat nå. Working set beskriver derimot hva prosessen bruker aktivt.
+
+```{.text .code-model}
+Process virtual memory          RAM               Backing storage
+┌──────────────┐
+│ Code page 0  │ ───────────► Frame 2  ◄──────── Executable
+│ Code page 1  │ not present  ─────────────────► Executable
+│ Data page    │ ───────────► Frame 7
+│ Heap page 0  │ ───────────► Frame 1
+│ Heap page 1  │ not present  ─────────────────► Swap (if evicted)
+│ Heap page 2  │ not touched  ─────────────────► Zero on reference
+│ Stack        │ ───────────► Frame 4
+└──────────────┘
+  Virtual size ≠ resident physical memory
+```
+
+### Memory Pressure and Fairness
+
+**Memory pressure:** Etterspørselen etter frames nærmer seg eller overstiger tilgjengelig RAM. Et forenklet estimat er $W_{total}\approx\sum_i W_i$; shared pages kan redusere fysisk behov.
+
+**Global page replacement:** Kernel kan velge en victim fra en annen process enn den som utløste fault. Fleksibel RAM-utnyttelse, men ikke automatisk fairness.
+
+**Pig problem:** En aggressiv process kan stadig be om flere pages og holde used bits på sine gamle pages satt med en refresh thread. Clock gir disse nye sjanser og kan fortrenge andre processes, som dermed får mindre CPU-progress og færre muligheter til å markere sine pages brukt.
+
+```{.text .code-model}
+Pig touches new pages → faults → gains frames
+       │                             │
+       └── refreshes old used bits   ▼
+                          Other processes lose frames
+                                     │
+                         More faults / less progress
+```
+
+**Self-paging:** Beskytter en prosess eller brukers andel av frames. Når andelen er nådd, må prosessen i hovedsak erstatte egne pages. Max-min fairness beskytter mindre andeler og fordeler ubrukt kapasitet videre.
+
+```{.text .code-model}
+12 frames; A needs 8, B needs 4
+
+Rigid quota:   [ A A A A A A | B B B B - - ]
+Flexible:      [ A A A A A A A A | B B B B ]
+
+Rigid quotas protect fairness but may waste capacity.
+```
+
+### Thrashing and Swapping
+
+**Overload condition:** Summen av working sets overstiger tilgjengelig RAM. Ingen replacement policy kan holde alle aktive working sets resident samtidig.
+
+```{.text .code-model}
+Throughput
+    │        ╭────╮
+    │      ╭─╯    ╰╮  Thrashing
+    │    ╭─╯       ╰───
+    │  ╭─╯
+    └────────────────────► Active processes
+           Working sets exceed RAM
+```
+
+Flere processes kan først bedre utnyttelsen, men når aktive pages stadig evictes og hentes tilbake, øker paging-I/O og CPU kan få mindre nyttig arbeid. Lav CPU utilization kan derfor skyldes memory pressure, ikke mangel på processes.
+
+**Swapping (klassisk):** Suspendér en hel process og frigjør frames slik at de gjenværende får plass til sine working sets. Moderne OS bruker også swap om lagring av enkelte anonymous pages uten å suspendere hele prosessen.
+
+```{.text .code-model}
+12 frames available; A, B and C each need 5
+
+Before:  5 + 5 + 5 = 15 > 12 → overload
+After:   [ A A A A A | B B B B B | - - ]
+         C suspended → 10 <= 12
+         Resume C later when capacity is available
+```
+
+| Concept | Formål |
+|---|---|
+| Paging | Dele virtual memory i pages, mappe til frames |
+| Demand paging | Gjøre pages resident ved behov |
+| Page replacement | Velge victim ved behov for frame |
+| Self-paging | Beskytte fordeling mellom processes |
+| Swapping | I klassisk modell: overload control ved å suspendere en process |
+
+### Zero-on-Reference and Copy-on-Write
+
+**Zero-on-reference:** Anonymous pages opprettes og nullinitialiseres ved første behov, ikke nødvendigvis ved reservasjon av hele regionen. Sparer fysisk minne og unødvendig zeroing. En første read kan i noen systemer bruke en shared read-only zero page; write trenger writable backing.
+
+**Copy-on-Write:** Parent og child kan etter `fork()` dele physical pages så lenge de bare leses. En write til en CoW-beskyttet page utløser fault; kernel kan lage en privat kopi og oppdatere mappingen. Unngår umiddelbar kopiering av alle pages. Se også kapittel 05.
+
+```{.text .code-model}
+After fork():       Parent ── R-- ──┐
+                                    ├──► Shared frame
+                    Child  ── R-- ──┘
+
+Child writes:       Parent ────────────► Original frame
+                    Child  ── RW- ─────► Private copy
+```
+
+**First touch:** Første faktiske access til en page. I øvingen reserveres 65 536 × 4096 bytes = 256 MiB, og én byte per page skrives.
+
+```c
+#include <stddef.h>
+#define PAGE_SIZE 4096UL
+#define NUM_PAGES 65536UL
+static volatile unsigned char buffer[NUM_PAGES * PAGE_SIZE];
+
+void touch(void) {
+    for (size_t i = 0; i < sizeof(buffer); i += PAGE_SIZE)
+        buffer[i] = 1;
+}
+```
+
+| Measurement | Forventet observasjon |
+|---|---|
+| Before | Resident memory mye mindre enn 256 MiB |
+| First pass | Page faults, frame allocation, zeroing; RSS øker |
+| Second pass | Normalt raskere hvis pages fortsatt er resident |
+
+**VmRSS:** Linux-felt i `/proc/self/status` som viser resident memory (ikke bare bufferet). Shared pages kan telles i flere processes. Resultat varierer med page size, systembelastning og kernel. Øvingen demonstrerer demand allocation, ikke self-paging.
+
+## 8. Recall Checklist
+
+- Skille cache miss, TLB miss og page fault.
+- Forklare temporal/spatial locality, prefetching, write-through og write-back.
+- Beregne average latency, block offset, cache index, sets og colors.
+- Tegne fully associative, direct mapped og set associative cache.
+- Forklare Working Set Model, Zipf Model og thrashing.
+- Utføre FIFO, MIN, LRU og Clock; forklare Belady's anomaly.
+- Følge en memory-mapped access fra VA til file page, med og uten fault.
+- Forklare MAP_SHARED, MAP_PRIVATE, dirty/use bits og TLB consistency.
+- Skille virtual size, resident set og working set.
+- Forklare Pig problem, self-paging, swapping, zero-on-reference og CoW.

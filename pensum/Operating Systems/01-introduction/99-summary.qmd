@@ -1,0 +1,248 @@
+---
+title: "Introduction – Summary"
+toc-depth: 2
+---
+
+## 1.1 What Is an Operating System? {.semantic-numbered}
+
+**Operating system (OS):** Et lag med software som administrerer datamaskinens ressurser og tilbyr tjenester til applications. General-purpose OS støtter mange forskjellige programmer og brukere; et embedded system har ofte en bestemt oppgave og kan i noen tilfeller kjøre uten OS (bare metal).
+
+```{.text .code-model}
+       Applications / Users
+                ↕
+     ┌────────────────────────┐
+     │   Operating System     │
+     │ Referee · Illusionist  │
+     │         · Glue         │
+     └────────────────────────┘
+                ↕
+     CPU · RAM · Storage · I/O
+```
+
+| OS role | Hovedoppgave | Execution environment |
+|---|---|---|
+| **Referee** | Fordeler ressurser, isolerer applications og tillater kontrollert kommunikasjon. | More constrained |
+| **Illusionist** | Skjuler hardware-begrensninger gjennom abstraction og virtualization. | More powerful |
+| **Glue** | Tilbyr common services og standard interfaces. | More useful |
+
+**Resource allocation:** OS-et bestemmer hvem som får bruke CPU, memory, disk og andre ressurser, og når. Preemption hindrer eksempelvis at et program med en infinite loop monopoliserer CPU-en.
+
+**Fault isolation:** En feil i én application skal ikke forstyrre andre applications eller OS-et. Protection begrenser tilgang til ressurser, mens controlled communication lar programmer samarbeide over beskyttede grenser.
+
+**Virtualization:** Gir programmer illusjonen av ressurser som ikke nødvendigvis finnes fysisk slik programmene ser dem. Abstractions skjuler detaljer ved hardware og gjør programmene enklere å utvikle.
+
+| Physical resource | Abstraction |
+|---|---|
+| CPU | Virtual processor – skjuler deling av CPU-tid |
+| RAM | Virtual memory – skjuler fysisk plassering og deling |
+| Disk / flash | Files og directories – skjuler fysiske blocks |
+| Network | Reliable communication – skjuler packet loss og corruption når protokollen gir pålitelig levering |
+
+**Virtual machine (VM):** Et guest OS kjører mot virtual hardware levert av en host eller Virtual Machine Monitor (VMM), som om det disponerte en egen maskin.
+
+```{.text .code-model}
+┌────────────────┐  ┌────────────────┐
+│ Applications A │  │ Applications B │
+│ Guest OS A     │  │ Guest OS B     │
+│ Virtual HW A   │  │ Virtual HW B   │
+└───────┬────────┘  └───────┬────────┘
+        └──────────┬────────┘
+         Host / VMM (resource sharing)
+                   ↕
+            Physical Hardware
+```
+
+*OS-development · Debugging · Portability · Backward compatibility · Isolation*
+
+**Common services:** Files, directories, communication mechanisms, generic device interfaces, libraries og UI-tjenester gjør at programmer ikke trenger å implementere samme funksjonalitet selv. OS fungerer som et interoperability layer. De samme designproblemene finnes i cloud systems, browsers, databases og parallel runtimes.
+
+[Full gjennomgang](1.1-what-is-an-operating-system.qmd)
+
+## 1.2 Operating System Evaluation {.semantic-numbered}
+
+OS-design balanserer fem kriterier: **Reliability & Availability, Security, Portability, Performance og Adoption.** Et design tradeoff oppstår når en forbedring på ett område har en kostnad på et annet.
+
+### Reliability and Availability
+
+**Reliability:** Hvorvidt systemet gjør det det er designet til å gjøre. OS-feil kan påvirke hele systemet; fault isolation, testing av corner cases og presise abstractions er derfor viktige.
+
+**Availability:** Andelen av tiden systemet er tilgjengelig og kan brukes. Et kompromittert system kan være tilgjengelig uten å være pålitelig; hyppige restarts reduserer availability selv om brukerens data bevares.
+
+```{.text .code-model}
+             Failure            Repaired
+                ↓                   ↓
+  ├── UP ───────┼──── DOWN ─────────┼── UP ──► Time
+      MTTF              MTTR
+  (mean uptime)    (mean repair time)
+```
+
+- **MTTF (Mean Time To Failure):** Gjennomsnittlig driftstid før failure.
+- **MTTR (Mean Time To Repair):** Gjennomsnittlig tid til systemet fungerer igjen.
+
+Supplerende formel fra notatene (enkel vekslende drift/reparasjon-modell):
+
+$$
+A = \frac{MTTF}{MTTF + MTTR}
+$$
+
+Økt MTTF eller redusert MTTR → høyere availability. Reliability og availability er ikke det samme.
+
+### Security
+
+**Security:** Gjør det vanskelig for en attacker å kompromittere systemet, og begrenser konsekvensene av angrep. Vulnerabilities kan skyldes software bugs, manipulert hardware, backdoors eller misbruk av privilegier.
+
+**Virus:** Kode som modifiserer programmer eller OS for å spre seg uten tillatelse. **Keylogger:** Registrerer tastetrykk og kan avsløre privat informasjon.
+
+**Isolated execution:** Untrusted code kjøres med begrensede capabilities. Isolation må kombineres med authorized sharing, fordi applications fortsatt trenger å kommunisere og dele data.
+
+| Begrep | Betydning |
+|---|---|
+| Security policy | Definerer hvem som får gjøre hva. |
+| Enforcement | Håndhever policyen, f.eks. permission checks. |
+
+### Portability
+
+**Portability:** Evnen til å tilpasse OS og applications til nye hardware- og softwaremiljøer. Future-proofing innebærer å unngå designantakelser som blir begrensende senere (f.eks. MS-DOS og 640 KB konvensjonelt minne).
+
+```{.text .code-model}
+             Applications
+                   ↕
+     ┌─────────────────────────┐
+     │          AVM            │
+     │ API · Memory model      │
+     │ Legal instructions      │
+     └─────────────────────────┘
+                   ↕
+           Operating System
+                   ↕
+     ┌─────────────────────────┐
+     │          HAL            │
+     │ Hardware abstraction    │
+     └─────────────────────────┘
+                   ↕
+                Hardware
+```
+
+**Abstract Virtual Machine (AVM):** Execution environment som OS-et tilbyr applications. Et relativt stabilt interface (fixed point) gjør at software og hardware kan utvikles uavhengig av hverandre.
+
+| AVM component | Funksjon |
+|---|---|
+| API | Standardiserte funksjonskall |
+| Memory access model | Abstraction over fysisk memory |
+| Legal instructions | Avgrenser hvilke CPU-instructions applications kan utføre |
+
+**Hardware Abstraction Layer (HAL):** Skjuler hardware-specific detaljer fra resten av OS-et, slik at bare hardware-avhengige deler trenger tilpasning til en ny platform.
+
+AVM gjør applications portable; HAL gjør OS-et portabelt. AVM er ikke det samme som en VM som kjører et helt guest OS.
+
+### Performance
+
+| Metric | Betydning |
+|---|---|
+| Overhead | Ekstra ressursbruk for å implementere OS-mekanismer, f.eks. context switching. |
+| Efficiency | Hvor lite unødvendig ressursbruk som introduseres. |
+| Fairness | Hvordan ressurser fordeles; ikke nødvendigvis helt likt. |
+| Response time (delay) | Tid fra en oppgave starter til den fullføres i denne delen av pensum. |
+| Throughput | Antall fullførte tasks per tidsenhet. |
+| Predictability | Hvor konsistent ytelsen er over tid. |
+
+$$
+\text{Throughput}=\frac{\text{Completed tasks}}{\text{Time}}
+$$
+
+**Predictability:** To systemer kan ha samme gjennomsnittlige response time, men ulik opplevd ytelse: nesten alltid raskt med sjeldne, lange forsinkelser versus jevnt rask respons. Høy throughput garanterer ikke kort response time. I CPU scheduling kan response time bety tid til første kjøring; følg oppgavens definisjon.
+
+### Adoption and Design Tradeoffs
+
+**Adoption:** Hvor utbredt et OS er blant brukere, developers og hardware vendors. Network effect gjør en platform mer verdifull når flere bruker og støtter den.
+
+```{.text .code-model}
+Flere brukere ──► Flere apps / bedre HW-support
+      ▲                         │
+      └──── Mer attraktiv ───────┘
+              platform
+```
+
+**Open systems:** Source code kan endres i tråd med lisensen (Linux). **Proprietary systems:** Utviklingen styres hovedsakelig av leverandøren (Windows, macOS). Standards, compatibility og kommersielle interesser påvirker hvor lett applications kan portes og hvor attraktiv plattformen blir.
+
+**Design tradeoff:** Strengere protection kan øke overhead, stabile interfaces kan begrense endringer, og en liten performance-optimalisering kan introdusere skjøre antakelser og redusere reliability (bokas one-instruction optimization).
+
+[Full gjennomgang](1.2-operating-system-evaluation.qmd)
+
+## 1.3 Operating Systems: Past, Present and Future {.semantic-numbered}
+
+### Technology Trends and OS History
+
+**Moore's Law:** Historisk observasjon av eksponentiell vekst i antall transistorer på integrerte kretser. Hardware forbedres i ulik takt (disk capacity har økt raskere enn disk latency), slik at tidligere designvalg ikke alltid forblir effektive.
+
+```{.text .code-model}
+Runtime libraries ──► Batch processing
+       (Glue)              │
+                           ▼
+                   Multiprogramming
+                   + DMA / interrupts
+                           │
+                           ▼
+                     Time-sharing
+                           │
+                           ▼
+                 PCs / Client-server
+                           │
+                           ▼
+                 Modern / distributed OS
+
+    Expensive CPU ───────────► User time matters more
+    Utilization ─────────────► Responsiveness
+```
+
+| Begrep | Mekanisme / formål |
+|---|---|
+| Runtime libraries | Felles rutiner, særlig I/O, som programmer kan gjenbruke. |
+| Batch OS | Kjører en kø av jobs automatisk for å redusere idle-tid mellom jobs. |
+| Multiprogramming / multitasking | Flere programmer i memory; CPU kan kjøre et annet mens ett venter på I/O. Krever memory protection og isolation. |
+| Time-sharing | Deler CPU-tid mellom aktiviteter for rask interaktiv respons. |
+| Client-server | Clients bruker delte tjenester gjennom nettverket. |
+
+**Direct Memory Access (DMA):** Lar en device overføre data direkte til eller fra memory etter at OS-et har konfigurert overføringen. CPU-en trenger ikke kopiere hvert byte.
+
+**Interrupt:** Hardware varsler CPU-en om en hendelse, eksempelvis fullført DMA-transfer. CPU-en overfører kontroll til OS-ets interrupt handler.
+
+```{.text .code-model}
+Time ───────────────────────────────────►
+
+CPU     A runs | setup | B runs | handler
+                     │                 ▲
+Device               └── DMA to RAM ───┘
+A                    | waiting for I/O | READY
+                                      interrupt
+```
+
+DMA overfører data; interrupt varsler om en hendelse. Multiprogramming utnytter CPU-tiden mens I/O pågår; én CPU trenger ikke kjøre flere instructions samtidig. Interactive events følger tilsvarende flyt: device interrupt → event queue → application behandler input. Web servers håndterer mange korte requests på lignende måte (og kan også bruke polling).
+
+### Modern Operating Systems
+
+| System | Viktige designmål |
+|---|---|
+| Desktop / laptop | Adoption, interactivity, fault isolation |
+| Smartphone | Responsiveness, battery efficiency, privacy |
+| Server | Throughput, response time, resistance to attack |
+| VMM | Low overhead, efficiency, isolation mellom guests |
+| Embedded | Task-specific operation, reliability (safety-critical: Therac-25) |
+| Server cluster | Scale, fault tolerance, responsiveness; abstraction over flere maskiner |
+
+**UNIX-tradisjonen:** macOS har UNIX-avstamning; Android bruker Linux-kernel og bygger på UNIX-lignende prinsipper, uten felles source code-opphav for alle systemene. I Quiz 01 er UNIX det forventede svaret. MS-DOS er quizens eksempel på et non-multitasking OS.
+
+### Future Operating Systems
+
+Mer kritisk infrastruktur øker kravene til security og reliability. Pensum trekker frem store data centers (fault tolerance), multicore (concurrency og scheduling), portable computing (nye input-former), heterogeneous hardware (ulike capabilities) og store storage systems (langvarig, pålitelig lagring). Designprioriteringene endres, men OS-rollene består.
+
+[Full gjennomgang](1.3-operating-system-past-present-and-future.qmd)
+
+::: {.callout-important .semantic-exam title="Viktig til eksamen"}
+- Referee vs. Illusionist vs. Glue; resource management og isolation.
+- Reliability vs. availability; MTTF opp / MTTR ned.
+- Policy vs. enforcement; AVM vs. HAL.
+- Response time vs. throughput; predictability og design tradeoffs.
+- Batch vs. time-sharing; DMA vs. interrupts; multitasking krever protection.
+- Quiz 01: virtualization, embedded/bare metal, UNIX, MS-DOS og Linux.
+:::

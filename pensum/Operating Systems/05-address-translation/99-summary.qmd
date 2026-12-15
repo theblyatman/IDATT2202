@@ -1,0 +1,570 @@
+---
+title: "Address Translation – Summary"
+toc-depth: 3
+---
+
+## 1. Address Translation Concept {.semantic-numbered}
+
+[Full gjennomgang](01-address-translation-concept.qmd)
+
+**Virtual address (VA):** Adressen programmet bruker i sitt eget virtual address space. En C-pointer inneholder normalt en VA, ikke en adresse direkte i fysisk RAM.
+
+**Physical address (PA):** Adressen til en plassering i fysisk memory. Flere processes kan bruke samme VA uten å referere til samme PA.
+
+```{.text .code-model}
+ Process A                 MMU                 RAM
+ VA 0x1000 ────────► Mapping A ────────► PA 0xA000
+
+ Process B
+ VA 0x1000 ────────► Mapping B ────────► PA 0xF000
+                     ▲
+                  Kernel sets
+                  mappings
+```
+
+**Address translation:** Oversetter VA til PA transparent for programmet. Kernel bestemmer mappings og permissions; MMU (Memory Management Unit) håndhever dem ved instruction fetch, load og store. Kernel trenger ikke kjøre ved hver memory access.
+
+| Formål | Prinsipp |
+|---|---|
+| Protection / isolation | Hver process får bare tilgang til tillatt memory. |
+| Memory sharing | Flere mappings kan peke til samme fysiske code, library eller shared data. |
+| Flexible placement | Fysisk plassering kan endres uten å endre programmets VA-er. |
+| Dynamic growth | Heap, stacks og memory-mapped files kan vokse uavhengig. |
+| Sparse address space | Ubrukte virtuelle områder trenger ikke fysisk memory med egnet translation. |
+| Efficiency / portability | Raske oppslag, kompakte tabeller og skille mellom OS-policy og hardware. |
+
+**Protection bits:** Code er typisk `R-X`, writable data `RW-`. En exception kan skyldes en ulovlig tilgang eller en gyldig side som ennå ikke er resident. Kernel avgjør hva som skal skje.
+
+**Relocating loader:** Justerer nødvendige absolute address references ved lasting. Relative references kan ofte beholdes ved samlet flytting. Linker løser symbols og relocations; dynamic linking kobler inn biblioteker under kjøring. Hardware translation muliggjør relocation også etter lasting.
+
+## 2. Base and Bounds {.semantic-numbered}
+
+[Full gjennomgang](02-base-and-bounds.qmd)
+
+**Base and bounds:** Hele processens address space beskrives med ett base/bound-par og plasseres i én sammenhengende fysisk region. `Base` er fysisk startadresse, `Bound` er regionens lengde.
+
+```{.text .code-model}
+ VA ──► [ VA < Bound? ] ── yes ──► [ + Base ] ──► PA
+                │
+                no ──► Exception
+
+ Virtual:       0 ─────────── 3999   Bound = 4000
+                │                │
+ Physical:  10000 ─────────── 13999  Base = 10000
+```
+
+$$
+0\le VA<Bound,\qquad PA=Base+VA
+$$
+
+| Base | Bound | VA | Resultat |
+|---:|---:|---:|---|
+| 4000 | 1000 | 250 | 4250 |
+| 4000 | 1000 | 1000 | Invalid |
+| 4000 | 1000 | 1200 | Invalid |
+
+**Context switch:** Kernel lagrer gammel translation state og laster base/bound for neste process. Threads i samme process deler mapping. User code kan ikke selv endre de privilegerte registrene.
+
+**Fordeler:** Enkel, rask check + addisjon, process isolation og runtime relocation. Bare to translation-verdier per process.
+
+**Begrensninger:** Coarse-grained protection (ingen egne permissions for code/data), lite fleksibel sharing, fysisk sammenhengende memory, kostbar vekst/relocation og external fragmentation. Også virtuelle hull må dekkes fysisk i denne modellen.
+
+```{.text .code-model}
+ RAM: [ A ][ Free 3 MiB ][ B ][ Free 6 MiB ][ C ]
+                   9 MiB free in total
+          8 MiB contiguous request cannot fit
+```
+
+## 3. Segmentation {.semantic-numbered}
+
+[Full gjennomgang](03-segmentation.qmd)
+
+**Segmentation:** Deler address space i logiske regions (code, data, heap, stack) med separat base, bound og permissions. Segmentene kan plasseres uavhengig, men hvert segment må fortsatt være fysisk sammenhengende.
+
+```{.text .code-model}
+ Virtual space       Segment table          RAM (physical order)
+ [ Code  ] ───────►  0: Base C, Bound, R-X   [ Data  ] ← Base D
+ [ Data  ] ───────►  1: Base D, Bound, RW-   [ Other ]
+ [ Heap  ] ───────►  2: Base H, Bound, RW-   [ Code  ] ← Base C
+ [  Gap  ]                                   [ Stack ] ← Base S
+ [ Stack ] ───────►  3: Base S, Bound, RW-   [ Heap  ] ← Base H
+
+ Segment placements are independent, not fixed by VA.
+ Each segment is contiguous in physical memory.
+```
+
+**Segment table:** Segment number velger entry med base, bound, valid state og rights. De resterende adressebitene er offset relativt til segmentet.
+
+```{.text .code-model}
+ VA = [ Segment number | Offset ]
+             │              │
+             ▼              │
+      Segment table         │
+      Base, Bound, R/W/X     │
+             │              │
+             └─ check + add ┘ ──► PA
+```
+
+| Felt | Betydning |
+|---|---|
+| Segment number | Index; s bits gir opptil $2^s$ segments. |
+| Offset | o bits gir maksimalt $2^o$ bytes per segment. |
+| Bound | Faktisk gyldig lengde, ofte mindre enn maksimal offset-kapasitet. |
+| Permissions | Read, write, execute. |
+
+$$
+0\le Offset<Bound_s,\qquad PA=Base_s+Offset
+$$
+
+For segment 2, `Base = 20000`, `Bound = 4000`, `RW-`: offset 500 gir PA 20500 ved read/write. Offset 4000 er invalid, og instruction fetch er ikke tillatt.
+
+**Gaps og segmentation fault:** Tilgang til et unmapped område eller brudd på permissions gir exception. Linux kan levere `SIGSEGV` også på systemer med paging. Hardware oppdager ikke alle C-feil innenfor en gyldig region.
+
+**Shared segments:** To segment tables kan peke til samme code eller shared library med `R-X`, samtidig som writable data er privat. Shared writable memory krever synchronization. Segment-local addresses gjør code uavhengig av plasseringen og segmentnummeret. Multics brukte finmasket segmentation; flere små segments gir fleksibilitet, men større tables.
+
+### Copy-on-Write (CoW)
+
+**Copy-on-Write:** `fork()` gir child en logisk privat kopi av parent sitt address space uten å kopiere alle fysiske data med en gang. Opprinnelig writable private mappings gjøres read-only/CoW i begge processes; kernel kopierer først når en write krever det.
+
+```{.text .code-model}
+ After fork():                 After child writes:
+ Parent ── R-- ─┐              Parent ──► [ Original ]
+                ├─► [ Data ]
+ Child  ── R-- ─┘              Child  ──► [ Copy RW ]
+
+ Write → protection exception → verify CoW → copy if shared
+       → update mapping and permissions → restart write
+```
+
+Sparer memory og kopieringsarbeid, særlig ved `fork()` etterfulgt av `exec()`. I segmentation kopieres segmentet; med paging kopieres bare berørt page. Permanent read-only memory må ikke forveksles med CoW. Gamle writable TLB entries må invalideres ved reduksjon av permissions.
+
+### Zero-on-Reference
+
+**Zero-on-reference:** Utsetter klargjøring og zeroing av memory til første gyldige tilgang. Dette hindrer lekkasje av tidligere processers data og unngår å klargjøre memory som aldri brukes.
+
+```{.text .code-model}
+ Heap: [ Initialized ][ Reserved, not initialized ]
+                       ▲
+                    Bound
+ First valid access beyond bound
+       → exception → zero more memory → increase bound → retry
+```
+
+Dette er segmenteringsmodellen. Med paging allokeres en zeroed frame ved første gyldige reference, og PTE oppdateres. En ulovlig adresse skal ikke utløse gyldig heap-vekst.
+
+### Fragmentation and Growth
+
+**External fragmentation:** Ledig memory finnes, men i hull som hver er for små til ønsket segment. First fit, best fit og worst fit velger ulike hull uten å eliminere problemet.
+
+**Compaction:** Flytter segments slik at ledige hull samles. VA beholdes ved oppdatering av base, men kopiering krever CPU-tid og memory bandwidth.
+
+```{.text .code-model}
+ Before: [A][free][B][free][C][free]
+ After:  [A][B][C][      free      ]
+              ↑ update physical bases
+```
+
+**Segment growth:** Et voksende heap-segment kan kollidere med andre fysiske segments. Stor forhåndsreservasjon sløser memory; liten reservasjon kan kreve relocation. Paging erstatter variabel fysisk allokering med fixed-size frames.
+
+## 4. Paging {.semantic-numbered}
+
+[Full gjennomgang](04-paging.qmd)
+
+**Paging:** Virtual memory deles i fixed-size pages og physical memory i like store page frames. Sammenhengende VA-er kan ligge spredt fysisk, uten external fragmentation ved ordinære frame allocations.
+
+```{.text .code-model}
+ Virtual pages      Page table         Physical frames
+ [ Page 0 ] ─────►  0 → 8               [ Frame 2: Page 1 ]
+ [ Page 1 ] ─────►  1 → 2               [ Frame 4: Page 3 ]
+ [ Page 2 ] ─────►  2 → 15              [ Frame 8: Page 0 ]
+ [ Page 3 ] ─────►  3 → 4               [ Frame15: Page 2 ]
+```
+
+**Page Table:** Mapper VPN (Virtual Page Number) til PFN (Page Frame Number). Hver PTE inneholder frame-identitet, valid/present state og permissions.
+
+| VPN | PFN | Present | Rights |
+|---:|---:|---:|---|
+| 0 | 8 | 1 | R-X |
+| 1 | 2 | 1 | RW- |
+| 2 | — | 0 | — |
+| 3 | 4 | 1 | RW- |
+
+**Page table pointer:** Register/state som angir tabellens plassering i RAM (eventuelt også length). Context switch bytter pointer/translation state, ikke hele tabellen. Threads i samme address space deler table; gamle TLB entries må håndteres.
+
+### Address Translation and Bit Layout
+
+```{.text .code-model}
+ Virtual address  [      VPN      | Page offset ]
+                         │                │
+                    Page table            │ unchanged
+                         │                │
+ Physical address [      PFN      | Page offset ]
+```
+
+For byte-addressable memory, $v$ virtuelle bits, $p$ fysiske bits, page size $P=2^k$ bytes og PTE size $E$ bytes:
+
+| Beregning | Formel |
+|---|---|
+| Offset bits | $k=\log_2 P$ |
+| VPN bits / PFN bits | $v-k$ / $p-k$ |
+| Virtual address space | $2^v$ bytes |
+| VPN | $\lfloor VA/P\rfloor$ |
+| Offset | $VA\bmod P$ |
+| PA | $PFN\cdot P+Offset$ |
+| Virtual pages | $2^{v-k}$ |
+| Physical frames | $2^{p-k}$ ved fullt fysisk address space, ellers RAM/P |
+| Flat page table size | $2^{v-k}\cdot E$ bytes |
+
+**Offset endres aldri** under paging. VPN og PFN kan ha ulik bitbredde.
+
+### Exam Example: 20-bit VA, 256-byte Pages
+
+Fra H2025, oppgave 24 (samme eksempel i pensum):
+
+```{.text .code-model}
+ VA = 0x00EAB
+     [ 0000 0000 1110 | 1010 1011 ]
+           VPN 14        offset AB
+              │              │
+         PTE[14]             │
+          PFN 160            │
+              ▼              ▼
+ PA = [ 0001 0110 0000 | 1010 1011 ] = 0x160AB
+```
+
+- Page size $256=2^8$ → 8 offset bits, 12 VPN bits.
+- $2^{12}=4096$ entries, $2^{20}=1$ MiB virtual address space.
+- Med 4-byte PTE: $4096\cdot4=16$ KiB table.
+- Hvis present bit = 0: page fault; kernel avgjør om tilgangen kan håndteres.
+
+### Physical Allocation, Sharing and Protection
+
+**Free-frame bitmap:** Kernel registrerer ledige frames, velger en frame og oppdaterer PTE. En fysisk frame kan deles mellom mappings.
+
+```{.text .code-model}
+ Frame:  0 1 2 3 4 5 6 7
+ Used:   1 1 0 1 0 0 1 1
+              available frames: 2, 4, 5
+
+ A: VPN 4 ───┐
+             ├──► PFN 42 (shared frame)
+ B: VPN 9 ───┘          ▲
+                       Core map / reverse mapping
+```
+
+**Core map:** Kernel holder informasjon om fysiske frames og hvilke mappings som refererer til dem. Brukes blant annet til sharing og frigjøring.
+
+**CoW / zero-on-reference:** Som under segmentation, men per page. Ikke alle page faults skyldes ulovlige references. Demand loading lar programmet starte før alle nødvendige pages er lastet. Data breakpoints kan implementeres med read-only pages og protection exceptions ved write; debugger må sjekke den faktiske adressen.
+
+**Internal fragmentation:** Ubrukt plass inni en allokert page. Bruker et område bare 1 KiB av siste 4 KiB-page, er 3 KiB ubrukt.
+
+| Små pages | Store pages |
+|---|---|
+| Mindre internal fragmentation | Mer mulig internal fragmentation |
+| Flere entries / mer metadata | Færre entries / mindre metadata |
+
+**Sparse address space:** En flat page table må representere også ubrukte VPN-er. Med 32-bit VA, 4 KiB pages og 4-byte PTE kreves $2^{20}\cdot4=4$ MiB per address space, selv ved få aktive mappings.
+
+## 5. Multi-Level Translation {.semantic-numbered}
+
+[Full gjennomgang](05-multi-level-translation.qmd)
+
+**Multi-level translation:** Organiserer mappings som et tre av tables. Ubrukte regions kan representeres med invalid entries høyt i treet, slik at hele underliggende tables utelates. Det sparer memory, men øker antall oppslag ved en page table walk.
+
+```{.text .code-model}
+ Root table
+ ├─ 0 ─► Lower table A ─► PFNs
+ ├─ 1    Invalid (no lower table)
+ ├─ 2    Invalid (no lower table)
+ └─ 3 ─► Lower table B ─► PFNs
+
+ Only used branches require allocated tables.
+```
+
+**Paged segmentation:** Hvert logiske segment får en egen page table i stedet for én sammenhengende fysisk region. Segment entry inneholder table pointer, length og permissions; PTE inneholder PFN, present og rights. Segment- og page-permissions må begge tillate operasjonen.
+
+```{.text .code-model}
+ VA [ Segment | Page number | Offset ]
+         │          │            │
+    Segment table   │            │
+         └────► Page table       │
+                    │            │
+ PA              [ PFN    |   Offset ]
+```
+
+**Multi-level paging:** VPN deles i flere index-felt, uten separat segmentfelt. L1 velger neste table, L2 velger neste entry osv.; siste entry gir PFN. Offset velger byte i dataframen og inngår ikke i table lookup.
+
+### Two-Level Page Table Walk
+
+```{.text .code-model}
+ VA = [ L1 index | L2 index | Offset ]
+            │          │          │
+            ▼          │          │
+        Root table     │          │
+         [ entry ]     │          │
+            └──────► Lower table  │
+                     [ PTE ]      │
+                        │         │
+ PA =                 [ PFN   | Offset ]
+
+ Invalid entry at any level → exception
+```
+
+### Exam Example: H2024, Oppgave 24
+
+32-bit VA med 8 + 8 + 16 bits. Page size $2^{16}$ bytes. Utdrag fra tabellene i eksamensoppgaven:
+
+| L1 index | Target | L2 index | PFN |
+|---|---|---|---|
+| 0 | Table A | 3 | 0xCACA |
+| 1 | Invalid | — | — |
+| 3 | Table B | 0 | 0xBEEF |
+
+```{.text .code-model}
+ VA  0x0003AB05 = [ 00 | 03 | AB05 ] → 0xCACAAB05
+ VA  0x03008080 = [ 03 | 00 | 8080 ] → 0xBEEF8080
+ VA  0x01044140 = [ 01 | 04 | 4140 ] → invalid
+                    L1   L2   offset
+```
+
+### Table Sizes and Index Bits
+
+| Størrelse | Beregning |
+|---|---|
+| Offset bits | $k=\log_2(P)$ |
+| Sum index bits | $v-k$ |
+| Entries i level med $b$ bits | $2^b$ |
+| Table size | Entries × entry size |
+| Entries hvis table fyller én page | $P/E$ |
+| Index bits hvis $P/E$ er en power of two | $\log_2(P/E)$ |
+| Total table overhead | Summen av bytes i alle faktisk allokerte tables |
+
+**32-bit VA, 4 KiB pages, 4-byte entries:** 12 offset bits, 20 VPN bits, 1024 entries per full table, 10 bits per level. En lower table dekker 4 MiB VA, men bruker bare 4 KiB RAM. Én root + to lower tables = 12 KiB metadata (uten dataframes).
+
+```{.text .code-model}
+ [ L1: 10 bits | L2: 10 bits | Offset: 12 bits ]
+```
+
+**36-bit VA, 16 KiB pages, to like store index-felt:** 14 offset bits, 22 VPN bits, 11 bits per level, 2048 entries per full table. Ved 8-byte entries bruker tabellen 16 KiB. Dette er modellen i H2025, oppgave 24; lik deling må være gitt eller begrunnet.
+
+```{.text .code-model}
+ [ L1: 11 bits | L2: 11 bits | Offset: 14 bits ]
+```
+
+### x86 and Paged Segmentation
+
+**Multi-level paged segmentation:** Segment table velger logisk region, flere page-table levels finner PFN. Kombinerer segment-level og page-level protection.
+
+**Klassisk x86 protected mode:** GDT inneholder segment descriptors (base, limit, access rights); GDTR angir tabellen. Segmentation gir linear address, deretter paging med CR3 som root pointer. Dette er ikke helt det samme som den generelle paged-segmentation-modellen.
+
+```{.text .code-model}
+ x86 logical address → Segmentation (GDT) → Linear address
+                                            │
+                                      Paging (CR3)
+                                            ▼
+                                      Physical address
+
+ 32-bit, non-PAE: [10 | 10 | 12 offset]
+ 48-bit x86-64:  [ 9 | 9 | 9 | 9 | 12 offset]
+```
+
+32-bit: 1024 × 4-byte entries. 48-bit x86-64: 512 × 8-byte entries per level. Begge passer i 4 KiB tables. Vanlig segmentation er i stor grad deaktivert i 64-bit mode. Layout er architecture-specific.
+
+### Software Translation Structures and Portability
+
+**Hardware view:** PTE gir hardware-brukbare mappings/permissions. **OS view:** Kernel vet også hva memory representerer, og hvorfor en access fault oppstår.
+
+| Hardware state | Mulig OS-betydning |
+|---|---|
+| Invalid / not present | Ugyldig adresse, gyldig page ikke lastet, lazy allocation |
+| Read-only | Permanent read-only, CoW eller data breakpoint |
+
+**Memory objects:** Logiske regions som code, shared memory, CoW og mapped files. Kernel administrerer både forward mappings (VA → PA) og reverse mappings (PA → VA, core map).
+
+**Inverted page table:** Organiserer translation-information rundt fysiske frames, fremfor alle mulige VPN-er. En software-representasjon kan bruke hashing av address-space ID og VPN; key må verifiseres, collisions og sharing håndteres.
+
+```{.text .code-model}
+ (Address-space ID, VPN) → Hash → Verify key → PFN / Rights
+```
+
+Software state er ground truth; hardware state kan være en avledet representasjon. Dette skiller OS-policy fra hardware mechanism.
+
+### Translation Structures Compared
+
+| Mechanism | Mapping | Physical placement | Begrensning |
+|---|---|---|---|
+| Base and bounds | Ett par | Hele process contiguous | Coarse protection, sharing, growth |
+| Segmentation | Segment table | Hvert segment contiguous | External fragmentation |
+| Paging | Flat page table | Fixed-size frames | Internal fragmentation, store tables |
+| Paged segmentation | Segment → page table | Fixed-size frames | Flere oppslag |
+| Multi-level paging | Tree of tables | Fixed-size frames | Flere oppslag, mindre sparse overhead |
+| Multi-level paged segmentation | Segment → table tree | Fixed-size frames | Mer kompleks translation |
+
+## 6. Efficient Address Translation {.semantic-numbered}
+
+[Full gjennomgang](06-efficient-address-translation.qmd)
+
+**Translation Lookaside Buffer (TLB):** Liten og rask hardware cache med nylige translations og permissions. Cacher VPN → PFN, ikke selve instructions/data.
+
+| Tag / ASID | VPN | PFN | Rights |
+|---|---:|---:|---|
+| A | 5 | 20 | RW- |
+| B | 5 | 91 | R-X |
+
+**TLB hit:** Matchende mapping finnes; ingen page table walk. Permissions må likevel sjekkes. **TLB miss:** Mapping mangler i TLB; den kan fortsatt være gyldig og resident i RAM. En miss er ikke automatisk en page fault.
+
+```{.text .code-model}
+ CPU VA [ VPN | Offset ]
+          │        │
+          ▼        │
+         TLB       │
+      hit │  miss ─┼─► Page table walk
+          │        │          │
+          │        │    valid mapping → Fill TLB
+          │        │          │
+          ◄────────┼──────────┘
+          ▼        ▼
+       [ PFN  | Offset ] → PA → Data/instruction cache
+
+ Invalid mapping / disallowed access → Exception
+```
+
+**Hardware-managed TLB:** Hardware walker finner og installerer mapping; vanlig miss trenger ikke kernel entry. **Software-loaded TLB:** Miss gir trap; kernel slår opp i software structures, installerer entry og gjenopptar execution. Fleksibelt, men trap/return gir overhead.
+
+**TLB organization:** L1 TLB kan være separat for instruction/data; større L2 TLB kan fange L1 misses. Fully associative: enhver entry kan brukes, mange comparators. Set associative: begrenset set, mindre hardware, mulige conflict misses.
+
+### Translation Cost and Superpages
+
+I pensumets enkle, sekvensielle modell (uten selve data access eller page faults):
+
+$$
+C_{translation}=C_{TLB}+p_{miss}\cdot C_{walk},\qquad p_{miss}=1-hit\ rate
+$$
+
+TLB lookup 1 ns, ekstra walk 100 ns, 99 % hits → $1+0.01\cdot100=2$ ns.
+
+**Superpage:** Én translation dekker et større, sammenhengende og aligned område. Færre TLB entries trengs for samme memory, men fysisk allokering, internal fragmentation og fine-grained protection blir vanskeligere.
+
+$$
+TLB\ coverage=Number\ of\ entries\cdot Page\ size
+$$
+
+256 entries × 4 KiB = 1 MiB coverage. Med større pages kan samme TLB dekke mer memory.
+
+### TLB Consistency
+
+**Stale TLB entry:** En cached translation som ikke lenger samsvarer med PTE. Kan gi feil PA eller feil permissions.
+
+| Situasjon | Håndtering |
+|---|---|
+| Bytte address space uten tags | Flush relevante entries. |
+| Tagged TLB | ASID + VPN identifiserer mapping; gamle entries kan beholdes på tvers av switches. |
+| Gjenbruk av ASID | Gamle mappings med taggen må fjernes. |
+| Økte permissions (R-- → RW-) | Gammel entry kan gi ekstra fault; lazy invalidation kan være mulig etter arkitekturens regler. |
+| Reduserte permissions / invalid / remap | Invalider før gammel tilgang kan brukes ulovlig. |
+
+**TLB shootdown:** Når flere cores har cached mappings for samme address space, må kernel koordinere invalidation på alle relevante cores, ofte med inter-processor interrupts (IPI). Bekreftelse kreves før en gammel frame trygt kan gjenbrukes.
+
+```{.text .code-model}
+ Core 0: Update PTE → Invalidate local TLB ─┐
+                                          ├─ IPI → Core 1: Invalidate
+                                          └─ IPI → Core 2: Invalidate
+                            Wait for acknowledgements
+                                        ↓
+                             Finish change / reuse frame
+```
+
+CoW krever også invalidation av tidligere writable entries selv om PFN ikke endres. Batching kan redusere shootdown overhead.
+
+### Caches and Translation
+
+**Virtually addressed cache:** Lookup med VA kan starte parallelt med TLB lookup, men permission check må fullføres før data brukes. Aliasing oppstår når forskjellige VAs mapper til samme PA; separate cached kopier kan bli inkonsistente. Like VA-er i forskjellige address spaces må heller ikke forveksles.
+
+**Physically addressed cache:** Bruker PA. I enkel modell skjer translation først. Fysisk adressering hjelper med alias-problemet. Page table entries kan selv ligge i vanlige CPU-caches, slik at en walk ikke nødvendigvis går til RAM for hvert level.
+
+```{.text .code-model}
+ VA ──┬─► Virtual cache ─► Data (only if permitted)
+      └─► TLB ──────────► Permissions
+
+ VA ──► TLB / walk ──► PA ──► Physical cache ──► RAM on miss
+```
+
+## 7. Software Protection {.semantic-numbered}
+
+[Full gjennomgang](07-software-protection.qmd)
+
+**Software protection:** Begrenser hva kode kan gjøre med software checks, språkregler eller verification, også innenfor samme address space eller privilege level. Tolkning av hver machine instruction er mulig, men dyrt.
+
+**Sandbox:** Avgrenset execution environment for untrusted code, eksempelvis browser scripts eller kernel extensions. Hardware isolation alene skiller ikke nødvendigvis komponenter innenfor samme process/kernel. Software og hardware protection kan kombineres.
+
+### Single-Language Protection
+
+**Safe language:** Språk og trusted compiler/interpreter/runtime begrenser vilkårlige memory references, control transfers og privileged instructions. Runtime functions må også validere arguments og permissions.
+
+- **Klassiske UNIX packet filters:** Restricted instructions, packet reads og tillatte branches, uten vilkårlige memory operations eller loops i pensumets modell.
+- **JavaScript:** Browser runtime begrenser memory access og systemressurser. Trusted runtime bugs kan bryte boundary.
+- **Garbage collection:** Safe references støtter både GC og protection; GC er ikke i seg selv en sandbox.
+
+### Language-Independent Software Fault Isolation
+
+**Software Fault Isolation (SFI):** Verifiserer eller rewriter machine code for å begrense memory access og control flow uten å stole blindt på compiler. Native Client er et historisk eksempel; pensum nevner også Microsoft Application Domains som software-baserte boundaries.
+
+```{.text .code-model}
+ Untrusted native code
+          │
+   Verifier / Rewriter
+          │
+          ▼
+ [ Protected code ]  ← allowed branch targets
+ [ Allowed data   ]  ← checked loads / stores
+ -------- boundary --------
+ [ Other memory   ]  ← forbidden
+```
+
+**Software base-and-bounds:** Innlagte checks sikrer at hele memory access ligger i tillatt region, ikke bare startadressen. Code må beskyttes mot writes slik at checks ikke fjernes. Unsafe privileged instructions og self-modifying code må avvises eller kontrolleres.
+
+| Control transfer | Kontroll |
+|---|---|
+| Direct branch/call | Verifiser kjent target før execution. |
+| Indirect branch/call | Begrens runtime targets til gyldige entry points. |
+| Return | Også indirect control transfer. |
+
+**Valid entry points:** Range check alene er ikke nok hvis en branch kan hoppe inn i en instruction eller forbi en nødvendig check. Verifier må sikre både direkte og indirekte hopp; target-tabell må beskyttes. Control flow / data flow analysis kan bevise at enkelte checks er overflødige (f.eks. én check før en loop). Code rewriting kan også brukes til å håndtere guest instructions i virtualization.
+
+### Intermediate Code and Verification
+
+```{.text .code-model}
+ Source languages → Compiler → Intermediate representation
+                                          │
+                                 Trusted verifier
+                                     │        │
+                                  Accept    Reject
+                                     ▼
+                               Native execution
+```
+
+**Intermediate representation (IR):** Felles format som gjør verification og portabel code generation enklere. Compiler kan levere safety metadata, men trusted verifier må kontrollere påstandene. Å verifisere et bevis kan være enklere enn full static analysis.
+
+**JVM:** Bytecode verification, runtime checks og safe references håndhever språkregler; resource access må også kontrolleres. Flere språk kan targete JVM, mens C/Fortran sine low-level memory models er vanskeligere å uttrykke direkte.
+
+| | Hardware protection | Software protection |
+|---|---|---|
+| Enforcement | CPU / MMU | Runtime / verifier / rewritten code |
+| Memory | Page/segment rights | Checks / safe references |
+| Control flow | Privilege og execute-regler | Valid branch targets |
+| Boundary | Address space / privilege | Også innenfor samme process |
+| Failure | Hardware exception | Runtime exception / rejected code |
+| Trust | Hardware og kernel | Verifier, runtime, safety-antakelser |
+| Performance | Raske hardware checks | Avhenger av checks og optimization |
+
+## Exam Recall {.semantic-numbered}
+
+- Tegn base/bound, segment table, flat page table og to-level page table uten å se.
+- Regn ut offset, VPN, PFN, antall pages/frames og table sizes fra oppgitt address width og page size.
+- Oversett VA i binær/hex; identifiser invalid entries på alle levels. Skill table size fra page size og memory coverage.
+- Forklar CoW og zero-on-reference med før/etter-diagram, inkludert permissions, exception og oppdaterte mappings.
+- Forklar forskjellen mellom TLB miss, page fault og protection fault; tegn tagged TLB og shootdown.
+- Skill external og internal fragmentation; forklar hvordan paging og multi-level tables løser ulike problemer.
+- Forklar software protection, SFI, safe references, verifier og valid entry points.
+
+*Eksamensankere: H2024 oppgave 24 (two-level walk), H2025 oppgave 24 (paging og bitfordeling), H2025 oppgave 27 (CoW og zero-on-reference). Følg alltid forutsetningene i den konkrete oppgaven.*

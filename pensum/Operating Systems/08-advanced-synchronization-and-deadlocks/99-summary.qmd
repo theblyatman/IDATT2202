@@ -1,0 +1,698 @@
+---
+title: "Advanced Synchronization and Deadlocks – Summary"
+toc-depth: 3
+---
+
+## 1. Multiprocessor Lock Performance {.semantic-numbered}
+
+[Full gjennomgang](01-multiprocessor-lock-performance.qmd)
+
+**Lock contention:** Flere threads konkurrerer om samme lock. Critical sections blir serialisert, og både hyppigheten av acquire-forsøk og tiden locken holdes begrenser parallelism. Linux sin historiske Big Kernel Lock (BKL) illustrerer hvorfor én stor lock kan bli en bottleneck.
+
+### Maximum Speedup
+
+Amdahl's law: Hvis andelen sekvensielt arbeid er $s$, og resten skalerer perfekt med $N$ cores:
+
+$$S(N)=\frac{1}{s+(1-s)/N}$$
+
+For $s=0.05$ er maksimal speedup $1/0.05=20$. Blir den sekvensielle delen fire ganger tregere på grunn av coherence traffic, faller grensen relativt til opprinnelig runtime til $1/(4\cdot 0.05)=5$.
+
+```{.text .code-model}
+One core:       [ serial 5% |      parallel work 95%      ]
+Many cores:     [ serial 5% | short parallel work ]
+More contention:[ serial 20%         | short parallel work ]
+                 ↑ cannot execute simultaneously
+```
+
+Dette er idealiserte grenser, ikke målte speedups.
+
+### Cache Coherence and Write-Back
+
+**Cache coherence:** Hardware koordinerer kopier av samme memory location i forskjellige CPU-caches. Flere cores kan lese samme linje, men skriving krever exclusive ownership i pensumets modell.
+
+**Write-back:** En modifisert cache line trenger ikke umiddelbart skrives til RAM. Ved read miss kan data måtte hentes fra cachen til en annen core som har den oppdaterte verdien.
+
+**Invalidation:** Når en core får skrivetilgang, markeres andre kopier av linjen som ugyldige. **Cache-line ping-pong:** Gjentatte writes fra forskjellige cores flytter ownership frem og tilbake.
+
+```{.text .code-model}
+Before write
+CPU 1 cache             CPU 2 cache
+[ x=5, Read-Only ]      [ x=5, Read-Only ]
+        │                         │
+        └───── Shared memory ─────┘
+
+CPU 1 requests exclusive ownership, writes x=10
+CPU 1 cache             CPU 2 cache
+[ x=10, Exclusive ]     [ Invalid ]
+        │                         │
+        └──── new value ─────────►│  next read miss
+```
+
+| State | Betydning |
+|---|---|
+| Invalid | Ingen gyldig cached kopi |
+| Read-Only | Gyldig lesekopi, kan være delt |
+| Exclusive | Eksklusiv skrivetilgang |
+
+| Event | Transition i forenklet modell |
+|---|---|
+| Local read miss | Invalid → Read-Only |
+| Local write miss | Invalid → Exclusive |
+| Local write på delt linje | Read-Only → Exclusive |
+| Peer read | Exclusive → Read-Only |
+| Peer write | Read-Only / Exclusive → Invalid |
+
+**Directory-based coherence:** Hardware holder oversikt over hvilke caches som har kopier av linjen og hvem som eier den eksklusivt. Dermed kan eieren kontaktes ved read miss, og andre kopier invalideres ved write.
+
+**Atomic read-modify-write:** TAS og CAS trenger normalt exclusive ownership av cache line. Mange atomic acquire-forsøk kan derfor forsinke også eieren som forsøker release.
+
+**Coherence ≠ synchronization:** Coherence koordinerer cached copies, men forhindrer ikke data races i C. Acquire/release ordering gjør tidligere oppdateringer synlige ved korrekt lock-overføring. Memory barriers begrenser reordering av memory operations (Quiz 08).
+
+### True Sharing vs. False Sharing
+
+**True sharing:** Threads bruker samme memory location, f.eks. en shared counter. Tilgangene må koordineres.
+
+**False sharing:** Threads skriver til forskjellige variabler som ligger i samme cache line. Hardware koordinerer hele linjen, så selv logisk uavhengige writes fører til invalidation og cache-line bouncing.
+
+```{.text .code-model}
+               One cache line (e.g. 64 bytes)
+            ┌──────────┬──────────┬───────────┐
+            │ counterA │ counterB │ other ... │
+            └──────────┴──────────┴───────────┘
+                 ▲          ▲
+               CPU 1      CPU 2
+               writes     writes
+
+CPU 1 writes A → CPU 2's entire line invalidated
+CPU 2 writes B → CPU 1's entire line invalidated
+
+With suitable alignment / padding:
+[ counterA | padding ... ] [ counterB | padding ... ]
+        Cache line 0              Cache line 1
+```
+
+False sharing er et performance-problem, ikke automatisk en data race. Separate cache lines, padding/alignment og lokal oppdeling reduserer problemet. 64 bytes er en vanlig, ikke universell, linjestørrelse.
+
+| Shared-counter experiment (pensum) | Cycles per critical section |
+|---|---:|
+| Én thread, ett array | 51 |
+| To threads, separate arrays | 52 |
+| To threads, samme array | 197 |
+| To threads, odd/even entries | 127 |
+
+Odd/even entries illustrerer false sharing selv når forskjellige counters brukes. Tallene er målinger fra en bestemt maskin, ikke generelle kostnader.
+
+## 2. Lock Design Patterns {.semantic-numbered}
+
+[Full gjennomgang](02-lock-design-patterns.qmd)
+
+**Lock design patterns:** Reduser contention ved å endre organisering av data og arbeid, fremfor bare å optimalisere locken. Start enkelt og del opp ved behov; flere locks gjør correctness vanskeligere.
+
+### Fine-Grained Locking
+
+**Coarse-grained locking:** Én lock beskytter en stor datastruktur. Enkel correctness, men også operasjoner på uavhengige data serialiseres.
+
+**Fine-grained locking:** Flere locks beskytter uavhengige deler av shared state. Threads som bruker forskjellige hash buckets, kan arbeide parallelt.
+
+```{.text .code-model}
+Coarse:    A ─┐
+           B ─┼── [ one lock ] ── [ bucket 0 | 1 | 2 ]
+           C ─┘
+
+Fine:      A ─── [ lock 0 ] ─── [ bucket 0 ]
+           B ─── [ lock 1 ] ─── [ bucket 1 ]
+           C ─── [ lock 2 ] ─── [ bucket 2 ]
+```
+
+```c
+// Conceptual bucket access (initialized locks)
+Bucket *b = &table->buckets[key % N_BUCKETS];
+pthread_mutex_lock(&b->lock);
+b->count++;
+pthread_mutex_unlock(&b->lock);
+```
+
+**Resizing problem:** Bucket-locks alene beskytter ikke mot at hele tabellen endres. `get()` og `put()` kan ta en table read lock før bucket-locken, mens `resize()` tar table write lock. Alternativer er å ta alle bucket-locks i fast rekkefølge eller dele tabellen i regioner som kan vokse separat. Gamle pointers, lock lifetime og felles tellere må fortsatt beskyttes.
+
+```{.text .code-model}
+get/put                         resize
+Table READ                      Table WRITE (exclusive)
+    ↓                               ↓
+Bucket lock                     Change table layout
+Use one bucket                  Unlock table
+Unlock bucket
+Unlock table
+```
+
+### Per-Processor Data and Ownership
+
+**Per-processor data structures:** Hver CPU bruker primært sine egne datastrukturer, f.eks. cache tables eller memory heaps. Færre cores deler locks og cache lines, og processor affinity kan bevare locality.
+
+```{.text .code-model}
+CPU 1 ──► [ local heap / cache 1 ]
+CPU 2 ──► [ local heap / cache 2 ]
+CPU 3 ──► [ local heap / cache 3 ]
+                    ↕
+          Rebalance / transfer if needed
+```
+
+Preemption og migration må håndteres: Per-CPU data er ikke automatisk thread-safe. `free()` må returnere memory til riktig heap eller bruke sikker overføring; lokal kapasitet kan måtte rebalanseres.
+
+**Ownership:** Bare én thread har eksklusiv tilgang til et objekt om gangen. Objektet kan overføres via en synkronisert queue; tidligere eier må da slutte å bruke det. C håndhever ikke dette automatisk.
+
+```{.text .code-model}
+Network thread       Parse thread          Render thread
+   object ──► [Q1] ──► object ──► [Q2] ──► object
+   owns              owns                  owns
+              ownership transfers
+```
+
+En heap per thread er beslektet med ownership; en global heap kan brukes ved mangel på lokale ressurser.
+
+**Commutative interface design:** Operasjoner som kan bytte rekkefølge uten å endre resultatet interfacet garanterer, er lettere å parallellisere. Unix `open()` må returnere laveste ledige file descriptor; et hypotetisk API med vilkårlige unike handles kunne brukt mer uavhengige lokale samlinger.
+
+### Staged Architecture
+
+Arbeidet deles inn i stages med egne workers og private data. Producer-consumer queues overfører requests mellom stages; samme type arbeid kan gi bedre cache locality.
+
+```{.text .code-model}
+                [ Connect ]
+                     ↓ queue
+                [ Read + Parse ]
+                   /          \
+          [ Read Static ]   [ Generate Dynamic ]
+                   \          /
+                    [ Send ]
+```
+
+**Bottleneck:** Throughput begrenses av den tregeste nødvendige stagen. **Backpressure:** En bounded queue kan blokkere eller avvise nytt arbeid når kapasiteten er brukt opp; en ubegrenset queue kan vokse til memory er oppbrukt. Flere workers hjelper ikke hvis alle venter på samme lock.
+
+| Pattern | Hva deles opp? | Trade-off |
+|---|---|---|
+| Fine-grained | Lock-beskyttelsen | Operasjoner på flere deler blir kompliserte |
+| Per-processor | Data | Migration, rebalancing og deling |
+| Ownership | Tilgang over tid | Sikker ownership transfer |
+| Staged | Arbeid | Queue overhead, bottleneck, backpressure |
+
+## 3. MCS Locks {.semantic-numbered}
+
+[Full gjennomgang](03-mcs-locks.qmd)
+
+**TAS (Test-and-Set):** Alle ventere utfører gjentatte atomic read-modify-write på én shared lock. Dette krever normalt exclusive ownership selv når locken allerede er BUSY.
+
+**TTAS (Test-and-Test-and-Set):** Threads leser først locken og forsøker atomic acquire når den ser ledig ut. Reduserer trafikk mens locken holdes, men alle kan konkurrere igjen ved release. Lesingen må også være atomic i C.
+
+**Adaptive spinning / backoff:** Pauser mellom acquire-forsøk reduserer trafikken, men kan forsinke respons når locken blir ledig.
+
+**MCS (Mellor-Crummey and Scott):** Queue-based spinlock hvor hver ventende thread spinner på sin egen waiting variable. Eieren overfører locken direkte til neste node i FIFO-køen, slik at ikke alle konkurrerer om samme cache line ved release.
+
+```{.text .code-model}
+TAS / TTAS:
+  T1 ──┐
+  T2 ──┼──► [ shared lock ]
+  T3 ──┘
+
+MCS:
+  Owner A             Waiting B           Waiting C
+  [ next ──────────► ][ next ──────────► ][ next=NULL ]
+  [ wait=F ]          [ wait=T ]          [ wait=T ]
+                           ▲                   ▲   ▲
+                      B spins here       C spins   tail
+
+Release A → B.wait=FALSE; C continues local spinning.
+```
+
+| Field | Betydning |
+|---|---|
+| `tail` | Siste node; NULL når locken er ledig |
+| `myTCB->next` | Etterfølger som skal overta |
+| `myTCB->needToWait` | Eget waiting flag |
+
+**CAS (Compare-and-Swap):** Sammenligner en memory location med forventet verdi og oppdaterer atomisk bare dersom verdiene stemmer. Forhindrer at samtidige innsettinger overskriver `tail`. Hver acquisition trenger en egen node; pensum bruker en TCB-node.
+
+### Acquire and Release
+
+```{.text .code-model}
+Acquire:
+  Initialize own node: next=NULL, needToWait=TRUE
+  CAS loop: replace tail with own node, remember oldTail
+  If oldTail == NULL: acquire directly
+  Else: oldTail.next = own node; spin on own needToWait
+
+Release:
+  CAS(tail, own node, NULL) succeeds → FREE
+  Otherwise wait until own next != NULL
+  next.needToWait = FALSE → direct handoff
+```
+
+**Release race:** Endring av `tail` og kobling av `next` er separate operasjoner. Hvis B har endret `tail`, men ennå ikke satt `A.next`, må A vente på koblingen etter at CAS feiler. Å skrive `tail=NULL` uten CAS kunne mistet B.
+
+```{.text .code-model}
+A (owner)                     B (joining)
+                              CAS tail: A → B
+CAS(tail,A,NULL) fails
+A.next == NULL → wait
+                              A.next = B
+B.needToWait = FALSE ───────► B owns lock
+```
+
+| Lock | Waiting | Passer best |
+|---|---|---|
+| TAS | Atomic attempts på shared line | Lav contention |
+| TTAS | Reads, så atomic attempt | Begrenset contention |
+| MCS | Local spinning, FIFO handoff | Høy contention / mange cores |
+
+MCS reduserer coherence traffic, men fjerner ikke serialisering av critical section. Køadministrasjon koster ved lav contention; en descheduled successor kan forsinke resten av køen. Local spinning krever at flaggene ikke selv gir false sharing. Ved lang ventetid kan blocking queueing locks være bedre.
+
+*Pseudokode: tail, next og flagg krever atomics og riktig memory ordering i C.*
+
+## 4. Read-Copy-Update (RCU) {.semantic-numbered}
+
+[Full gjennomgang](04-read-copy-update.qmd)
+
+**Readers/writers lock:** Flere readers kan lese samtidig, men acquire/release oppdaterer ofte en shared reader-counter. For mange korte reads kan denne telleren bli en bottleneck.
+
+**RCU:** Readers leser uten en vanlig shared read lock. Writer klargjør en ny versjon og publiserer den atomisk; tidligere readers kan fortsette på gammel versjon. Optimalt ved mange korte reads og få writes.
+
+**Restricted updates:** Writer må organisere endringen slik at readers aldri ser en halvferdig struktur. Kopier nødvendig data, oppdater kopien og publiser pointeren med riktig memory ordering. Hele objektet trenger ikke kopieres hvis deler kan oppdateres sikkert.
+
+```{.text .code-model}
+Before:    current ──► [ V0: value=10 ] ◄── Reader A
+Prepare:                [ V1: value=20 ] ◄── Writer
+Publish:   current ──► [ V1: value=20 ] ◄── Reader B
+                       [ V0: value=10 ] ◄── Reader A
+Reclaim:                V0 freed only after grace period
+```
+
+**Multiple concurrent versions:** Gamle og nye versjoner kan eksistere samtidig. Readers ser ikke nødvendigvis nyeste verdi; ved behov for en konsistent versjon hentes pointeren én gang.
+
+**Grace period:** Sikrer at read-side critical sections som var aktive før perioden startet, er avsluttet før gammel memory frigjøres. Nye readers som bare bruker den nye versjonen trenger ikke fullføre først. Ellers risikerer tidligere readers use-after-free.
+
+```{.text .code-model}
+Time ─────────────────────────────────────────────►
+Reader A: [ read V0 ───────────────── ]
+Writer:        copy/update | publish V1
+Grace period:              |───────────| free V0
+Reader B:                      [ read V1 ───────── ]
+```
+
+| Conceptual API (ikke POSIX) | Formål |
+|---|---|
+| `readLock()` / `readUnlock()` | Beskytter levetiden under lesing |
+| `writeLock()` / `writeUnlock()` | Serialiserer writers i pensumets modell |
+| `publish()` | Atomisk publisering med ordering |
+| `synchronize()` | Vent på relevante tidligere readers |
+| `quiescentState()` | Registrer sikkert punkt |
+
+### RCU Linked List
+
+```{.text .code-model}
+Insert at head:
+Before: head ───────► A ──► B
+Build:         N ───► A ──► B
+Publish: head ─► N ─► A ──► B
+Old reader can still start at A.
+
+Delete A:
+Before: head ─► N ─► A ──► B
+Unlink: head ─► N ───────► B
+                     A ──► B   (old reader may hold A)
+Grace period → free(A)
+```
+
+Reader traverserer listen under read-side protection og kopierer resultatet før `readUnlock()`. Insert trenger ikke grace period hvis ingen gammel memory frigjøres. Ved delete: **unlink → synchronize → free**. Oppdaterte lenker krever korrekt RCU publication/dereference.
+
+### Scheduler-Based Grace Period
+
+**Quiescent state:** Et punkt der RCU kan fastslå at en CPU ikke lenger kjører en relevant tidligere reader. I pensumets forenklede kernel-modell hindrer lokale interrupt masks vanlig interrupt-drevet preemption under korte lesinger.
+
+```{.text .code-model}
+Writer: publish → increment globalCounter → wait
+CPU 1:  read old → finish → quiescentCount = globalCounter
+CPU 2:  read old ──────────→ finish → quiescentCount = globalCounter
+Writer: all relevant counts >= target period → free old
+```
+
+`readLock()` deaktiverer lokale interrupts i denne modellen, `readUnlock()` gjenoppretter interrupt-state. Lesinger må ikke blokkere. Dette er ikke generell Linux RCU eller et user-space API. Counters krever synchronization.
+
+Writers kan frigjøre write lock før `synchronize()`, slik at neste writer kan publisere enda en versjon. Det kan finnes flere versjoner samtidig, men bare én writer holder write locken om gangen i pensumets modell (H2024). RCU som generell mekanisme setter ikke i seg selv antall writers.
+
+| Mechanism | Readers | Writers / trade-off |
+|---|---|---|
+| Mutex | Én thread | Enkel, serialisering |
+| RWLock | Flere samtidige | Eksklusiv writer; shared read-counter |
+| RCU | Ingen vanlig shared read lock | Publication, grace period, ekstra memory |
+
+**MCS vs. RCU:** MCS gjør venting mer effektiv under høy lock contention; RCU reduserer behovet for read-lock contention. OBL3 fremhever atomic hardware operations som grunnlag. RCU-readers må ikke bruke ubeskyttede pointers etter at read-side protection avsluttes.
+
+## 5. Deadlock Fundamentals {.semantic-numbered}
+
+[Full gjennomgang](05-deadlock-fundamentals.qmd)
+
+**Deadlock:** En gruppe threads venter på hverandre i en lukket kjede, slik at ingen i gruppen kan utføre handlingen de andre venter på. Dette er et liveness-problem, selv om alle locks beskytter shared state korrekt.
+
+**Starvation:** En thread får ikke gjort fremskritt på ubestemt tid, mens andre kan fortsette. Deadlock medfører starvation for de fastlåste threadene, men starvation alene innebærer ikke deadlock.
+
+| Resource | Betydning | Eksempel |
+|---|---|---|
+| Preemptable | Kan tas tilbake og senere gjenopptas trygt | CPU-tid |
+| Non-preemptable | Kan ikke tas fra eieren midt i arbeidet uten risiko | Mutex |
+
+CPU-preemption frigjør ikke automatisk locks som threaden holder.
+
+### Opposite Lock Ordering
+
+```{.text .code-model}
+Thread A                  Thread B
+acquire(lock1)            acquire(lock2)
+acquire(lock2) → WAIT     acquire(lock1) → WAIT
+
+A holds L1, needs L2      B holds L2, needs L1
+       └────────── DEADLOCK ──────────┘
+```
+
+Deadlock avhenger av interleaving: Hvis A får begge locks før B tar sin første, kan begge fullføre. Vellykkede testkjøringer beviser derfor ikke at koden er deadlock-free.
+
+### Deadlocks Beyond Mutexes
+
+**Nested waiting:** En condition-variable wait frigjør bare mutexen som er gitt som argument. En ytre lock kan fortsatt hindre threaden som skal endre predicaten og signalisere.
+
+```{.text .code-model}
+Thread A                     Thread B
+acquire(L1)
+acquire(L2)
+wait(cv,L2)                  acquire(L1) → WAIT
+  releases L2                cannot reach signal(cv)
+  STILL HOLDS L1
+  waits for B's signal
+```
+
+**Bidirectional bounded buffers:** To threads sender til hver sin buffer før de mottar fra den andre. Når begge buffere fylles, blokkerer begge på `put()` før de når `get()`. Ressursen er ledig bufferplass, ikke nødvendigvis en mutex.
+
+```{.text .code-model}
+A ── put ──► [ buffer1: FULL ] ── get ──► B
+A ◄── get ── [ buffer2: FULL ] ◄── put ── B
+Both wait to put before reaching get → deadlock
+```
+
+**Dining Philosophers / Dining Lawyers:** Fem personer trenger hver to tilstøtende spisepinner. Hvis alle tar én først, kan alle bli ventende på den neste.
+
+```{.text .code-model}
+P1 holds C1 → waits for C2
+P2 holds C2 → waits for C3
+P3 holds C3 → waits for C4
+P4 holds C4 → waits for C5
+P5 holds C5 → waits for C1
+         ↑_____________│
+```
+
+### Four Necessary Conditions
+
+| Condition (pensum) | Betydning |
+|---|---|
+| Bounded resources (mutual exclusion) | Begrenset antall samtidige eiere |
+| No preemption | Ressursen må frigjøres av eieren |
+| Wait while holding (hold and wait) | Holder én ressurs mens man venter på en annen |
+| Circular waiting | Lukket kjede av gjensidig venting |
+
+Alle må være til stede for denne typen ressurs-deadlock. At et program tillater alle fire, betyr ikke at det allerede er deadlocked. Med flere instanser kan en cycle brytes når en thread utenfor sirkelen frigjør en ressurs.
+
+**Resource allocation graph:** Viser hvem som venter på og hvem som holder ressurser. Request edge: `Thread → Resource`. Allocation edge: `Resource → Thread`. Med én instans per ressurs, blokkerende requests og ingen preemption er en cycle tilstrekkelig for deadlock; se del 8.
+
+## 6. Deadlock Prevention {.semantic-numbered}
+
+[Full gjennomgang](06-deadlock-prevention.qmd)
+
+**Prevention:** Faste designregler hindrer minst én av de fire nødvendige betingelsene. En tidlig tildeling kan gjøre senere deadlock mulig selv om ingen blokkerer ennå; prevention forbyr den risikable strukturen på forhånd.
+
+| Betingelse | Metode | Begrensning |
+|---|---|---|
+| Bounded resources | Garanter nok tilgjengelige ressurser til fremdrift | Ekstra kapasitet koster og må faktisk kunne brukes |
+| No preemption | Gjør ressursen trygt preemptable | Mutex kan beskytte uferdig state |
+| Wait while holding | Frigjør før venting eller alloker alt koordinert | Kan bryte atomicity eller redusere concurrency |
+| Circular waiting | Global lock ordering | Må gjelde alle relevante acquisitions |
+
+**Sufficient resources:** Fem personer og seks fritt delbare pinner gjør at minst én kan få to når alle holder én. Dette gjelder bare dersom den ekstra pinnen faktisk kan brukes. Reservering av plass i TCB for ready/waiting lists hindrer at en nødvendig queue-insertion selv krever ny memory allocation.
+
+**Resource preemption:** Physical pages kan i noen tilfeller flyttes til disk og gjenopprettes senere. Å ta tilbake en mutex er derimot normalt utrygt fordi eieren kan være midt i å oppdatere shared state.
+
+### Release Before Waiting
+
+```{.text .code-model}
+Unsafe:                        Safer, IF invariants permit:
+lock(A)                        lock(A)
+update x                       update x
+call B.bar()  // may wait      unlock(A)
+update y                       call B.bar()
+unlock(A)                      lock(A)
+                               recheck state, update y
+                               unlock(A)
+```
+
+En blokkerende operasjon i et annet shared object skal ikke holde en ytre lock som hindrer nødvendig fremdrift. Omskrivingen krever at invariants holder før release, og at `x` og `y` ikke må oppdateres atomisk sammen.
+
+**Acquiring resources together:** En manager tildeler alle nødvendige ressurser koordinert, eller ingen. To etterfølgende `lock()`-kall er ikke én atomisk tildeling. Full reservasjon kan redusere utnyttelse og concurrency.
+
+### Global Lock Ordering
+
+Alle threads tar locks i stigende global rekkefølge. Ventekjeder kan da ikke gå fra høyere til lavere rang og danne en sirkel.
+
+```{.text .code-model}
+Before                        After
+A: L1 → L2                    A: L1 → L2
+B: L2 → L1                    B: L1 → L2
+   circular wait possible        B waits without holding L2
+
+moveItem(2 → 5): lock(2), lock(5)
+moveItem(5 → 2): lock(2), lock(5)
+```
+
+Regelen gjelder acquisition; reverse release order er vanlig, men ikke selve garantien. Ved samme bucket tas bare én lock. Samme prinsipp gjelder directory-locks og Dining Philosophers med nummererte pinner.
+
+```c
+// Same order in both producer and consumer.
+sem_wait(&semP);
+sem_wait(&semC);
+// Update shared stock_count
+sem_post(&semC);
+sem_post(&semP);
+```
+
+Begge semaphores initialiseres til 1. Dette hindrer circular waiting mellom dem, men etablerer ikke en bounded buffer eller garanterer at stock_count er innenfor kapasiteten. Kodefragmentet forutsetter vellykkede semaphore-operasjoner.
+
+## 7. Deadlock Avoidance and Banker's Algorithm {.semantic-numbered}
+
+[Full gjennomgang](07-bankers-algorithm.qmd)
+
+**Avoidance:** Vurderer hver resource request under kjøring og godkjenner den bare dersom systemet fortsatt er safe. Mer fleksibelt enn å reservere alt på forhånd, men krever kjente maksimumsbehov.
+
+| State | Betydning |
+|---|---|
+| Safe | Minst én rekkefølge lar alle få resten av maksimumsbehovet, fullføre og frigjøre ressurser |
+| Unsafe | Ingen slik garanti; fremtidige requests kan gi deadlock |
+| Deadlocked | En gruppe venter allerede uten mulighet til fremdrift |
+
+Unsafe ≠ deadlocked. En safe sequence er en mulig fullføringsrekkefølge, ikke nødvendigvis schedulerens faktiske kjøreplan.
+
+### Resource Accounting
+
+| Variable | Betydning |
+|---|---|
+| `Maximum[i]` | Threadens oppgitte maksimale behov |
+| `Allocation[i]` | Allerede tildelte ressurser |
+| `Need[i]` | Gjenværende maksimalt behov |
+| `Available` | Ledige ressurser akkurat nå |
+| `Work` | Simulert tilgjengelige ressurser |
+| `Finished[i]` | Om threaden er simulert ferdig |
+
+$$Need=Maximum-Allocation$$
+
+$$Available=Total-\sum_i Allocation_i$$
+
+Med flere ressurstyper er Available/Work vektorer og Maximum/Allocation/Need matriser. Alle sammenligninger gjøres komponentvis.
+
+### Safety Test and Request Handling
+
+```{.text .code-model}
+Safety test:
+  Work = Available; all Finished = false
+  Find unfinished i with Need[i] <= Work
+         │
+         ├── found → Work += Allocation[i]
+         │           Finished[i] = true → repeat
+         │
+         └── none  → all Finished?
+                       yes: SAFE
+                       no:  UNSAFE
+```
+
+Vi legger til **Allocation**, ikke Maximum, fordi de ekstra ressursene først måtte tas fra Work. Testen endrer ingen fysiske allocations.
+
+| Request check | Handling |
+|---|---|
+| `Request[i] > Need[i]` | Avvis ugyldig request |
+| `Request[i] > Available` | Vent på ressurser |
+| Ellers | Simuler tildeling og kjør safety test |
+| Safe | Behold tildeling |
+| Unsafe | Rollback; vent |
+
+```{.text .code-model}
+Temporary grant:
+Available     -= Request[i]
+Allocation[i] += Request[i]
+Need[i]       -= Request[i]
+```
+
+Sjekk, simulering og commit må synkroniseres. Ved venting kan en condition variable frigjøre resource manager-locken slik at andre kan returnere ressurser. Etter wakeup må både availability og safety kontrolleres på nytt i en `while`-løkke. Ugyldige requests skal avvises, ikke vente.
+
+### Worked Example: Eight Memory Pages
+
+Pensumets eksempel med én ressurstype og totalt 8 ikke-preemptable pages:
+
+| Thread | Maximum | Allocation | Need |
+|---|---:|---:|---:|
+| A | 4 | 3 | 1 |
+| B | 5 | 2 | 3 |
+| C | 5 | 2 | 3 |
+| Total | 14 | 7 | |
+
+`Available = 8 - 7 = 1`. Selv om summen av maksimumsbehovene er 14, kan ressursene gjenbrukes.
+
+```{.text .code-model}
+Initial physical allocation
+[ A A A | B B | C C | free ]
+                       1 free
+
+Safety test:
+Work=1 ── A needs 1; release 3 ──► Work=4
+       ── B needs 3; release 2 ──► Work=6
+       ── C needs 3; release 2 ──► Work=8
+
+Safe sequence: A → B → C  (or A → C → B)
+```
+
+| Request for last free page | New Allocation (A,B,C) | New Need (A,B,C) | Safety result |
+|---|---|---|---|
+| C requests 1 | (3,2,3) | (1,3,2) | Work=0; no thread can finish → unsafe |
+| A requests 1 | (4,2,2) | (0,3,3) | Work: 0→4→6→8 → safe |
+
+**Available does not mean safe:** C må vente selv om det finnes en ledig page. A kan få den fordi A deretter kan fullføre og frigjøre sine ressurser. Tilstanden etter en hypotetisk grant til C er unsafe, ikke nødvendigvis deadlocked.
+
+*Trade-offs:* Kjent maksimum, kostnad ved safety test, ledige ressurser kan holdes tilbake. Threads må faktisk få CPU-tid, fullføre og frigjøre ressurser; algoritmen gir ikke en scheduling-garanti.
+
+## 8. Deadlock Detection and Recovery {.semantic-numbered}
+
+[Full gjennomgang](08-deadlock-detection-and-recovery.qmd)
+
+**Detection:** Systemet registrerer gjeldende resource allocations og pending requests for å finne en eksisterende deadlock. Vanlige pthread mutexes gir ikke automatisk generell deadlock detection/recovery.
+
+**Recovery:** Bryter ventingen og gjenoppretter konsistent state. Å tvinge en mutex til å bli ledig er ikke nødvendigvis trygt hvis eieren har utført bare halve oppdateringen (f.eks. trukket penger fra én konto uten å legge dem til en annen).
+
+### Recovery Mechanisms
+
+**Fallback:** Fortsett uten ressursen dersom applikasjonen har en trygg alternativ handling, f.eks. ved timeout mot en tjeneste. Timeout er ikke i seg selv bevis på deadlock.
+
+**Transaction:** En gruppe operasjoner behandles som én samlet endring. Ved deadlock kan en transaction aborteres, endringene rulles tilbake og ressursene frigjøres før retry. Uferdige endringer må ikke allerede være grunnlag for andre transactions som ikke kan angres.
+
+```{.text .code-model}
+Transaction A waits for B
+Transaction B waits for A
+            ↓
+Select victim B → abort → rollback → release resources
+            ↓
+A completes and commits; B retries later
+```
+
+| Operation | Formål |
+|---|---|
+| Begin | Start fra konsistent state |
+| Commit | Godkjenn hele endringen |
+| Abort / rollback | Angre endringer før ressurser frigjøres |
+| Retry | Forsøk transaction på nytt |
+
+**Victim selection:** Samme transaction må ikke stadig velges for abort. Aldersbasert prioritering, gjerne med bevart alder ved restart, reduserer starvation.
+
+**Wound-wait:** Eldre requester kan tvinge en yngre holder til å abortere; yngre requester venter på eldre holder. Ventekanter får én aldersretning, så cycles unngås. Dette er prevention, ikke detection.
+
+**Optimistic concurrency control:** Transactions gjør arbeid uten å holde vanlige locks gjennom hele operasjonen, validerer før commit og aborterer/retry ved konflikt. Kan unngå lock-based deadlocks under arbeidet, men commit må fortsatt synkroniseres. Mange konflikter gir bortkastet arbeid.
+
+### Resource Allocation Graphs
+
+```{.text .code-model}
+          request            allocation
+ (A) ─────────────► [L2] ────────────► (B)
+  ▲                                      │
+  │ allocation                           │ request
+  └────────────── [L1] ◄─────────────────┘
+
+A waits for B; B waits for A.
+```
+
+**Wait-for graph:** Med én instans per ressurs kan ressursnodene fjernes: `A → B → A`. En cycle betyr deadlock i modellen med blokkerende requests og ingen preemption.
+
+Med flere instanser er en cycle ikke nok. En thread utenfor sirkelen kan frigjøre en instans som bryter ventingen.
+
+### Detection with Multiple Resources
+
+Detection bruker faktiske ventende `Request`, ikke gjenværende `Need` fra Banker. Testen simulerer at en thread som får oppfylt sin nåværende request, kan fullføre og returnere ressursene uten nye blokkerende requests.
+
+```{.text .code-model}
+Work = Available
+Finished[i] = (Allocation[i] == zero vector)
+
+While an unfinished i has Request[i] <= Work:
+    Work += Allocation[i]
+    Finished[i] = true
+
+Remaining unfinished resource holders → deadlocked
+```
+
+Threads uten allocations kan være blokkert av deadlock, men holder ikke ressurser som opprettholder den. Derfor markeres de ferdig i denne standardvarianten. Testen gjelder nåværende venting, ikke fremtidige requests.
+
+### Example: Cycle Without Deadlock
+
+To instanser av X og én av Y. Ingen er ledige.
+
+| Thread | Allocation (X,Y) | Request (X,Y) |
+|---|---|---|
+| A | (0,1) | (1,0) |
+| B | (1,0) | (0,0) |
+| C | (1,0) | (0,1) |
+
+```{.text .code-model}
+A holds Y; waits for X ──► B holds X (can finish)
+                       └─► C holds X; waits for Y (held by A)
+
+Work=(0,0) ── B finishes ──► (1,0)
+           ── A finishes ──► (1,1)
+           ── C finishes ──► (2,1)
+
+Cycle A → X → C → Y → A, but NO deadlock.
+```
+
+Med én X og én Y, der A holder X og ber om Y mens B holder Y og ber om X, blir Work=(0,0) og ingen kan fullføre: deadlock.
+
+### Strategy Comparison
+
+| Strategy | Når? | Hva? |
+|---|---|---|
+| Prevention | Design | Bryt en nødvendig betingelse |
+| Avoidance | Før grant | Bevar safe state med kjent Maximum/Need |
+| Detection | Etter venting | Bruk current Request/Allocation/Available |
+| Recovery | Etter detection | Gjenopprett fremdrift og konsistent state |
+
+Timeout kan gi false positives hvis en operasjon bare er treg. Grafbasert eller matrisebasert detection krever at systemet registrerer ressursavhengigheter. Detection/recovery passer når deadlocks er sjeldne og rollback/fallback er trygg; ellers er prevention eller avoidance mer egnet.
+
+## Recall Checklist {.semantic-numbered}
+
+- Forklar hvorfor coherence traffic begrenser speedup, og skill true sharing fra false sharing.
+- Gjengi de fire lock design patterns og deres trade-offs.
+- Tegn en MCS queue med tre TCB-noder; forklar local spinning og CAS ved release.
+- Tegn en RCU timeline med publication, samtidige versjoner og grace period; forklar hvorfor unlink må komme før free.
+- Identifiser deadlocks i lock ordering, nested CV waits og bounded buffers.
+- Gjengi de fire nødvendige betingelsene og hvordan hver kan brytes.
+- Beregn Need, Available og safe sequence; vurder en ny request med Banker's algorithm.
+- Skill RAG med én instans fra flere instanser, og gjennomfør detection med Request.
+- Forklar rollback, wound-wait og optimistic concurrency control.
+
+*Eksamensankere:* False sharing (H2023 oppgave 15, H2024 oppgave 15, H2025 oppgave 26); RCU writers (H2024 oppgave 16, pensumets serialiserte writer-modell); lock contention, MCS, RCU og atomic instructions (OBL3, spørsmål 6); Quiz 08. Bruk full gjennomgang for implementasjonsdetaljer og flere øvingsoppgaver.

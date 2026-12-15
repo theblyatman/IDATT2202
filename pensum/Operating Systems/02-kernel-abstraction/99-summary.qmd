@@ -1,0 +1,641 @@
+---
+title: "Kernel Abstraction – Summary"
+toc-depth: 2
+---
+
+## 01 – The Process Abstraction {.semantic-numbered}
+
+**Process abstraction:** OS-et gir hvert program et protected execution environment, selv om CPU, RAM og devices deles med andre programmer. Illusionist-rollen skaper illusjonen av egne ressurser; Referee-rollen håndhever protection og fordeler ressursene.
+
+```{.text .code-model}
+              Process abstraction
+            ┌─────────┼──────────┐
+            ▼         ▼          ▼
+        Execution   Private    Protection
+         (Thread)   memory   (Limited rights)
+                 (Address space)
+            └─────────┼──────────┘
+                  OS + Hardware
+                        ↕
+              Shared physical machine
+```
+
+**Thread:** En execution flow som utfører instructions innenfor en process. CPU state beskriver hvor threaden befinner seg i execution og hvilke verdier den arbeider med.
+
+| CPU state | Funksjon |
+|---|---|
+| PC (Program Counter) | Execution point / neste instruction i den forenklede modellen |
+| SP (Stack Pointer) | Peker på gjeldende stack |
+| General registers | Midlertidige verdier og pointers |
+| Processor status | Flags, privilege level og annen processor state |
+
+**Address space:** Processens virtuelle adresser med mappings og permissions. Samme virtual address kan referere til forskjellig fysisk minne i forskjellige processes.
+
+```{.text .code-model}
+Process A             Physical RAM              Process B
+ VA 0x1000 ────────► [ A private data ]
+ VA code ──────────► [ Shared RO code ] ◄────── VA code
+                     [ B private data ] ◄────── VA 0x1000
+                     (separate mappings)
+```
+
+**Independent state:** To kjøringer av samme executable kan dele read-only code, men har normalt separate mutable data, heap, stack og CPU state. En global teller som starter på 0 og økes én gang gir derfor `1` i begge kjøringene.
+
+**Process isolation:** En process kan ikke uten videre lese eller endre andre processes sitt private minne. Dette gir fault isolation, samtidig som OS-et kan tillate kontrollert deling.
+
+**Protection:** Begrenser processens rettigheter til memory, instructions, files og devices. Nødvendig for reliability, security og privacy; portability er et annet designmål. Forelesningens bredere address-space-modell omfatter også processens *set of rights*.
+
+*Direct execution · Hardware enforcement · Controlled sharing · Limited rights*
+
+[Full gjennomgang](01-process-abstraction.qmd)
+
+## 02 – Process {.semantic-numbered}
+
+**Program:** Passive instructions og data. En executable image er resultatet av compilation og linking, og inneholder machine instructions og informasjon om initial static data.
+
+**Process:** En instance av et program under execution med eget state og restricted rights. Den eksisterer også når den er READY, blocked eller midlertidig stoppet.
+
+```{.text .code-model}
+Source code ── compile + link ──► Executable on disk
+                                         │
+                                  OS loads/maps
+                                         ▼
+                                Process address space
+                                + PCB + CPU context
+                                         │
+                                         ▼
+                                    User execution
+```
+
+### Process Address Space
+
+```{.text .code-model}
+High virtual addresses
+ ┌───────────────────────────────┐
+ │ Stack: calls, local state     │
+ │         ↓ grows downward      │
+ ├───────────────────────────────┤
+ │           Free space          │
+ ├───────────────────────────────┤
+ │         ↑ grows upward        │
+ │ Heap: dynamic allocations     │
+ ├───────────────────────────────┤
+ │ .bss: zero-initialized data   │
+ │ .data: initialized data       │
+ ├───────────────────────────────┤
+ │ Text: machine instructions    │
+ └───────────────────────────────┘
+Low virtual addresses
+```
+
+Forenklet layout; moderne allocators og mappings kan organisere minnet annerledes.
+
+| Region | Innhold / levetid |
+|---|---|
+| Code / Text | Machine instructions; normalt executable, ikke writable |
+| Data / BSS | Global og static variables; static storage gjennom hele execution |
+| Stack | Function calls, local variables, saved registers og return information |
+| Heap | Dynamic allocations; beholdes til `free()` eller process termination |
+
+**Stack frame:** Lokal state knyttet til et function call. Når funksjonen returnerer, opphører levetiden til automatiske lokale variabler; noen kan ligge i registers fremfor RAM.
+
+```{.text .code-model}
+Stack / registers                 Heap
+┌───────────────────┐            ┌──────────────┐
+│ int *p            │ ─────────► │ malloc block │
+│ Local pointer     │            │ sizeof(int)  │
+└───────────────────┘            └──────────────┘
+```
+
+Pointeren og objektet den peker på har ulik levetid. `free(p)` frigjør blokken, ikke den lokale pointervariabelen.
+
+### Process Control Block (PCB)
+
+**PCB:** Protected kernel structure som representerer en process. Den inneholder eller refererer til process identity, ressurser, memory mappings og execution contexts.
+
+```{.text .code-model}
+        Protected kernel memory
+   ┌───────────────────────────────┐
+   │ PCB                           │
+   ├───────────────────────────────┤
+   │ Identity: PID                 │
+   │ Memory mappings / permissions │ ──► User address space
+   │ Open resources                │
+   │ Scheduling information        │
+   │ Saved execution state / refs  │ ──► Thread contexts
+   └───────────────────────────────┘
+            Not user-writable
+```
+
+PCB er ikke en del av processens user address space. User code må ikke kunne endre saved privilege state eller administrative kernel metadata.
+
+| Process | Thread |
+|---|---|
+| Protection boundary og ressurser | Execution flow |
+| Code, data, heap, open files | Egen PC, SP, registers og stack |
+| Kan inneholde flere threads | Kan planlegges og kjøres |
+
+**Praktisk:** `getpid()` gir processens PID, `ps -o pid,ppid,comm` viser identity og parent, `echo $$` gir shell PID, og `./program &` starter en background process. Samme program startet flere ganger får separate PIDs.
+
+[Full gjennomgang](02-process.qmd)
+
+## 03 – Dual-Mode Operation {.semantic-numbered}
+
+**Dual-mode operation:** Hardware skiller mellom user mode og kernel mode, slik at untrusted application code kan kjøre direkte på CPU-en uten å få alle privilegier. Software-emulering av hver instruction ville gitt stor overhead.
+
+| User mode | Kernel mode |
+|---|---|
+| Vanlige arithmetic instructions, branches og tillatte memory accesses | Privileged instructions og kontroll over protection |
+| Begrensede rights | Kan konfigurere devices, timer og memory protection |
+| Ber om kernel services via system calls | Del av trusted computing base |
+
+**Mode bit:** Privilege indicator i processor status. Hardware bruker denne til å kontrollere instructions og memory accesses. User code kan ikke selv gi seg kernel privileges.
+
+**Principle of least privilege:** Kode får kun rettighetene den trenger. Eksempelvis trenger ikke GUI å kjøre i kernel mode.
+
+### Three Hardware Protection Mechanisms
+
+```{.text .code-model}
+          User code / Direct execution
+                        │
+         ┌──────────────┼──────────────┐
+         ▼              ▼              ▼
+    Privileged       Memory         Hardware
+    instructions    protection      timer
+    ────────────    ──────────      ────────
+    What may        Which           Kernel regains
+    code do?        addresses?      CPU control
+```
+
+**Privileged instruction:** Instruction som krever tilstrekkelig privilege, f.eks. å endre protection registers eller interrupt masking. Et ulovlig forsøk i user mode gir processor exception. Ikke alle instructions som kernel utfører er privileged.
+
+**Memory protection:** Hardware kontrollerer instruction fetches, loads og stores ut fra kernel-konfigurerte mappings og permissions.
+
+**Base and Bound:** I kapittel 02 er Base startadressen og Bound den eksklusive sluttadressen i et tillatt fysisk område.
+
+```{.text .code-model}
+Physical memory
+┌──────────────┬────────────────────────┬──────────────┐
+│ Not allowed  │   Process memory       │ Not allowed  │
+└──────────────┴────────────────────────┴──────────────┘
+               Base = 1000              Bound = 2000
+               Allowed: 1000 ... 1999
+```
+
+$$
+Base \le Address < Bound
+$$
+
+Hele en flerbyte access må ligge innenfor området. Bare kernel kan endre registrene.
+
+| Begrensning | Konsekvens |
+|---|---|
+| Heap/stack growth | Vanskelig med uavhengig vekst innenfor ett sammenhengende område |
+| Memory sharing | Vanskelig å dele utvalgte regions |
+| Physical addresses | Loading og relocation blir komplisert |
+| External fragmentation | Ledig RAM kan være splittet i små hull |
+
+**Virtual addresses:** Skiller memory layout fra fysisk plassering; paging tillater mer fleksible mappings.
+
+::: {.callout-note .semantic-information}
+Kapittel 05 bruker også en relocation-modell der Bound er områdets lengde: $0 \le VA < Bound$, $PA = Base + VA$. Skill konvensjonene.
+:::
+
+**ASLR (Address Space Layout Randomization):** Varierer plasseringen av virtuelle memory regions mellom kjøringer for å gjøre adresser mindre forutsigbare. Erstatter ikke memory protection.
+
+**Hardware timer:** Kernel programmerer timeren slik at et interrupt gir kernel control tilbake selv om user code kjører i en infinite loop. Dette muliggjør preemptive scheduling; user code kan ikke deaktivere beskyttelsen.
+
+[Full gjennomgang](03-dual-mode-operation.qmd)
+
+## 04 – Types of Mode Transfer {.semantic-numbered}
+
+**Mode transfer:** Kontrollert overgang mellom user mode og kernel mode. Slike overganger forekommer ofte og innebærer ikke nødvendigvis et bytte av process.
+
+```{.text .code-model}
+User mode                      Kernel mode
+                                ┌───────────────────┐
+ Interrupt ───────────────────► │                   │
+ Processor exception ─────────► │  Kernel handler   │
+ System call ─────────────────► │                   │
+                                └─────────┬─────────┘
+                                          │
+ ◄──── Resume / start / switch / upcall ──┘
+```
+
+| Event | Timing | Eksempel |
+|---|---|---|
+| Interrupt | Asynchronous | Timer, disk, network |
+| Processor exception | Synchronous med instruction | Divide-by-zero, illegal access, page fault |
+| System call | Synchronous og intentional | `read()`, `write()` |
+| Trap | Synkron transfer til kernel i pensumets terminologi | Exception eller system call |
+
+**Interrupt:** Hardware event som gir kernel control uavhengig av hvilken instruction programmet utfører. En timer kan utløse preemption; I/O completion kan gjøre en blocked thread READY.
+
+**Polling:** CPU sjekker jevnlig device status. Interrupts unngår kontinuerlig polling, men polling kan være nyttig ved svært korte waits eller høy event rate.
+
+**DMA (Direct Memory Access):** Controller flytter data mellom device og RAM uten at CPU kopierer hvert ord. Kernel setter opp transferen; completion kan utløse interrupt. En vanlig memory load gir ikke et eget completion interrupt.
+
+```{.text .code-model}
+Time ──────────────────────────────────────────►
+CPU:     A requests I/O │ B executes │ handler │ ...
+Device:                 │ DMA → RAM  │ done ───┘
+Thread A:               │ WAITING    │ READY
+```
+
+**Processor exception:** Hendelse utløst av en instruction. Kernel kan håndtere en restartable page fault og prøve instructionen på nytt, eller rapportere en feil/avslutte processen.
+
+**System call:** User programmet ber kernel om en tjeneste via et kontrollert entry point. En vanlig function call eller branch gir ikke kernel privileges.
+
+### Kernel-to-User Transfers
+
+| Transfer | Hva gjenopprettes? |
+|---|---|
+| Start new process | Konstruert initial context |
+| Resume current | Saved state til samme thread |
+| Context switch | Saved state til en annen thread |
+| Upcall | Prepared state for en user-level handler |
+
+**Context switch:** Kernel lagrer execution context til én thread og gjenoppretter en annen. Ved processbytte må riktig address space også aktiveres.
+
+```{.text .code-model}
+A (user) ── timer ──► Kernel: save A → choose B → restore B
+                                                     │
+                                                     ▼
+                                                  B (user)
+
+A (user) ── syscall ► Kernel: service → restore A ──► A (user)
+                      Mode transfers, no context switch required
+```
+
+Process termination er ikke i seg selv en return til den terminerte processens user mode.
+
+[Full gjennomgang](04-mode-transfers.qmd)
+
+## 05 – Safe Mode Transfer {.semantic-numbered}
+
+**Safe mode transfer:** Overfører control mellom modes uten å eksponere usikker CPU state eller gi user code uautoriserte privileges. PC, SP, registers og privilege level må koordineres.
+
+| Requirement | Hvorfor? |
+|---|---|
+| Limited entry | User code kan ikke velge vilkårlig kernel entry point og hoppe over checks |
+| Atomic state change | Ingen usikker mellomtilstand blir synlig under overgangen |
+| Transparent, restartable execution | Saved state kan gjenopprettes når execution skal fortsette |
+
+Atomic state change betyr ikke nødvendigvis at alle registers fysisk endres i samme clock cycle.
+
+### Interrupt Vector Table (IVT)
+
+**IVT:** Kernel-controlled table som knytter event types til handlers. Kernel setter opp tabellen; hardware bruker riktig vector eller entry mechanism. Både tabellen og dens base register må være beskyttet.
+
+```{.text .code-model}
+ Event / vector      Protected IVT        Kernel code
+                       ┌─────────┐
+ Timer ──────────────► │ pointer │ ─────► timer handler
+ I/O ────────────────► │ pointer │ ─────► I/O handler
+ Divide by zero ─────► │ pointer │ ─────► exception handler
+ ...                   └─────────┘
+```
+
+På noen arkitekturer har system calls separat entry mechanism.
+
+### User Stack vs. Kernel Interrupt Stack
+
+```{.text .code-model}
+User memory                         Protected kernel memory
+┌─────────────────┐                ┌──────────────────────┐
+│ User stack      │                │ Kernel stack/context │
+│ Function frames │                │ Handler local state  │
+│ Local variables │                │ Saved registers      │
+│                 │                │ Saved user PC        │
+│ User SP ────────┤                │ Saved user SP ───────┼──► user stack
+└─────────────────┘                │ Saved status         │
+                                   └──────────────────────┘
+                                     Kernel SP while handling
+```
+
+**Kernel stack:** Protected memory for handler state og saved context. User SP kan være ugyldig, stacken full, unmapped eller user-controlled; kernel kan derfor ikke stole på den ved entry. Pensumets to-stack-modell forenkler at threads vanligvis har egne stacks og at separate per-CPU interrupt stacks også kan brukes.
+
+### Entry and Return
+
+```{.text .code-model}
+USER: PC, SP, registers, status
+       │ interrupt / exception / syscall
+       ▼
+Hardware: controlled entry + protect critical state
+       │  (relevant interrupts temporarily masked)
+       ▼
+Kernel: safe stack + selected handler
+       │ save remaining registers
+       ▼
+Handle event / scheduling decision
+       │ restore required registers
+       ▼
+Controlled return-from-kernel
+       │ restore permitted status, PC, SP
+       ▼
+USER: resume / restart / other context
+```
+
+Hardware og software samarbeider; nøyaktig save/restore-rekkefølge er arkitekturavhengig. Etter interrupt fortsetter execution normalt der den ble avbrutt, etter syscall normalt etter trap, og ved restartable fault kan samme instruction prøves på nytt.
+
+**Interrupt masking:** Utsetter delivery av relevante maskable interrupts mens kritisk state etableres eller beskyttes. Masking sletter normalt ikke eventet; non-maskable interrupts og synkrone exceptions har egne regler.
+
+**Interrupt handler:** Må håndtere hendelsen raskt og unngå blocking i interrupt context. Mer omfattende arbeid kan utsettes eller delegeres til kernel threads; de kan varsles eller vekkes. Top-half/bottom-half-terminologi og masking varierer mellom OS. Lokal interrupt masking stopper ikke andre CPU cores.
+
+::: {.callout-important .semantic-exam title="Viktige skiller"}
+En user stack er ikke trusted kernel memory. En handler må bevare nødvendig CPU state, men syscall return values kan endres bevisst. User code må ikke kunne kontrollere IVT, privilege state eller hardware interrupt masking.
+:::
+
+[Full gjennomgang](05-safe-mode-transfer.qmd)
+
+## 06 – Secure System Calls {.semantic-numbered}
+
+**Secure system call:** Kernel utfører en protected operation på vegne av user code, etter kontroll av arguments og permissions. Safe mode transfer beskytter control flow; secure syscall beskytter selve operasjonen og dataene.
+
+**Calling convention / ABI:** Avtale om system call number, arguments, registers/stack og return values. C calling convention og syscall ABI trenger ikke være identiske.
+
+```{.text .code-model}
+Application: open("notes.txt", O_RDONLY)
+               │
+          User stub / libc
+    arguments + system call number
+               │
+──────────── syscall / trap ────────────
+               ▼
+        Kernel syscall handler
+    validate number → dispatch
+               ▼
+           Kernel stub
+    safe copy + validate arguments
+               ▼
+       Kernel implementation
+    permission checks + operation
+               ▼
+        Result / copy-to-user
+──────────── controlled return ─────────
+               ▼
+          User application
+```
+
+**User stub:** Tilpasser vanlig function call til system call ABI. **Kernel stub:** Henter og validerer arguments, sørger for trygg dataoverføring og kaller implementasjonen.
+
+### Validation and TOCTOU
+
+| Check | Hva må kontrolleres? |
+|---|---|
+| Locate arguments | Riktige registers/stack etter ABI |
+| Validate address range | Hele memory range, permissions, size/address overflow |
+| Validate parameters | Values, format, size, resource identity og rights |
+| Copy before checking content | Samme protected copy må valideres og brukes |
+| Copy results back | Destination må være writable; håndter faults kontrollert |
+
+**TOCTOU (Time Of Check To Time Of Use):** Kontrollert state kan endres før den brukes, f.eks. hvis en annen thread endrer en user string etter validation.
+
+```{.text .code-model}
+Unsafe: check user data ──► user changes data ──► use user data
+
+Safer:  validate range / safe copy
+                      ↓
+               Kernel-owned copy
+                      ↓
+             Validate copied content
+                      ↓
+                 Use same copy
+```
+
+Dette løser ikke automatisk andre TOCTOU-problemer, som endringer i file system under pathname lookup.
+
+| Call | Kontroller / resultat |
+|---|---|
+| `open(path, O_RDONLY)` | Safe filename copy, flags, access permissions; returnerer fd eller error |
+| `read(fd, buf, n)` | Valid fd, writable buffer, gyldig count; returnerer antall bytes eller error |
+| `read(invalid_fd, ...)` | Normalt `-1`, `errno = EBADF` |
+| `read(valid_fd, invalid_ptr, n)` | Kan gi `EFAULT` når kopiering kreves |
+
+Kernel kjenner memory mappings, ikke nødvendigvis lengden på C-arrayet. Application må fortsatt oppgi riktig buffer capacity.
+
+**Praktisk:** `strace ./program` viser system calls og return values/errors; libc kan bruke `openat()` for `open()` og utføre flere syscalls enn de synlige C-kallene.
+
+[Full gjennomgang](06-secure-system-calls.qmd)
+
+## 07 – Starting a New Process {.semantic-numbered}
+
+En ny process har ingen tidligere saved context. Kernel konstruerer initial state og gjenbruker den sikre return-from-kernel-mekanismen for å starte user execution.
+
+```{.text .code-model}
+Executable image
+       ↓
+Allocate / initialize PCB
+       ↓
+Create address space + load/map code and data
+       ↓
+Allocate user stack + protected kernel stack
+       ↓
+Copy program arguments / prepare registers
+       ↓
+Construct initial saved context
+       ↓
+Scheduler selects context → controlled return
+       ↓
+User mode: startup routine → main() → exit()
+```
+
+| Initial state | Innhold |
+|---|---|
+| PC | Entry point, ofte `_start`, ikke nødvendigvis `main()` |
+| SP | Gyldig aligned user stack |
+| Status | User mode og tillatte flags |
+| Registers | Initial values etter ABI |
+
+Code og initial data etableres fra executable, `.bss` initialiseres til null, og nødvendige pages kan lastes ved behov. Kernel stack må være klar før første instruction.
+
+**Arguments:** `./program hello 42` gir normalt `argc = 3`, `argv[0] = "./program"`, `argv[1] = "hello"`, `argv[2] = "42"` og `argv[3] = NULL`. Strings og pointers etableres typisk på initial user stack.
+
+**Start stub:** Runtime setter opp nødvendig state og kaller `main()`. Forenklet modell:
+
+```c
+void start(int argc, char **argv)
+{
+    int status = main(argc, argv);
+    exit(status);
+}
+```
+
+Dette er pseudokode, ikke faktisk Linux `_start`. `exit()` kan flush-e runtime buffers før kernel rydder opp og gjør exit status tilgjengelig for parent.
+
+| UNIX/Linux | Windows |
+|---|---|
+| `fork()` oppretter child med logisk tilsvarende image | `CreateProcess()` oppretter process fra executable |
+| `exec()` erstatter process image | Ny executable lastes ved creation |
+| Copy-on-write kan utsette fysisk kopiering | Creation og innlasting kombinert i modellen |
+
+[Full gjennomgang](07-starting-a-new-processes.qmd)
+
+## 08 – Upcalls {.semantic-numbered}
+
+**Upcall:** Kernel varsler en application om et event ved å forberede execution av en predefined user-level handler. UNIX signals er et eksempel; upcalls kan ses som virtualized interrupts/exceptions på user level.
+
+*User-level scheduling · Asynchronous I/O completion · IPC · User-level exception handling · Resource allocation changes*
+
+| Signal | Typisk betydning |
+|---|---|
+| `SIGINT` | Interrupt request (Ctrl+C) |
+| `SIGTERM` | Request om termination |
+| `SIGSEGV` | Ulovlig memory access |
+
+**Signal disposition:** Default action eller installert handler; `SIGKILL` og `SIGSTOP` kan ikke fanges eller ignoreres.
+
+**Signal masking:** Utsetter delivery av bestemte signals. Pending signals kan leveres når de unmaskes; vanlige UNIX signals kan coalesce. En signal handler kjører i user mode, på normal eller alternate user stack.
+
+```{.text .code-model}
+User code A ──────────────┐
+                          │ event / kernel entry
+                          ▼
+Kernel: pending signal + check mask/disposition
+        save original PC, SP, registers, status
+        build signal frame on user stack
+        prepare handler PC and SP
+                          │ controlled return
+                          ▼
+User signal handler ───► signal trampoline / sigreturn
+                          │ kernel validates saved state
+                          ▼
+Original user context restored → resume / restart
+```
+
+| Interrupt | Upcall / signal |
+|---|---|
+| Hardware → kernel | Kernel → user handler |
+| IVT / protected entry | Signal disposition/configuration |
+| Protected kernel stack | User stack / alternate signal stack |
+| Interrupt masking | Signal masking |
+
+**Signal handler:** Skal ikke bruke funksjoner som ikke er async-signal-safe i asynkron handler context; notatene bruker `write()` fremfor `printf()` og bevarer `errno`. `signal(SIGTERM, handler)` installerer handler i demonstrasjonen; `kill -TERM <pid>` sender signalet. `sigaction()` brukes ofte for mer kontroll.
+
+[Full gjennomgang](08-upcalls.qmd)
+
+## 09 – Booting the Kernel {.semantic-numbered}
+
+**Booting:** Maskinen laster og starter OS kernel gjennom en kjede av startup stages. CPU trenger instructions fra reset selv om kernel ennå ikke ligger i RAM.
+
+```{.text .code-model}
+Power-on / CPU reset
+          ↓
+Boot ROM / firmware (BIOS or UEFI)
+          ↓
+Bootloader: locate kernel image on storage
+          ↓
+Load kernel + transfer to entry point
+          ↓
+Initialize kernel structures, memory management,
+interrupt vectors, stacks, devices, scheduling
+          ↓
+Create first user process + initial context
+          ↓
+Controlled return to user mode
+```
+
+**Boot ROM / firmware:** Non-volatile startup code som initialiserer nok hardware til neste stage. Kernel ligger normalt på persistent storage slik at den kan oppdateres uavhengig av firmware.
+
+**Bootloader:** Finner kernel image, laster det inn i memory og overfører control til kernel entry point.
+
+**Integrity checking:** Cryptographic signatures kan verifisere neste stage før execution; en kompromittert tidligere stage kan ellers endre kernel før protection er etablert.
+
+[Full gjennomgang](09-booting-the-kernel.qmd)
+
+## 10 – Virtual Machines {.semantic-numbered}
+
+**Virtual machine (VM):** Et helt guest OS får illusjonen av en egen maskin. Host OS eller VMM/hypervisor administrerer physical resources og håndhever isolation mellom VMs.
+
+```{.text .code-model}
+┌───────────────────┐    ┌───────────────────┐
+│ Guest applications│    │ Guest applications│
+│ Guest OS A        │    │ Guest OS B        │
+│ Virtual hardware  │    │ Virtual hardware  │
+└─────────┬─────────┘    └─────────┬─────────┘
+          └────────────┬───────────┘
+              Host OS / VMM
+                       │
+             Physical CPU / RAM / I/O
+```
+
+| Virtual resource | Mulig implementation |
+|---|---|
+| Virtual CPU | Virtual execution state og privileges |
+| Virtual disk | Disk image / backing storage på host |
+| Virtual network | Virtual interface, routing eller bridging |
+| Virtual memory | Guest VA → guest PA → host PA |
+| Virtual interrupt | Host leverer event til guest handler |
+
+**Booting a VM:** Host etablerer virtual boot environment; guest bootloader laster guest kernel fra virtual disk, som initialiserer virtual IVT og starter egne processes.
+
+### Virtualizing Dual-Mode Operation
+
+I pensumets klassiske hosted **trap-and-emulate**-modell kjører guest code uten ubegrensede fysiske kernel privileges. Host vedlikeholder guest sin virtual privilege state.
+
+| Guest view | Physical view (klassisk modell) |
+|---|---|
+| Guest user mode | Unprivileged guest code |
+| Guest kernel mode | Unprivileged code med virtual kernel privileges |
+| Host kernel | Real kernel privileges |
+
+**Trap and emulate:** Når guest forsøker en privileged operation som ikke kan utføres direkte, får host control, undersøker guest state og simulerer en tillatt operation. Guest kan ikke endre host protection registers, host IVT eller fysisk timer.
+
+```{.text .code-model}
+Guest kernel attempts privileged instruction
+                      ↓ trap
+Host: inspect virtual mode and requested operation
+                      ↓
+      emulate / update virtual state if allowed
+                      ↓
+               resume guest
+```
+
+### Guest System Calls and Exceptions
+
+```{.text .code-model}
+Guest user: read(...)
+      │ trap
+      ▼
+Host: save guest user context
+      │ simulate guest entry + virtual kernel mode
+      ▼
+Guest kernel: handle syscall
+      │ virtual return (trap in classical model)
+      ▼
+Host: validate and restore guest user context
+      │
+      ▼
+Guest user resumes
+```
+
+Guest syscall skal håndteres av guest kernel, ikke automatisk som en vanlig host syscall. Guest kernel kan trenge host-assistanse for virtual I/O.
+
+**Guest exception:** En fault fra guest user code kan leveres som virtual exception til guest kernel. Host skiller reelle guest faults fra traps som skyldes privileged operations som må emuleres.
+
+**Virtual interrupts:** Host kontrollerer fysisk timer og kan preempte hele VM-en. Virtual timer interrupts lar guest preempte sine egne processes. Ved virtual I/O completion kan host levere et virtual interrupt til guest, under hensyn til virtual interrupt masking.
+
+| Structure | Host | Guest |
+|---|---|---|
+| Interrupt vector | Ekte hardware entry | Virtual handlers |
+| Stack/context | Protected host state | Guest state innenfor VM |
+| Interrupt mask | Ekte hardware state | Virtual mask |
+
+**Hardware-assisted virtualization:** Moderne CPU-er har guest execution modes med egne virtual privilege levels. Guest user-to-kernel transitions kan da ofte utføres uten VM exit. Trap-and-emulate er pensumets pedagogiske modell, ikke en universell beskrivelse av moderne VM-er.
+
+*Host upcall → VM player* er analogt med *hardware interrupt → CPU* i eksamensmodellen: mottakeren varsles om et event uten å måtte be om det i øyeblikket.
+
+[Full gjennomgang](10-virtual-machines.qmd)
+
+## Recall Checklist {.semantic-numbered}
+
+- Program, process, thread, PCB og address space: skill strukturene og tegn memory layout.
+- Dual-mode operation: privileged instructions, memory protection og timer.
+- Interrupt vs. exception vs. syscall vs. trap; mode transfer vs. context switch.
+- Limited entry, atomic state change og transparent/restartable execution.
+- Tegn IVT, kernel stack og save/restore-flow; forklar interrupt masking.
+- Følg system call ABI, stubs og validation; forklar TOCTOU.
+- Konstruer initial process context; skill `fork()`/`exec()` fra `CreateProcess()`.
+- Tegn signal delivery og return; skill user-level handler fra kernel handler.
+- Gjengi boot chain og forklar hvorfor hver stage trengs.
+- Tegn VM-lagene, virtual mode transfer og virtual interrupts.

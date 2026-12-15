@@ -1,0 +1,482 @@
+---
+title: "Concurrency and Threads – Summary"
+toc-depth: 2
+---
+
+## 00 – Concurrency and Threads {.semantic-numbered}
+
+**Concurrency:** Flere aktiviteter gjør fremgang i overlappende tidsperioder, uten at de nødvendigvis utføres fysisk samtidig. OS koordinerer CPU execution, I/O, user input og flere applications.
+
+**Parallelism:** Flere execution sequences utføres fysisk samtidig på forskjellige cores. Concurrency er mulig også med bare én core.
+
+```{.text .code-model}
+Concurrency (one core, time sharing):
+CPU 0: | A | B | A | B | A |
+
+Parallelism (two cores):
+CPU 0: | A | A | A | A | A |
+CPU 1: | B | B | B | B | B |
+                         → time
+```
+
+**Thread:** En single execution sequence som representerer en separately schedulable task. Hver thread utfører sequential code, mens flere threads kan gjøre fremgang concurrently.
+
+**Interleaving:** Instructions fra forskjellige threads kan utføres i forskjellige rekkefølger. Shared mutable state gjør correctness vanskeligere; synchronization må sikre riktig ordering og tilgang uavhengig av scheduling.
+
+*Implementation: creation, switching, blocking · Practice: correctness for all allowed interleavings*
+
+[Full gjennomgang](00-concurrency-and-threads.qmd)
+
+## 01 – Thread Use Cases {.semantic-numbered}
+
+Threads deler et program i logisk uavhengige oppgaver, slik at én treg operasjon ikke nødvendigvis stopper resten av programmet.
+
+```{.text .code-model}
+Single-threaded application:
+  Input → Download (wait) → Render → Input
+
+Multithreaded application (Earth visualizer):
+  UI thread        → Handle user input
+  Network thread   → Fetch data from server
+  Rendering T1     → Render graphics
+  Rendering T2     → Render graphics
+```
+
+| Benefit | Hvorfor threads er nyttige |
+|---|---|
+| Program structure | Én sequential execution sequence per logisk oppgave, f.eks. one thread per client fremfor manuell event loop. |
+| Responsiveness | UI kan reagere mens background work pågår. |
+| Parallelism | Fordeler CPU work mellom flere cores for å redusere execution time. |
+| Hiding I/O latency | CPU kan gjøre nyttig arbeid mens en annen thread venter på I/O. |
+
+```{.text .code-model}
+Thread A:  RUN ──┐ WAITING for disk ┌── READY → RUN
+                 │                  │
+Thread B:        └───── RUN ────────┘
+CPU:       [ A ] [        B        ] [ ... ]
+Disk:            [     I/O work    ] completion
+```
+
+**Kernel background work:** `write()` kan returnere etter buffering, mens en kernel thread skriver data til disk senere. Read-ahead henter data før de etterspørres. Buffering forbedrer responsiveness, men betyr ikke at data er persistent.
+
+### Threads vs. Processes
+
+```{.text .code-model}
+Separate processes                 One multithreaded process
+┌──────────┐  ┌──────────┐         ┌─────────────────────────┐
+│ Process A│  │ Process B│         │ Shared address space    │
+│ Thread A │  │ Thread B │         │ Code / Data / Heap      │
+│ Memory A │  │ Memory B │         │   T1     T2     T3      │
+└──────────┘  └──────────┘         │  Stack  Stack  Stack    │
+      └── IPC ────┘                └─────────────────────────┘
+```
+
+**Process:** Protected execution environment med eget address space og resource ownership. **Thread:** Separat execution sequence innenfor dette miljøet.
+
+Threads deler process resources og krever normalt mindre overhead ved creation og switching enn separate processes. Selve computation blir ikke automatisk raskere. Separate processes trenger IPC eller eksplisitt shared mapping for å kommunisere.
+
+En single-threaded process stopper application execution når den eneste threaden blokkerer. Med flere kernel-managed threads kan andre fortsatt kjøre. Et sekvensielt `cat`-lignende verktøy trenger normalt ikke flere threads, mens samtidige nedlastinger og responsivt UI kan ha nytte av concurrency.
+
+**Kernel threads:** Kernel kan bruke threads til I/O, background work og parallel execution. Kernel-only threads kjører kernel code; kernel-managed user threads kan også kjøre application code i user mode.
+
+[Full gjennomgang](01-thread-use-cases.qmd)
+
+## 02 – Thread Abstraction {.semantic-numbered}
+
+En thread må oppfylle begge egenskaper: **single execution sequence** og **separately schedulable task**. En vanlig function call fortsetter samme execution sequence og oppretter ikke en ny thread.
+
+**Virtual processor illusion:** Hver thread oppfører seg som om den har sin egen processor med unpredictable and variable speed. Scheduler kan suspendere og resume threaden uten at dens egen logiske instruction sequence endres.
+
+```{.text .code-model}
+Thread A: A1 → A2 → A3 → A4
+Thread B: B1 → B2 → B3
+
+CPU: A1 → A2 → B1 → B2 → A3 → B3 → A4
+               ↑          ↑
+            suspend A   resume A
+```
+
+I den forenklede sequential modellen bevares rekkefølgen innenfor hver thread, men ordering mellom threads er ikke fast. Andre threads kan endre shared state mens A er suspendert.
+
+### Cooperative vs. Preemptive
+
+| | Cooperative | Preemptive |
+|---|---|---|
+| CPU-frigjøring | Thread gir fra seg CPU ved yield, blocking eller exit. | Scheduler kan avbryte, f.eks. etter timer interrupt. |
+| Switching points | Mer forutsigbare. | Kan skje mellom instructions. |
+| Risiko | Thread kan monopolisere CPU. | Flere mulige interleavings. |
+| Bokas standardmodell | Nei. | Ja. |
+
+```{.text .code-model}
+Cooperative:  A ─── yield ──► B ─── yield ──► A
+Preemptive:   A ─── timer ──► scheduler ───► B
+```
+
+**Unpredictable speed:** Scheduling, cache misses, memory latency, CPU frequency, system events og tilgjengelige cores påvirker execution speed. Correctness må ikke baseres på at A «vanligvis blir ferdig før B»; bruk explicit synchronization.
+
+**Interrupt handler:** Har en execution sequence, men er ikke en separately schedulable task i bokas modell. Den startes av et interrupt og ikke ved valg fra ready list. Scheduled interrupt-handling threads er et annet konsept.
+
+[Full gjennomgang](02-thread-abstraction.qmd)
+
+## 03 – Simple Thread API {.semantic-numbered}
+
+### Core Thread Operations
+
+| Bokas API (konseptuelt) | POSIX / scheduling API | Betydning |
+|---|---|---|
+| `thread_create(thread, func, arg)` | `pthread_create()` | Oppretter en separat execution sequence som starter i en angitt funksjon. |
+| `thread_yield()` | `sched_yield()` | Gir frivillig fra seg CPU; threaden er fortsatt runnable. |
+| `thread_exit(ret)` | `pthread_exit()` | Avslutter current thread og gjør exit value tilgjengelig. |
+| `result = thread_join(thread)` | `pthread_join()` | Venter på target og henter resultat; returnerer direkte hvis target allerede er ferdig. |
+
+En thread kan i bokas modell joines én gang. `pthread_exit()` avslutter current thread, mens return fra `main()` normalt avslutter hele processen.
+
+**Asynchronous procedure call:** Creation og join skiller function call fra return, slik at caller kan gjøre annet arbeid mens worker kjører. Konseptuelt tilsvarer create `fork()` + `exec()` uten et separat address space; join tilsvarer waiting på en child process.
+
+```{.text .code-model}
+Caller: create ─── own work ─── join ─── result
+           │                     ▲
+Worker:    └── function(arg) ─ exit
+```
+
+### threadHello – Execution and Ordering
+
+```c
+/* Book API, not POSIX */
+for (i = 0; i < NTHREADS; i++)
+    thread_create(&threads[i], &go, i);
+
+for (i = 0; i < NTHREADS; i++)
+    exitValue = thread_join(threads[i]);
+```
+
+**Create phase:** Opprett alle workers før join for å bevare muligheten for concurrent execution. Create + join i samme iteration serialiserer worker-arbeidet.
+
+**Join phase:** Join-rekkefølgen styrer når main henter exit values, ikke hvilken worker som starter eller avslutter først. Workers sine Hello-linjer kan blandes i vilkårlig rekkefølge, men main sine resultatlinjer følger join-løkken.
+
+```{.text .code-model}
+Main: create T0, T1, T2 → join T0 → join T1 → join T2 → done
+T0:     [────────────── exit] ▲
+T1:          [── exit]        │          (already finished)
+T2:              [───── exit] │                    (finished)
+                         main waits for T0 if needed
+```
+
+Med ti workers kan opptil elleve threads eksistere samtidig, inkludert main. Når worker 5 skriver, er minimum én utførende thread; antall fysisk RUNNING threads begrenses av tilgjengelige logical CPUs. Quiz 04 bruker en forenklet modell med maksimum elleve aktive threads.
+
+### Fork-Join Parallelism
+
+```{.text .code-model}
+              Parent / split work
+                  /    |    \
+             Worker0 Worker1 Worker2
+                  \    |    /
+                 Join all
+                     │
+              Combine results
+```
+
+**Fork-join:** Del arbeidet, start workers, join dem og kombiner resultatene. Ikke det samme som UNIX-systemkallet `fork()`.
+
+**Safe sharing:** Initialiser input før create; les resultat etter vellykket join. POSIX create/join etablerer memory synchronization. Concurrent writes til samme objekt uten synchronization kan fortsatt gi data race, og argumenter må ha tilstrekkelig lifetime.
+
+### Parallel Block Zero
+
+OS nullstiller gjenbrukt physical memory for å hindre at en ny process får tilgang til gammel data. Workers kan zero disjunkte regioner parallelt, og hele området må være ferdig før bruk.
+
+```{.text .code-model}
+Buffer p, length bytes
+| Region 0 | Region 1 | Region 2 | Region 3 |
+      T0         T1         T2         T3
+                   ↓ join all
+|    0     |    0     |    0     |    0     |
+```
+
+```c
+params[i].buffer = p + i * length / NTHREADS;
+params[i].length = length / NTHREADS;
+```
+
+Formelen forutsetter delelig lengde; fordel eventuelle restbytes. Flere argumenter pakkes i én struct. Små oppgaver kan koste mer i creation/scheduling/join enn de sparer; memory bandwidth begrenser speedup.
+
+### POSIX – Argument and Return Pattern
+
+```c
+#include <pthread.h>
+
+struct job { long n, result; };
+
+void *go(void *arg) {
+    struct job *j = arg;
+    j->result = 100 + j->n;
+    return &j->result;
+}
+
+/* Inside main(): */
+pthread_t t;
+struct job j = { .n = 5 };
+void *result;
+if (pthread_create(&t, NULL, go, &j) != 0)
+    return 1;
+if (pthread_join(t, &result) != 0)
+    return 1;
+/* *(long *)result == 105 */
+```
+
+| Parameter | Betydning |
+|---|---|
+| `&t` | Output thread handle (`pthread_t`). |
+| `NULL` | Default thread attributes. |
+| `go` | Start routine, type `void *(*)(void *)`. |
+| `&j` | Pointer til argument; cast/tolk som riktig type i worker. |
+| `&result` | Join lagrer workerens `void *`-resultat her; `NULL` hvis ikke nødvendig. |
+
+POSIX-funksjonene returnerer 0 ved suksess og en error code ved feil. `return` fra worker tilsvarer `pthread_exit()` med samme verdi. Ikke returner pointer til en worker-local variabel som slutter å eksistere. Én unik parameter-struct per worker er et nyttig mønster. Ved kompilering: `gcc threadHello.c -o threadHello -pthread`.
+
+[Full gjennomgang](03-simple-thread-api.qmd)
+
+## 04 – Thread Data Structures {.semantic-numbered}
+
+**Thread Control Block (TCB):** Datastrukturen som representerer en thread, med computation state og metadata (eller pointers til disse). Scheduler må kunne lagre og gjenopprette execution state uten å miste threadens fremgang.
+
+```{.text .code-model}
+        Process / PCB (shared resources)
+           │           │           │
+       ┌───▼───┐   ┌───▼───┐   ┌───▼───┐
+       │ TCB A │   │ TCB B │   │ TCB C │
+       └───┬───┘   └───┬───┘   └───┬───┘
+           ▼           ▼           ▼
+        Stack A     Stack B     Stack C
+
+       Conceptual TCB
+       ┌────────────────────────┐
+       │ Thread ID / process ref │
+       │ Lifecycle / priority   │ Metadata
+       │ Queue links / accounting│
+       │ Exit value             │
+       ├────────────────────────┤
+       │ Saved PC, SP, registers│ Computation
+       │ Stack reference        │ state
+       └────────────────────────┘
+```
+
+TCB kan inneholde saved registers direkte eller peke til saved context på stack. Detaljene er implementation-dependent.
+
+| Per-thread state | Shared process state |
+|---|---|
+| PC, SP, general-purpose registers | Code / text segment |
+| Egen stack og stack frames | Global/static data |
+| TCB, thread ID, lifecycle og priority | Heap / address space |
+| Thread-local variables, f.eks. `errno` | File descriptors og process resources |
+
+```{.text .code-model}
+One process address space (conceptual)
+┌─────────────────────────────┐
+│ Stack A │ Stack B │ Stack C │  Separate call sequences
+├─────────────────────────────┤
+│ Shared heap                 │  malloc() objects
+├─────────────────────────────┤
+│ Shared global/static data   │  counter, globals
+├─────────────────────────────┤
+│ Shared code                 │  Each thread has own PC
+└─────────────────────────────┘
+```
+
+**Stack:** Hver thread har egen function-call sequence og trenger derfor egne stack frames (local variables, return addresses, saved registers, arguments). Store stacks gir kostnad ved mange threads; kernel stacks er normalt små. Reserved virtual memory er ikke det samme som resident memory.
+
+**Context switch:** Saved PC, SP og registers gjør at A kan fortsette fra samme sted etter at B har brukt CPU-en.
+
+```{.text .code-model}
+  CPU running A                 CPU running B
+  [PC_A SP_A regs_A]            [PC_B SP_B regs_B]
+           │                              ▲
+           ▼ save                         │ restore
+        [TCB A / stack A]    [TCB B / stack B]
+                   scheduler selects B
+```
+
+**Thread-local storage:** Hver thread har sin egen instans av en variabel som kan være tilgjengelig fra flere funksjoner. `errno` er thread-local på moderne UNIX/POSIX-systemer, slik at en thread ikke overskriver en annens error code. Sjekk return value først.
+
+**Private does not mean protected:** En thread-stack ligger i processens address space; andre threads kan i prinsippet bruke pointers til den. Lifetime og synchronization må være korrekt. Shared `counter++` uten synchronization kan gi data race og undefined behavior; pointer til en avsluttet lokal variabel blir dangling.
+
+[Full gjennomgang](04-thread-data-structures.qmd)
+
+## 05 – Thread Life Cycle {.semantic-numbered}
+
+**Lifecycle state** beskriver om threaden kan kjøre; **computation state** beskriver hvor og med hvilke registerverdier execution fortsetter.
+
+```{.text .code-model}
+INIT ── initialization ──► READY ── dispatch ──► RUNNING
+                             ▲                     │
+                             ├── preempt / yield ──┤
+                             │                     │
+                             │ event               │ block
+                             │                     ▼
+                             └───────────────── WAITING
+                                                   
+RUNNING ── exit ──► FINISHED ── reclaim resources
+```
+
+| State | Betydning | TCB location (bokas modell) |
+|---|---|---|
+| `INIT` | TCB, stack, initial state opprettes. | Under initialization |
+| `READY` | Kan kjøre, men venter på CPU. | Ready list |
+| `RUNNING` | Kjører på en processor. | Current thread; registers aktive |
+| `WAITING` | Kan ikke fortsette før en event. | Event/synchronization waiting list |
+| `FINISHED` | Execution avsluttet permanent. | Finished list, deretter frigjort |
+
+**Ready list:** Datastruktur for runnable threads som venter på CPU. I bokas modell er RUNNING threads tatt ut av listen; andre implementations kan ha andre regler. READY har saved context; WAITING har også saved context, men kan ikke kjøre selv om CPU er ledig.
+
+**Preemption / yield:** Save A → A til READY → velg B → restore B. Samme thread kan velges igjen, og READY/RUNNING kan gjentas mange ganger.
+
+**Blocking:** Threaden knyttes til waiting list for en event. Når eventen skjer, blir den READY, ikke nødvendigvis RUNNING med en gang.
+
+```{.text .code-model}
+Main: RUNNING → join(T1) → WAITING → READY → RUNNING
+                                      ▲       result
+T1:   READY → RUNNING → exit ──────────┘
+                          FINISHED
+```
+
+Hvis T1 allerede er FINISHED, kan join returnere direkte. Check av completion og registrering av waiter må koordineres for å unngå lost wakeup. Join garanterer bare at target er ferdig. Exit value og nødvendig metadata beholdes til de ikke lenger trengs; joinable POSIX threads må normalt joines eller detach-es.
+
+**Idle thread:** En low-priority thread per processor kan kjøre når ingen andre er READY, og sette CPU i low-power mode frem til interrupt. Et completion interrupt kan vekke en WAITING thread. Et idle guest OS kan også gi tilbake physical CPU-time til host.
+
+### Finding the Current TCB
+
+```{.text .code-model}
+Uniprocessor: currentTCB ──────► TCB A
+
+Multiprocessor:
+currentTCB[0] ────────────────► TCB A
+currentTCB[1] ────────────────► TCB B
+
+Alternative: aligned stack
+High address ┌────────────────┐
+             │ Stack frames   │ ← SP
+             ├────────────────┤
+Low address  │ TCB pointer    │ ← aligned base
+             └────────────────┘
+```
+
+På flere cores trengs per-processor current pointers eller en annen mekanisme. Oppslag via processor ID må være konsistent med migration/preemption. Med kjent aligned stack-layout kan base beregnes fra SP; thread-local register er også mulig.
+
+*threadHello: main kan gå inn i READY mange ganger; i bokas single-core minimumsscenario to ganger, inkludert initial READY.*
+
+[Full gjennomgang](05-thread-life-cycle.qmd)
+
+## 06 – Implementing Multithreaded Processes {.semantic-numbered}
+
+Alle thread-systemer trenger TCBs, stacks, queues, scheduler og context switching. Implementasjonsmodellene skiller seg ved hvem som kjenner de enkelte threads og håndterer scheduling state.
+
+```{.text .code-model}
+Kernel-managed (1:1)  Pure user-level (N:1)   Hybrid (M:N)
+ USER  A   B   C       USER  A   B   C         USER  A B C D
+       │   │   │              \  │  /                  \││/
+       │   │   │            User scheduler        User scheduler
+───────┼───┼───┼────────────────┼─────────────────────┼─┼────
+KERNEL K1  K2  K3               K1                   K1 K2
+       \   │   /                │                     \ /
+   Kernel scheduler        Kernel scheduler       Kernel scheduler
+          │ │                   │                     │ │
+        CPU CPU                CPU                   CPU CPU
+```
+
+### Kernel Threads (1:1)
+
+Kernel representerer hver thread direkte og kan schedule dem uavhengig. En blocking system call blokkerer normalt bare current thread, og flere threads kan kjøre på flere cores.
+
+```{.text .code-model}
+Thread A                     Thread B
+┌────────────┐               ┌────────────┐
+│ User stack │               │ User stack │
+└─────┬──────┘               └─────┬──────┘
+──────┼──────── user/kernel ────────┼───────
+┌─────▼──────┐               ┌─────▼──────┐
+│ Kernel TCB │               │ Kernel TCB │
+│ Kernel stack│              │ Kernel stack│
+└────────────┘               └────────────┘
+             Shared process / PCB
+```
+
+**Creation:** Library klargjør user stack og argument → system call → kernel allokerer TCB og kernel stack → initial registers/startup routine → READY → worker function. `pthread_t` er ikke nødvendigvis kernel TID.
+
+Kernel involveres når kernel scheduling state endres. Mode transfers koster tid, men ikke alle pthread-kall krever en system call. Bokas per-thread kernel stack-modell er konseptuell; interrupt stack-layout kan variere.
+
+### Pure User-Level Threads (N:1)
+
+**Green threads:** Library vedlikeholder user TCBs, stacks og queues. Create/yield/switch kan være vanlige procedure calls uten mode transfer; application kan velge egen scheduling policy.
+
+```{.text .code-model}
+A: RUNNING → blocking read()
+B: READY   ┐
+C: READY   ┴── user library cannot run them
+                  ↓
+Kernel: only K1 → WAITING on I/O
+```
+
+To hovedbegrensninger: én blocking system call kan blokkere hele den eneste kernel context, og flere user threads kan ikke kjøre parallelt på flere cores. Nonblocking/asynchronous I/O kan redusere blocking-problemet.
+
+**Preemptive user-level threads:** Library kan bruke timer signals/upcalls for å gjenvinne kontroll. Timer interrupt → kernel saves state → user signal handler → library saves A i TCB → velg og restore neste thread. Virkelige implementations må håndtere signal safety og reentrancy; pure user-level threads trenger ikke være cooperative.
+
+### Hybrid Threads (M:N)
+
+User-level scheduler multiplexes flere user threads over kernel threads; kernel scheduler mapper disse til physical processors. Vanlige operations kan ha user-space fast path, mens blocking krever samarbeid med kernel.
+
+| `thread_join(T1)` | Mekanisme |
+|---|---|
+| Fast path | T1 ferdig; completion state og exit value leses med korrekt synchronization. |
+| Slow path | T1 ikke ferdig; ventende context blokkeres, eller runtime suspenderer bare user thread og kjører en annen. |
+
+Kort spinning før blocking kan være nyttig på multicore hvis completion er nær. Fast/slow path må unngå lost wakeup.
+
+**Per-processor kernel threads:** Library kan disponere omtrent én kernel thread per tilgjengelig processor og kjøre egne scheduling policies. Ved blocking mister library midlertidig den aktuelle contexten; ved kernel preemption kan library mangle informasjon om den suspenderte user threadens state.
+
+### Scheduler Activations
+
+Kernel varsler user-level scheduler om endringer i execution resources og thread state gjennom activations (ligner upcalls). User scheduler velger hvilke runnable user threads som får de tildelte virtual processors.
+
+```{.text .code-model}
+Kernel scheduler
+    │ allocation / blocking / completion / preemption
+    ▼ activation (upcall)
+User-level scheduler
+    │ updates TCBs and queues, selects user threads
+    ▼
+Virtual processors → physical CPU resources
+```
+
+| Event | Library response |
+|---|---|
+| Extra virtual processor | Velg en READY thread (initial activation kan starte main). |
+| Processor taken back | Registrer preempted user thread som READY. |
+| Blocking system call | Registrer WAITING; bruk tilgjengelig execution resource til en annen thread. |
+| I/O completion | Flytt WAITING → READY. |
+| Ingen runnable threads | Gi ubrukt virtual processor tilbake til kernel. |
+
+| | Kernel (1:1) | Pure user (N:1) | Hybrid (M:N) |
+|---|---|---|---|
+| Hvem scheduler? | Kernel | Library | Begge |
+| Switching | Kernel ved behov | User procedure calls | Fast path + kernel |
+| Blocking | Én thread | Eneste kernel context | Én context; support kan kompensere |
+| Multicore parallelism | Ja | Nei | Ja |
+| Egen scheduling policy | Begrenset | Stor kontroll | Stor kontroll |
+| Complexity | Relativt direkte | Enkel grunnmodell | Koordinering mellom to nivåer |
+
+Linux NPTL bruker normalt 1:1 for POSIX threads. Scheduler activations er bokas designmodell, ikke en beskrivelse av moderne Linux pthreads.
+
+[Full gjennomgang](06-implementing-multithreaded-processes.qmd)
+
+## Practical Recall {.semantic-numbered}
+
+- Forklar thread abstraction, concurrency vs. parallelism og unpredictable speed.
+- Tegn TCB, shared address space og separate stacks; følg et context switch.
+- Tegn alle lifecycle transitions; skill READY og WAITING.
+- Skriv `pthread_create()` / `pthread_join()` med riktig start routine, argument og return value.
+- Følg output fra threadHello: create order, execution order og join order.
+- Forklar hvorfor threads er lettere enn processes, og hva Linux `clone` / `clone3` deler (address space og file descriptors).
+- Sammenlign 1:1, N:1 og M:N ved blocking og multicore execution.
+
+*Øvingskobling: Threading Exercises, del 1–2 (pthread, serial/parallel execution, clone vs. fork). `time`: real = wall-clock time, user = samlet CPU time i user mode, sys = samlet CPU time i kernel mode. Parallelism kan redusere real time selv om samlet CPU work ikke reduseres.*
+
+*Eksamenskobling: H2023 oppgave 11, 13 og 14 (pthread og abstraction); H2024 oppgave 12 og 23 (yield og pthread-kode); H2025 oppgave 7, 9 og 16 (yield, abstraction, cooperative threads). Quiz 04 dekker særlig begreper, shared memory og threadHello.*

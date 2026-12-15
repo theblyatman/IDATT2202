@@ -1,0 +1,916 @@
+---
+title: "Storage and File Systems – Summary"
+toc-depth: 3
+---
+
+## 1. Persistent Storage Fundamentals {.semantic-numbered}
+
+[Full gjennomgang](01-persistent-storage-fundamentals.qmd)
+
+**Volatile memory:** RAM og CPU-cache mister innholdet uten strøm. Persistent storage (HDD, SSD) beholder data mellom programkjøringer og strømbrudd, men ufullstendige writes og hardware-feil kan fortsatt føre til datatap.
+
+```{.text .code-model}
+CPU registers       ↑ Raskere, mindre, dyrere per byte
+L1 / L2 / L3 cache  │
+RAM (DRAM)          │  Kernel caches file data here
+SSD / HDD           ↓ Større, tregere, billigere per byte
+```
+
+| Begrep | Betydning |
+|---|---|
+| Latency | Tid for én I/O-request |
+| Throughput | Bytes/s eller IOPS |
+| Capacity | Lagringsmengde |
+| Block-level access | Device adresseres med logical blocks, ofte 512 B eller 4 KiB |
+| Sequential access | Data leses i logisk rekkefølge; fysisk contiguous placement reduserer HDD-posisjonering |
+| Random access | Requests til spredte områder; særlig dyrt på HDD |
+
+DRAM på 100 ns mot HDD på 10 ms gir en illustrativ forskjell på 100 000 ganger. Dette forklarer kernel caching. CPU-loads går ikke automatisk helt ned til disk; file I/O eller page faults håndterer data som ikke finnes i RAM.
+
+**Storage requirements:** Reliability, large capacity / low cost, high performance, named data og controlled sharing. Filesystemet gir navn, tilgangskontroll og byteorienterte operasjoner over block-orientert hardware. Valg av block size, caching og durability balanserer kravene.
+
+## 2. File System Abstraction {.semantic-numbered}
+
+[Full gjennomgang](02-file-system-abstraction.qmd)
+
+**File:** En logisk sekvens av bytes med tilhørende metadata. Untyped bytes betyr at programmet normalt tolker filformatet, ikke filesystemet (kernel kjenner likevel executable formats som ELF og `#!`). NTFS kan også ha flere navngitte data streams.
+
+```{.text .code-model}
+Filename ── directory lookup ──► File identity
+                                     │
+                           ┌─────────┴─────────┐
+                           ▼                   ▼
+                        Metadata          File data
+                    size, owner,          H e l l o
+                    group, mode,          0 1 2 3 4  ← offsets
+                    time, type, links,
+                    block information
+```
+
+Filename er metadata i bred forstand, men ligger normalt ikke i en FFS-inode. File content er ikke metadata.
+
+**Hierarchical namespace:** Absolute paths starter ved `/`; relative paths starter i current working directory. `.` = current directory, `..` = parent, `~` utvides normalt av shell. Root er `/`, ikke `/root`.
+
+| Permission | Regular file | Directory |
+|---|---|---|
+| r | Lese data | Liste navn |
+| w | Endre data | Endre entries (normalt med x) |
+| x | Kjøre | Search / traversere path |
+
+Search permission kreves på mellomliggende directories. Tilgang til filinnhold og rett til å endre filens navn er forskjellige ting.
+
+**Hard link:** Ekstra navn til samme file identity. **Symbolic link:** Egen fil som inneholder en path til målet. Se seksjon 9.
+
+**Volume:** Logisk lagringsområde, eksempelvis en disk, partition eller flere devices. Mounting kobler et filesystem inn i den eksisterende namespace, uten å kopiere data.
+
+```{.text .code-model}
+Root filesystem                 USB filesystem
+/                               /
+├── home                        └── Movies/vacation.mov
+└── media/usb ◄──────────────────── mount
+          └── Movies/vacation.mov
+```
+
+Tidligere innhold under mount point skjules normalt til unmount. Filesystemet skiller synlige navn og offsets fra fysisk block placement.
+
+## 3. File System API {.semantic-numbered}
+
+[Full gjennomgang](03-file-system-api.qmd)
+
+**File descriptor (fd):** Ikke-negativ integer som indekserer processens descriptor table. Den refererer til en åpen I/O-resource, ikke til diskadresse eller filinnhold. `0` = stdin, `1` = stdout, `2` = stderr.
+
+```{.text .code-model}
+Process                  Kernel
+FD table                 Open file descriptions       File
+[3] ────────────────► [offset=20, status flags] ──┐
+[4] (dup of 3) ─────►                            ├──► inode/data
+[5] (separate open) ► [offset=0, status flags] ───┘
+```
+
+`dup()` og `fork()` kan dele open file description, inkludert offset. Separate `open()`-kall får normalt separate offsets. `close()` fjerner en descriptor-referanse, ikke nødvendigvis filen.
+
+| API | Formål / returverdi |
+|---|---|
+| `open(path, flags[, mode])` | Åpne/opprette fil; fd eller -1 |
+| `creat(path, mode)` | Opprette/åpne med write og truncation |
+| `read(fd, buf, count)` | Antall bytes lest; 0 = EOF (regular file, count > 0); -1 = feil |
+| `write(fd, buf, count)` | Antall bytes skrevet, eller -1 |
+| `lseek(fd, offset, whence)` | Endre file offset; ny offset eller -1 |
+| `close(fd)` | Frigjøre descriptor; 0 eller -1 |
+| `link(old, new)` / `unlink(path)` | Opprette/fjerne hard link |
+| `mkdir(path, mode)` / `rmdir(path)` | Opprette directory / fjerne tom directory |
+| `rename(old, new)` | Endre navn/flytte entry |
+| `fsync(fd)` | Synkronisere filens data og nødvendig metadata |
+| `mmap()` / `munmap()` | Mappe fil til virtual memory / fjerne mapping |
+
+**Opening flags:** Velg én access mode og kombiner med bitwise OR.
+
+| Flag | Betydning |
+|---|---|
+| `O_RDONLY`, `O_WRONLY`, `O_RDWR` | Tilgang for lesing, skriving eller begge |
+| `O_CREAT` | Opprett dersom filen mangler |
+| `O_EXCL` + `O_CREAT` | Feil hvis navnet finnes; atomisk check-and-create |
+| `O_TRUNC` | Tøm eksisterende regular file ved write-open |
+| `O_APPEND` | Plasser hver write ved filens slutt |
+
+```c
+#include <fcntl.h>
+#include <unistd.h>
+
+int fd = open("notes.txt", O_RDWR | O_CREAT | O_TRUNC, 0644);
+/* Check fd != -1 before proceeding. */
+ssize_t written = write(fd, "Hello\n", 6);
+/* Handle errors and short writes before proceeding. */
+lseek(fd, 0, SEEK_SET);
+char buf[16];
+ssize_t n = read(fd, buf, sizeof(buf) - 1);
+if (n >= 0) buf[n] = '\0';
+fsync(fd);
+close(fd);
+```
+
+Kodefragmentet viser rekkefølgen; sjekk også returverdier fra `lseek()`, `fsync()` og `close()` i et komplett program.
+
+`0644` er octal permissions for ny fil (rw-r--r--), påvirket av `umask`. Access mode er ikke permission mode. Separat existence check og create kan gi TOCTOU-race; `O_CREAT | O_EXCL` eliminerer denne race ved opprettelse av samme navn.
+
+```{.text .code-model}
+File:    H e l l o !
+Offset:  0 1 2 3 4 5 6 (EOF)
+         ↑   ↑     ↑
+Start:   0
+read 2 → "He"       offset 2
+read 3 → "llo"      offset 5
+lseek(fd, 0, SEEK_SET) → offset 0
+```
+
+Short reads/writes er gyldige; offset øker med faktisk antall overførte bytes. `read()` legger ikke til null terminator. `SEEK_SET` er relativt til start, `SEEK_CUR` til nåværende offset, `SEEK_END` til filslutt. Seek utover EOF utvider ikke filen før write; pipes støtter ikke seek. File offset er ikke fysisk head-position.
+
+**C stdio:** `fopen()` returnerer `FILE *`, ikke fd. `fprintf()` skriver formatert tekst, `fclose()` flusher og lukker stream. H2024 testet praktisk filskriving i C. Husk å sjekke `NULL`, returverdier og close-feil.
+
+**Memory-mapped file:** `mmap()` gir tilgang med loads/stores, mens `read()`/`write()` overfører bytes via system calls. `MAP_SHARED` kan oppdatere den underliggende filen; `MAP_PRIVATE` gir private endringer. `msync()` er relevant for synkronisering av mapped writes (se kapittel 06).
+
+## 4. File System Layers and Caching {.semantic-numbered}
+
+[Full gjennomgang](04-file-system-layers-and-caching.qmd)
+
+```{.text .code-model}
+Application
+    │ fread / fwrite / fprintf
+    ▼
+User-space stdio buffer       fflush()
+    │ read / write system calls
+    ▼
+Kernel file system + cache    fsync(fd)
+    │ block I/O / request queue
+    ▼
+Device driver → Controller buffer → SSD / HDD
+```
+
+**User-space buffering:** libc samler små I/O-operasjoner for å redusere antall system calls. `read()`/`write()` omgår stdio-bufferen, men ikke nødvendigvis kernel-cachen.
+
+**Kernel block/page cache:** Beholder file data og metadata i RAM. Cache hit kan unngå fysisk I/O; miss krever at data hentes. En felles cache koordinerer tilgang til samme fil fra flere processes; dette gjør ikke vilkårlige application-operasjoner atomiske.
+
+| Mekanisme | Effekt |
+|---|---|
+| Buffered read | Leser flere bytes om gangen; senere calls kan bruke buffer |
+| Buffered write / write-back | Dirty pages skrives senere, gjerne batched |
+| Read-ahead / prefetch | Henter forventede neste blocks før request |
+| Write-through | Sender writes videre straks i modellen |
+| Controller buffering | Egen cache på device, ikke kernel-cachen |
+
+Prefetch utnytter spatial locality, men for mye kan fortrenge nyttige data og bruke unødvendig I/O-bandwidth. Write buffering forbedrer throughput, men øker vinduet for datatap ved crash.
+
+| Operasjon | Hva er garantert ved suksess? |
+|---|---|
+| `write()` | Bytes akseptert; fysisk write kan gjenstå |
+| `fflush(stream)` | User-space output buffer sendt videre til OS |
+| `fsync(fd)` | Filens data og nødvendig metadata synkronisert mot storage |
+| `close(fd)` | Descriptor lukket; ikke en generell durability-garanti |
+| `fclose(stream)` | Flush og close; ikke automatisk `fsync()` |
+
+For crash-sikker opprettelse/rename kan også parent directory trenge `fsync()`. Enheten må respektere flush/write-ordering; non-volatile storage betyr ikke at volatile controller-cache er persistent.
+
+```{.text .code-model}
+READ:  fd + offset → index → cache hit → copy to user
+                           └─ miss → I/O → cache → copy
+WRITE: user bytes → kernel cache [DIRTY]
+                  → allocation/metadata as needed
+                  → write-back or fsync → device
+```
+
+## 5. Device I/O Mechanisms {.semantic-numbered}
+
+[Full gjennomgang](05-device-io-mechanisms.qmd)
+
+**Block device interface:** Generell request med operation, logical block address, length og memory buffer. Device driver oversetter til hardware-spesifikke kommandoer, slik at filesystemet ikke trenger å kjenne controlleren. Driver-feil i kernel mode kan påvirke hele OS-et.
+
+| Controller interface | Prinsipp |
+|---|---|
+| Command/status registers | Driver skriver kommandoer og leser status |
+| MMIO | Device registers ligger på adresser i physical address space; load/store med side effects |
+| Port-mapped I/O | Separat I/O-address space; spesielle instructions (`in`, `out`) |
+| Request queues | Controller kan hente kommandoer fra RAM |
+
+MMIO er ikke memory mapping av en regular file.
+
+**Direct Memory Access (DMA):** Controller overfører data mellom device og RAM uten kontinuerlig CPU-involvering. CPU setter opp request og håndterer completion, men trenger ikke kopiere hver byte.
+
+```{.text .code-model}
+CPU/driver ── setup (address, length, operation) ──► Controller
+     │                                                 │
+     │ runs other work                 read DMA         │
+     │                            RAM ◄──────────── Device
+     │                                                 │
+     ◄────────────── completion interrupt ─────────────┘
+     Wake waiting thread → READY
+```
+
+**Pinning:** DMA-pages må holdes tilgjengelige og ikke gjenbrukes før completion. **IOMMU:** Oversetter device-adresser til physical addresses og begrenser device-tilgang. User virtual addresses er ikke nødvendigvis gyldige DMA-adresser.
+
+| Polling | Interrupts |
+|---|---|
+| Driver leser status gjentatte ganger | Device varsler CPU asynkront |
+| Kan passe svært korte waits | CPU kan gjøre annet arbeid under I/O |
+| Busy waiting bruker CPU cycles | Handler-overhead; wakeup av ventende thread |
+
+Ved cache miss: filesystem → block layer → driver → controller → DMA → interrupt → data tilgjengelig i RAM → waiter READY. Ved write kan kernel først bare markere data dirty; fysisk I/O skjer senere.
+
+## 6. Magnetic Disks and Scheduling {.semantic-numbered}
+
+[Full gjennomgang](06-magnetic-disks-and-scheduling.qmd)
+
+**HDD:** Magnetiske roterende platters med tracks og sectors. Arm flytter read/write head mellom tracks; cylinder er tracks med samme radius på forskjellige surfaces. Controller oversetter LBA til intern fysisk plassering.
+
+```{.text .code-model}
+      Outer track  (0–11)
+     ┌─────────────────┐
+     │ Middle (12–23)  │   1. Seek: move head radially
+     │  ┌───────────┐  │   2. Rotation: wait for sector
+     │  │ Inner     │  │   3. Transfer: sector passes head
+     │  │ (24–35)   │  │
+     │  └───────────┘  │          Head ◄── arm
+     └─────────────────┘          Disc rotates ↻
+```
+
+$$
+T_{access}=T_{seek}+T_{rotation}+T_{transfer}
+$$
+
+Seek time = posisjonering; rotational latency = gjenværende rotasjon etter seek; transfer time = dataoverføring. Platen roterer også under seek. Ved tilfeldig sector-posisjon er gjennomsnittlig rotational latency omtrent en halv omdreining:
+
+$$
+T_{rev}=60/RPM\ \text{s},\qquad T_{avg}=T_{rev}/2
+$$
+
+7200 RPM → 8,33 ms/revolution → 4,17 ms gjennomsnittlig rotasjon. Track buffering i controller kan redusere senere I/O. Sequential logical access gir best fysisk ytelse hvis filen også ligger contiguous.
+
+| Disk scheduler | Regel / trade-off |
+|---|---|
+| FIFO | Arrival order; kan gi lange seeks |
+| SSTF | Kortest seek fra current head; kan gi starvation |
+| SPTF / SATF | Tar også hensyn til positioning/access time |
+| SCAN / CSCAN | Elevator-lignende rekkefølge; balanserer fairness og effektivitet |
+
+Disk scheduler velger I/O-request, ikke READY thread. SSD har ingen seek/rotation; scheduling handler der mer om queues og parallelism. Dependencies, controller-reordering og ukjent geometri begrenser fri scheduling.
+
+### Representative disk calculation
+
+Storage Systems Exercises: 12 blocks per track, 30 units per block, 360 per revolution, 40 per adjacent-track seek. Head starter halvveis gjennom block 6 på outer track. Read block 18 på middle track med null skew:
+
+```{.text .code-model}
+Start angle:  15 units past start of block 6
+Target angle: start of block 18 = start of block 6
+Rotation to target from start: 360 - 15 = 345
+Seek:         40 (disk also rotates 40)
+Remaining:    345 - 40 = 305
+Transfer:     30
+TOTAL:        40 + 305 + 30 = 375
+```
+
+| Requests `0,35,18` | Order | Seek | Rotation | Transfer | Total |
+|---|---|---:|---:|---:|---:|
+| FIFO | 0 → 35 → 18 | 120 | 525 | 90 | 735 |
+| SSTF | 0 → 18 → 35 | 80 | 355 | 90 | 525 |
+
+Tallene gjelder denne simulatorgeometrien. Beregn rotasjon på nytt etter hver seek og transfer.
+
+## 7. Flash Storage and SSDs {.semantic-numbered}
+
+[Full gjennomgang](07-flash-storage-and-ssds.qmd)
+
+**SSD:** Non-volatile NAND flash uten mekanisk seek. SLC lagrer én bit/cell; MLC og beslektede teknologier flere bits, med trade-offs mellom density, speed og endurance. NOR brukes blant annet til firmware.
+
+```{.text .code-model}
+Erase block (512 KiB in example)
+┌────────┬────────┬────────┬─────┬──────────┐
+│ Page 0 │ Page 1 │ Page 2 │ ... │ Page 127 │
+└────────┴────────┴────────┴─────┴──────────┘
+Read/program: page (4 KiB)    Erase: entire block
+```
+
+En brukt page kan ikke overskrives fritt: i den forenklede bitmodellen setter erase bits til 1, programmering endrer mot 0. NAND-pages er ikke nødvendigvis lik logical blocks som OS ser.
+
+**Flash Translation Layer (FTL):** Mapper logical block addresses til physical flash pages. Ved write remapping skrives ny versjon til en ledig page, mappingen oppdateres og gammel page markeres invalid.
+
+```{.text .code-model}
+Before: LBA 42 → physical page 7  [OLD]
+After:  LBA 42 → physical page 28 [NEW]
+                  page 7 [INVALID]
+
+Garbage collection:
+[valid A][invalid][valid C][invalid] → copy A,C elsewhere
+                                      → erase old block
+```
+
+**Garbage collection (GC):** Flytter gyldige pages, oppdaterer mapping og sletter gamle erase blocks. **Write amplification:** Ekstra fysisk skriving i forhold til logical writes. Nesten full SSD kan gi mer GC og dårligere write performance.
+
+$$
+WAF=\frac{Physical\ bytes\ written}{Host\ bytes\ written}
+$$
+
+4 KiB host write + 12 KiB flytting → WAF = 4. I kildens idealiserte remapping-eksempel: 128 pages, 50 µs read/write, 3 ms erase. Naiv full rewrite: 128 × 100 µs + 3000 µs = 15,8 ms; remapping med amortisert erase: 50 + 3000/128 ≈ 73,4 µs, uten ekstra GC-kopiering.
+
+| Mekanisme | Formål |
+|---|---|
+| TRIM/discard | Forteller SSD hvilke logical blocks som ikke trengs (ikke sikker sletting) |
+| Wear leveling | Fordeler program/erase cycles |
+| ECC, bad-block management | Håndterer bitfeil og defekte blocks |
+| Overprovisioning | Ekstra fysisk kapasitet til remapping/GC |
+| Read-disturb handling | Håndterer feil etter mange reads |
+| Power-loss protection | Kan fullføre nødvendige writes ved strømtap |
+
+Random reads er normalt mye raskere enn på HDD. Random writes kan koste mer pga. remapping og GC; parallel flash channels kan øke throughput. FTL-remapping og filesystem CoW bygger på samme idé, men skjer på forskjellige lag.
+
+## 8. File System Implementation {.semantic-numbered}
+
+[Full gjennomgang](08-file-system-implementation.qmd)
+
+Filesystemet må oversette filename + byte offset til fysisk storage block, administrere ledig plass og bevare metadata-konsistens.
+
+```{.text .code-model}
+Filename ───► Directory ───► File number
+                                 │
+Byte offset ── divide by B ──► File index ───► Storage block
+                                 ▲                 │
+New allocation ─── Free-space map + policy         ▼
+                                               File data
+```
+
+| Struktur | Funksjon |
+|---|---|
+| Directory | Filename → file identifier |
+| File index | Logical file block → storage block |
+| Free-space map | Ledige/allokerte blocks |
+| Allocation policy | Velger hvor nye blocks plasseres |
+
+**Logical file block** er posisjon i filen, ikke fysisk block number. Med block size $B$ og file offset $o$:
+
+$$
+L=\lfloor o/B\rfloor,\qquad d=o\bmod B
+$$
+
+Eksempel: $o=9000$, $B=4096$: logical block 2, offset 808. Hvis file index gir storage block 170, leses byte 808 i block 170. Storage-adressen kan oversettes videre av controller/FTL.
+
+```{.text .code-model}
+Logical blocks:     0       1       2
+                    │       │       │
+Storage blocks:    120     121     170
+                                    └── byte offset 808
+```
+
+**Sector / block / cluster:** Device har sectors; filesystemet kan gruppere dem til allocation units. En extent representerer flere contiguous blocks med start og length. **Allocation granularity** bestemmer minste allokeringsenhet.
+
+$$
+Blocks=\lceil FileSize/B\rceil,\quad Waste=Blocks\cdot B-FileSize
+$$
+
+Gjelder vanlige fullt allokerte filer med hele blocks; ikke resident data eller sparse holes. 100 bytes i én 4096-byte block → 3996 bytes internal fragmentation. Små blocks sparer plass, store blocks reduserer index/overhead.
+
+```{.text .code-model}
+Block:    0 1 2 3 4 5 6 7
+Bitmap:   1 1 0 1 1 0 0 1      1 = used, 0 = free (model)
+              ^     ^ ^
+```
+
+**Spatial locality:** Plasser data som brukes sammen, nær hverandre (samme fil, directory, tilhørende metadata). **External fragmentation:** Ledig plass ligger i adskilte områder; **file fragmentation:** Filens blocks ligger spredt. Logisk contiguous data trenger ikke fysisk contiguous storage.
+
+**Fire design challenges:** Performance (få dyre I/O-operasjoner og god locality), flexibility (ulike filstørrelser og access patterns), persistence (både data og metadata bevares), reliability (konsistente strukturer ved crash/feil). Filesystemet kjenner vanligvis ikke fremtidig filstørrelse eller access pattern. Små filer trenger lite metadata/I/O; store filer trenger god index og sequential/random access.
+
+| Operasjon | Strukturer som berøres |
+|---|---|
+| Read | Directory ved open; file index; data/cache |
+| Create | Ny file identity/metadata og directory entry |
+| Extend | Nye blocks, file index, free map, size |
+| Delete | Fjern navn; frigjør data/index når siste referanse forsvinner |
+
+**Partitioning:** Deler disk i logiske områder. **Formatting:** Initialiserer filesystemets strukturer. **Superblock / volume metadata:** Beskriver organisering, størrelse og plassering av sentrale strukturer slik at filesystemet kan monteres. FAT, FFS og NTFS bruker ulike index- og allocation-design.
+
+## 9. Directory Implementation {.semantic-numbered}
+
+[Full gjennomgang](09-directory-implementation.qmd)
+
+**Directory:** Spesialisert fil med mappings fra filenames til file numbers. `.` peker til directory-en selv, `..` til parent (root peker normalt til seg selv). Directory file har egne data blocks og file index.
+
+```{.text .code-model}
+/ (inode 2)         /home (158)       /home/tom (830)
++------------+      +------------+    +----------------+
+| home → 158 |─────►| tom → 830  |───►| foo.txt → 871  |──► inode 871
++------------+      +------------+    | .       → 830  |
+                                      | ..      → 158  |
+                                      +----------------+
+```
+
+**Path lookup:** Hver komponent slås opp i forrige directory. Krever search (`x`) på alle mellomliggende directories og nødvendige permissions på målfilen. Directory entries, directory data og inodes kan caches, slik at ikke hvert steg krever fysisk I/O.
+
+**Directory consistency:** Kernel bruker spesialiserte operasjoner (`mkdir`, `link`, `unlink`, `rename`, `rmdir`, `open` med `O_CREAT`) i stedet for vilkårlig skriving til directory bytes. Disse må holde directory entries, link counts, file metadata og free-space maps konsistente ved samtidige endringer og crash.
+
+`opendir()` → `readdir()` → `closedir()` (`<dirent.h>`) gir portabel listing; `entry->d_name` er navnet. `readdir()` returnerer `NULL` ved end-of-directory eller feil. Ordinær `read()` på en directory kan feile.
+
+### Directory layout and indexing
+
+| Layout | Mekanisme | Trade-off |
+|---|---|---|
+| Linear list | Søk gjennom navn til match, O(n) | Enkel; dyrt ved mange entries |
+| Hash index | Hash filename → bucket → full name comparison | Raskt gjennomsnitt; collisions / resizing |
+| B/B+tree | Høy fan-out, balansert tre | Få metadata reads; splitting/merging ved updates |
+
+```{.text .code-model}
+Linear: [.][..][music][work][FREE][foo.txt]
+
+Hash:   foo.txt → hash → bucket → match full name → 871
+
+B+tree:           [20 | 50]       internal node
+                   /   |   \
+                 [A]  [B]  [C]    leaf nodes (linked)
+                       │
+                    name → inode
+```
+
+En B+tree lagrer entries i leaves, mens internal nodes leder søket. Nodes kan lagres i directory-filen og leses ved hjelp av dens file index. Variable-length entries og sletting kan gi hull som gjenbrukes.
+
+### Hard links and symbolic links
+
+**Hard link:** To eller flere directory entries refererer til samme inode. File identity, data og permissions deles; ingen ny inode allokeres. Hard links kan normalt ikke krysse filesystem-grenser eller peke til directories (unntak for `.` og `..` i tradisjonell modell).
+
+**Symbolic link:** Egen fil/inode som inneholder en path. Kan krysse filesystem-grenser og peke til directories; kan bli dangling. Relative symlink-paths tolkes relativt til directory-en som inneholder linken.
+
+```{.text .code-model}
+Hard links:  a.txt ───┐
+                      ├──► inode 42 ──► data
+             b.txt ───┘     links = 2
+
+Symbolic:    s.txt ──► inode 99 [path="a.txt"]
+                                │ lookup
+                                ▼
+                     a.txt ──► inode 42 ──► data
+```
+
+| | Hard link | Symbolic link |
+|---|---|---|
+| Refererer til | File identity | Pathname |
+| Egen inode | Nei | Ja |
+| Cross-filesystem | Nei | Ja |
+| Directories | Normalt nei | Ja |
+| Når opprinnelig navn fjernes | Fortsatt gyldig | Kan bli dangling |
+| Link count for target | Øker | Uendret |
+
+`ln a.txt b.txt` oppretter hard link. `ln -s a.txt s.txt` oppretter symlink. Størrelsen på en vanlig symlink er antall bytes i target path (OBL4).
+
+**Reference count:** Inode har link count for antall hard links. `unlink()` reduserer dette tallet. Filen frigjøres først når siste navn og aktive åpne referanser er borte.
+
+```{.text .code-model}
+Before unlink:  name → inode 42 ← fd 3
+After unlink:          inode 42 ← fd 3   (link count = 0)
+After last close:      resources can be freed
+```
+
+Tradisjonell Unix-directory har minimum to links (`.` og navnet i parent); hver direkte subdirectory gir én ekstra via sin `..`. Root har sin egen særregel (`.` og `..` peker til root). Eksempel fra OBL4: fem subdirectories → 7 links. Sjekk med `ls -ld`.
+
+## 10. FAT File System {.semantic-numbered}
+
+[Full gjennomgang](10-fat-file-system.qmd)
+
+**File Allocation Table (FAT):** En felles array med én entry per cluster, som representerer hver fil som en linked list. Directory entry lagrer start cluster, filename, size, timestamps og enkle attributes. FAT fungerer både som file index og free-space map.
+
+```{.text .code-model}
+FAT volume (conceptual)
++-------------------------------------+
+| Boot / volume information           |
++-------------------------------------+
+| FAT array (possibly multiple copies)|
++-------------------------------------+
+| Directory data and file data blocks |
++-------------------------------------+
+
+Directory entry: file.txt, start=3, size=16 KiB
+FAT index:     3    4    5    6    7    8
+FAT value:     4    7    0    0    8   END
+File chain:    3 → 4 → 7 → 8 → END
+Free blocks:   5, 6
+```
+
+0 = ledig, next block number = neste cluster, END = siste cluster (formatet har også reserverte/bad-cluster-verdier). Directories kan selv ligge i chains; root-layout avhenger av FAT-variant. Array er representasjonen av tabellen, linked list er representasjonen av en fil.
+
+### Chain traversal and operations
+
+```{.text .code-model}
+Directory A: start = 9
+Logical block:   0    1    2    3    4
+                 │    │    │    │    │
+Storage block:   9 → 10 → 11 →  3 → 18 → END
+```
+
+Logical block 3 krever tre FAT-links fra start. Sequential read kan huske current block; random read av logical block n krever O(n) traversal uten snarveier. Cached FAT betyr at pointer-oppslag kan være memory accesses, ikke nødvendigvis fysisk I/O. Stor FAT krever mer RAM hvis hele tabellen caches.
+
+| Operasjon | Endring |
+|---|---|
+| Create | Directory entry; ingen data block før første write |
+| First write | Velg ledig block, sett END, oppdater start og size |
+| Append | Finn siste block, erstatt END med ny block, sett ny END, oppdater size |
+| Delete | Følg chain (les next før overskriving), sett entries til 0, fjern navn |
+
+**First fit:** Bruk første passende ledige område/block. **Next fit:** Fortsett fra forrige allocation-posisjon. Ledige hull kan gi file fragmentation. Defragmentation flytter blocks til mer sammenhengende plass og oppdaterer chain.
+
+```{.text .code-model}
+Block:      1  2  3  4  5  6  7  8
+Initial:    A  A  B  B  C  C  .  .
+Delete B:   A  A  .  .  C  C  .  .
+Create D:   A  A  D  D  C  C  D  D
+
+D: 3 → 4 → 7 → 8 → END (2 contiguous runs)
+FAT[3]=4, FAT[4]=7, FAT[7]=8, FAT[8]=END
+```
+
+File Systems Exercises, del 2: fragmented `3,4,7,8` koster 435 time units mot contiguous `3,4,5,6` med 375 i disk-simulatoren; forskjellen er rotasjon (60 units), ikke ekstra seeks. Cached FAT gir ingen ekstra disk traffic for selve chain traversal.
+
+### FAT capacity calculations
+
+FAT12/16/32 bruker ulike cluster identifier-størrelser. FAT32 har 32-bit entries hvor fire øvre bits er reserverte. Med 28 adresseringsbits og 4 KiB blocks:
+
+$$
+MaxVolume\approx 2^{28}\cdot 2^{12}=2^{40}\text{ bytes}=1\text{ TiB}
+$$
+
+Pensummodellen ser bort fra reserverte cluster numbers og andre formatgrenser. Større clusters øker mulig volumkapasitet, men kan øke internal fragmentation.
+
+$$
+MaxFileSize=2^{32}-1\text{ bytes}=4\text{ GiB}-1\text{ byte}
+$$
+
+File-size-feltet er en uavhengig begrensning. **Maximum file size ≠ maximum volume size.** Quiz 10 bruker TB/GB i avrundede svaralternativer; her er binære enheter presisert.
+
+**FAT trade-offs:** Enkel, kompatibel og rimelig å implementere. Svakere random access, fragmentation, begrenset metadata, ingen vanlige Unix-hard links eller per-file Unix-permissions. Mount options kan likevel pålegge tilgangsregler. Klassisk FAT har ikke journaling; crash mellom FAT- og directory-updates kan gi inkonsistens. Passer enkle embedded workloads, men ikke nødvendigvis store video-/random-access-filer.
+
+## 11. FFS: Inodes and Locality {.semantic-numbered}
+
+[Full gjennomgang](11-ffs-inodes-and-locality.qmd)
+
+**Fast File System (FFS):** Inode-basert Unix-filesystem som kombinerer fixed asymmetric multilevel indexing, free-space bitmap og cylinder groups for bedre random access og locality enn en enkel FAT chain.
+
+### Inode array and metadata
+
+```{.text .code-model}
+Directory /home/tom         Inode array
++------------------+        ... [870] [871] [872] ...
+| foo.txt → 871    |─────────────────┘
+| music   → 320    |                 │
++------------------+                 ▼
+                            +------------------------+
+                            | Inode 871              |
+                            | type, size             |
+                            | owner, group, mode     |
+                            | timestamps, link count |
+                            | block pointers         |
+                            +-----------┬------------+
+                                        ▼
+                                     file data
+```
+
+Inumber er en index til inode-strukturen, ikke adressen til første data block. Filename og vanlig parent-directory-pointer er **ikke** inode-felt. Owner/group, permissions (inkludert special mode bits som setuid), size, type, timestamps, link count og block pointers er metadata. Permissions er per fil, ikke per hard link; tre klasser × `rwx` = ni grunnleggende bits.
+
+```{.text .code-model}
+-rwxr-xr--
+ │  │  └── Other: r-- = 4
+ │  └───── Group: r-x = 5
+ └──────── Owner: rwx = 7       mode 0754
+```
+
+### Multilevel file index
+
+Inode har et fast sett pointer-felt (pensummodellen: 12 direct, én single, én double, én triple). Treet er asymmetrisk: små filer krever ingen indirect blocks, større filer bruker dypere grener. Hvert ekstra nivå kan kreve metadata-I/O hvis ikke cached.
+
+```{.text .code-model}
+INODE (metadata + block pointers)
+ ├─ direct[0]  ─────────────────────────────► DATA 0
+ ├─ direct[1]  ─────────────────────────────► DATA 1
+ │  ...
+ ├─ direct[11] ─────────────────────────────► DATA 11
+ ├─ single ──► [ N pointers ] ──────────────► DATA
+ ├─ double ──► [ N pointers ] → [ N ptrs ] ─► DATA
+ └─ triple ──► [ N ptrs ] → [ N ptrs ] → [ N ptrs ] → DATA
+
+Each pointer block has N entries; only needed branches exist.
+```
+
+Med block size $B$, pointer size $p$ og $N=B/p$:
+
+$$
+MaxFileSize=B(12+N+N^2+N^3)
+$$
+
+| Pointer | Data blocks | Kapasitet ved B = 4096, p = 4 |
+|---|---:|---:|
+| 12 direct | 12 | 48 KiB |
+| Single indirect | 1024 | 4 MiB |
+| Double indirect | 1024² | 4 GiB |
+| Triple indirect | 1024³ | 4 TiB |
+
+Summen er indexens teoretiske kapasitet; volume size, block address bits og size-felt kan begrense virkelig maksimum. Med 32-bit block addresses og 4 KiB blocks er teoretisk addressable volume 16 TiB. Pointer blocks bruker også fysisk storage, men teller ikke som file data.
+
+### Calculate logical block lookup
+
+| Logical block range (N = 1024) | Indexing |
+|---|---|
+| 0–11 | direct[L] |
+| 12–1035 | single[L − 12] |
+| 1036–1049611 | double, subtract 1036 |
+| Fra 1049612 | triple, subtract 12 + N + N² |
+
+For double: $k=L-12-N$, første index $\lfloor k/N\rfloor$, andre $k\bmod N$. For triple: trekk fra direct/single/double; del på $N^2$, deretter del resten på $N$ og bruk siste rest.
+
+```{.text .code-model}
+Logical block 15   → single[3]          (15 - 12)
+Logical block 1040 → double[0][4]       (1040 - 1036 = 4)
+```
+
+Quiz 10, spørsmål 14: file size 24450 B, block size 4096 B → ceil(24450/4096) = 6 data blocks. 6 direct pointers brukes, 0 indirect. Ikke forveksle antall brukte pointers med antall pointer-felt i inode.
+
+**Sparse file:** Logical holes har ingen data blocks, men reads returnerer zero-filled bytes. Writes til holes allokerer blocks og index etter behov. `ls -lh` viser logical size, `du -h` allocated usage.
+
+```{.text .code-model}
+Logical:  [4 KiB DATA] [............ HOLE ............] [4 KiB DATA]
+Offset:    0                                            1 GiB
+Physical:   data block 0     no data blocks              second data block
+```
+
+I 4 KiB/4-byte-modellen bruker dette eksemplet to data blocks og to indirect/index blocks (double + single) = 16 KiB, i tillegg til inode. En kopi som skriver alle nullene fysisk kan bruke mer plass.
+
+### Cylinder groups, bitmap and allocation
+
+**Block group / cylinder group:** Lokale inodes, free-space informasjon og data blocks. FFS prøver å plassere metadata og relaterte data nær hverandre for å redusere HDD-seeks.
+
+```{.text .code-model}
+Volume
++-------------------------------------------------------+
+| Group 0: [inode /] [bitmap] [root data]                |
++-------------------------------------------------------+
+| Group 1: [inodes /a,c,e] [bitmap] [directory + files]  |
++-------------------------------------------------------+
+| Group 2: [inodes /b,f]   [bitmap] [directory + files]  |
++-------------------------------------------------------+
+```
+
+Simulatorens locality-regler: root i group 0; nye directories fordeles i passende groups; regular files/inodes/data helst nær parent directory. Hvis gruppen er full, brukes andre. Large-file exception lar store filer spres over flere groups (kan også brukes bevisst for å unngå å fylle én group).
+
+**First fit:** Finn første passende ledige område i aktuell group. Med contiguous allocation 1 kan en fil splittes for å fylle små hull; krav om fire contiguous blocks kan hoppe over hullet.
+
+```{.text .code-model}
+Block:       0 1 2 3 4 5 6 7 8 9
+Initial:     X X . . X X . . . .
+First fit:   X X D D X X D D . .   inode: [2,3,6,7]
+Contig 4:    X X . . X X D D D D   inode: [6,7,8,9]
+```
+
+Bitmap og pointer-oppdateringer må samsvare. `-C 4` i FFS-simulatoren illustrerer contiguous allocation-kravet. First fit kan bevare større runs ved å fylle små hull først, men garanterer ikke god locality.
+
+**Reserved free space:** Klassisk ca. 10 % (forelesning 10–20 %) gir spillerom for allocation og reduserer fragmentation når disken nærmer seg full. Kan begrense tilgjengelig kapasitet for vanlige brukere; administrator kan i tradisjonelle systemer bruke noe av reserven.
+
+| Operasjon | FFS |
+|---|---|
+| Create | Finn parent, alloker inode, lag directory entry |
+| Write/extend | Alloker blocks i bitmap, oppdater direct/indirect pointers og size |
+| Read | Bruk inode + logical offset; hent relevant block via index/cache |
+| Delete | Fjern entry/link; når ingen referanser er igjen, frigjør data, indirect blocks og inode |
+
+**FFS trade-offs:** Effektiv random access, små filer bruker direct pointers, sparse files og per-file permissions. Krever separate inode-/bitmap-strukturer; store filer kan kreve mange pointer blocks (én pointer per data block i modellen). FFS-design og etterkommere er Unix-relaterte; Quiz 10 kontrasterer Windows/NTFS med Linux, FreeBSD og Android (Linux-filsystemer er beslektet i designtradisjon, ikke nødvendigvis direkte FFS-varianter).
+
+## 12. NTFS: Extents and MFT {.semantic-numbered}
+
+[Full gjennomgang](12-ntfs-extents-and-mft.qmd)
+
+**New Technology File System (NTFS):** Bruker Master File Table (MFT), variable-length attributes og en fleksibel extent-basert index. MFT er analog til inode array, men kan vokse som en fil.
+
+```{.text .code-model}
+MFT record (typically 1 KiB)
++---------------+-------------+---------------+------+
+| Standard info | File Name   | Data          | free |
+| times, flags  | + parent ref| value/runlist |      |
++---------------+-------------+---------------+------+
+
+RESIDENT:     [metadata | small file content]
+NON-RESIDENT: [metadata | extent mapping] ──► data clusters
+```
+
+File reference inkluderer MFT record number og sequence number. Filename er et attributt i filens egen MFT record (directory-index har også navneinformasjon). Standard Information, File Name, Data og Attribute List er sentrale attributter. Resident betyr innhold direkte i record; non-resident betyr verdi i separate storage blocks. Små resident filer sparer data-block allocation og I/O; kapasiteten avhenger av øvrige attributter.
+
+### Extent lookup
+
+**Extent:** Variable-sized, fysisk contiguous run av clusters, beskrevet med start og lengde. Én beskrivelse kan representere mange blocks. Fragmentation øker antall extents.
+
+| Extent | Logical blocks | Storage start | Length |
+|---|---|---:|---:|
+| A | 0–3 | 100 | 4 |
+| B | 4–6 | 210 | 3 |
+| C | 7–8 | 400 | 2 |
+
+```{.text .code-model}
+Logical:  [0 1 2 3] [4 5 6] [7 8]
+               │        │       │
+Physical: [100..103] [210..212] [400..401]
+                        ↑
+              logical 5 → 210 + (5-4) = 211
+```
+
+Random access krever extent lookup og offsetberegning, ikke traversal gjennom alle foregående data blocks.
+
+**Flexible tree:** Index kan vokse med antall extents/attributter. Attribute List refererer til extension MFT records når én record ikke er nok. Ikke nødvendigvis et ordinært B-tree for file data.
+
+```{.text .code-model}
+Primary MFT record
+       │ Attribute List
+       ├──► Extension record A → runs → data
+       └──► Extension record B → runs → data
+```
+
+### Metadata and allocation
+
+NTFS lagrer metadata som filer. Boot sector inneholder informasjon for å finne `$MFT` (file number 0); `$Bitmap` har ett bit per cluster. MFT kan vokse uten at alle fremtidige records er reservert ved formatting.
+
+**Best fit:** Velg minste contiguous ledige område stort nok til request. Free runs med størrelse 4, 10 og 20; request 8 → run 10, resterende 2. Dette kan bevare store områder for senere allocations. Pensummodell; reelle NTFS-allocation heuristics kan være mer sammensatte.
+
+```{.text .code-model}
+Free runs: [4]   [10]      [20]
+Request 8         │
+                  ▼
+                [8 used | 2 free]     [20 still free]
+```
+
+**MFT zone:** Reserve for fremtidig MFT-growth (klassisk ca. 12,5 %); ved plassmangel kan noe brukes til data. Defragmentation reduserer antall runs og eventuelle HDD-seeks.
+
+Create → MFT record + directory entry. Hvis data ikke får plass resident → finn clusters med `$Bitmap`, alloker extents, oppdater mappings. Append → forleng siste extent hvis neste blocks er ledige, ellers ny extent. Read → MFT/data attribute → extent → storage block. Delete → frigjør runs og metadata når referanser opphører.
+
+**NTFS trade-offs:** Flexible metadata og ACL-based access control, hard links, effektivt for små resident og store contiguous filer, bedre scalability enn FAT. Mer kompleks implementasjon; fragmentation kan gi flere records. Metadata journaling bidrar til crash consistency, men garanterer ikke durability for alle nye file writes.
+
+## 13. Copy-on-Write File Systems {.semantic-numbered}
+
+[Full gjennomgang](13-copy-on-write-file-systems.qmd)
+
+**Update-in-place:** Endrer eksisterende storage blocks. **Copy-on-Write (CoW):** Skriver oppdaterte data og nødvendige metadata til nye blocks, og publiserer en ny root. Gammel versjon beholdes frem til den ikke lenger refereres. Skiller seg fra memory CoW ved at dette gjelder persistent filesystem state.
+
+```{.text .code-model}
+Old version                         New version
+Root R0                             Root R1
+  │                                   │
+Inode I0                            Inode I1
+  │                                   │
+Indirect P0                        Indirect P1
+  ├──► A0 (old)                       ├──► A1 (new)
+  └──► B0 (unchanged) ◄────────────────┘
+
+A updated; B0 shared. Copy only modified path to root.
+```
+
+Rekkefølge: alloker nye blocks → skriv data → skriv nødvendige nye pointer blocks/metadata → gjør dem durable → crash-safe root commit. Gammel root er fortsatt gyldig før commit. CoW alene gjør ikke enhver root write atomisk; riktig write ordering, versions og checksums er sentralt.
+
+**Batching:** Samler updates i RAM og kan skrive flere nye blocks i større sammenhengende områder, med felles metadata-oppdatering. Gir mulig bedre sequential write performance, men små synchronous writes kan være dyre. FTL på SSD bruker også out-of-place updates på et lavere nivå; begge kan påvirke write amplification.
+
+### ZFS and snapshots
+
+```{.text .code-model}
+Uberblock → root metadata → dnode array → dnode
+                                             │
+                                      variable-depth index
+                                             │
+                                          data blocks
+
+Uberblock versions: 18 valid | 19 valid | 20 invalid
+Recovery: choose newest valid committed version (19).
+```
+
+**Dnode:** Metadata for filesystem object; variable-depth index til data. **Uberblock:** Gjør det mulig å finne committed root; version/transaction number og checksum bidrar ved recovery. Diagrammet er forenklet.
+
+**Snapshot:** Referanse til en konsistent tidligere versjon. Nye og gamle roots kan dele uendrede blocks. En block frigjøres først når ingen gyldige versjoner trenger den. Snapshots er ikke fullverdige backups mot enhetsfeil.
+
+**Space map:** Free-space informasjon for et område, blant annet extents og loggede endringer. Hjelper ZFS å finne ledig plass for større writes.
+
+| Fordeler | Ulemper |
+|---|---|
+| Crash-consistent root commit | Ekstra writes for data og metadata |
+| Snapshots / versioning | Gamle versjoner holder plass i bruk |
+| Mulighet for batching og sequential writes | Fragmentation og dyrere små sync writes |
+| Uendrede blocks kan deles | Trenger ledig plass og korrekt reclamation |
+
+## 14. File and Directory Access {.semantic-numbered}
+
+[Full gjennomgang](14-file-and-directory-access.qmd)
+
+**Pathname lookup finner file identity; file index finner data.** Ved `open()` startes lookup fra root eller cwd. Ved senere `read()` brukes eksisterende descriptor og offset, uten ny pathname traversal.
+
+```{.text .code-model}
+open("/foo/bar/baz", O_RDONLY)
+     │ root directory → foo → bar → baz
+     ▼
+   inode 402 ──► open file description (offset=0)
+                     ▲
+                     │ fd=3
+read(3, buf, n) ─────┘
+     │ offset / block size
+     ▼
+  logical block → inode direct/indirect index → storage block
+                                   │
+                          cache hit or device I/O
+```
+
+`/foo/fie` og `/foo/bar/baz` kan begge peke til inode 402. Samme inode betyr samme fil, selv med ulike paths. Directory/cache lookup og file data cache reduserer fysisk I/O. FAT bruker start cluster + chain, FFS inode pointers, NTFS MFT + extents; forskjellen gjelder file indexing, ikke behovet for å finne filnavnet.
+
+## 15. File System Design Comparison {.semantic-numbered}
+
+[Full gjennomgang](15-file-system-design-comparison.qmd)
+
+Samme grunnproblem: filename + offset → storage blocks, ledig plass, metadata og reliability. Design velges etter workload, hardware og behov for metadata/compatibility.
+
+```{.text .code-model}
+Same file: physical blocks [20,21,35,36]
+
+FAT:    directory(start=20) → 20 → 21 → 35 → 36 → END
+FFS:    directory(inumber)  → inode [20,21,35,36]
+NTFS:   MFT data attribute  → runs [(20,2), (35,2)]
+```
+
+| Design | FAT | FFS | NTFS |
+|---|---|---|---|
+| Index | Linked list | Fixed asymmetric tree | Flexible tree / extents |
+| Granularity | Cluster/block | Block | Extent |
+| Metadata | Directory entry | Inode | MFT record |
+| Free space | FAT entries | Bitmap | `$Bitmap` |
+| Small files | Entry + block | Inode + direct block | Resident possible |
+| Large files | Long chain | Indirect pointers | Few runs if contiguous |
+| Random lookup | O(n) chain | Bounded pointer levels | Extent lookup |
+| Locality | First/next fit | Groups, first fit, reserve | Extents, best fit |
+| Hard links | Nei | Ja | Ja |
+| Permissions | Enkle attributes | Unix mode bits | ACL |
+| Crash consistency | Ingen trad. journal | Ordering/recovery (varianter med journal) | Metadata journaling |
+| Complexity | Lav | Høyere | Fleksibel, kompleks |
+
+Metadata location avgjør hvordan file identity og links representeres. Separat metadata gjør at size, owner og permissions ikke må oppdateres i alle navn som peker til samme fil. Directory indexing (linear/hash/B+tree) må skilles fra file index. Fragmentation påvirker alle designs; god index betyr ikke at blocks nødvendigvis ligger contiguous. Allocation og index er to forskjellige mekanismer.
+
+| Operation | FAT | FFS | NTFS |
+|---|---|---|---|
+| Create | Directory entry | Inode + name | MFT record + name |
+| Extend | Erstatt END, ny END | Ny block pointer | Extend / add extent |
+| Free | Følg chain | Følg pointers | Frigjør runs |
+
+### Workload example: Digital camera (H2024)
+
+**FAT er ofte best for et enkelt digitalt kamera:** Enkelt å implementere, begrenset processing/memory overhead, bred kompatibilitet. Kameraet skriver hovedsakelig nye filer sekvensielt og trenger sjelden avanserte permissions eller tilfeldig tilgang langt ute i store filer.
+
+NTFS gir mer fleksibel metadata, større enkeltfiler, extents og journaling, men ekstra kompleksitet kan være unødvendig. FAT32 sin 4 GiB-grense er derimot en reell ulempe for store videofiler. Fragmentation og manglende journaling kan også være ulemper. Velg etter kravene, ikke bare hvilket design som har flest features.
+
+## FFS Layout – Exam Recall {.semantic-numbered}
+
+Supplement fra [File System Layout Practical](17-file-system-layout-practical.qmd), basert på H2024, oppgave 25. I simulatorens forenklede modell bruker hver directory én data block, en fil på n blocks bruker n data blocks, og first fit velger første ledige plass i aktuell group. Inode map og data map er separate.
+
+```{.text .code-model}
+Commands: file /a 4; file /b 2; dir /c
+
+Group 0             Group 1
+Inodes: /ab.......  c.........
+Data:   /aaaabb...  c.........
+
+Commands: delete /c; file /c 3
+
+Group 0             Group 1
+Inodes: /abc......  ..........
+Data:   /aaaabbccc  ..........
+```
+
+Samme navn `/c` kan få en annen group når det er en regular file i stedet for directory. Først ble directory-en plassert i egen group; etter sletting blir plassen ledig, og den nye filen ligger nær root. I neste eksempel opprettes `/d` og `/d/E` på 29 blocks: group 1 har plass til én directory block og 29 file blocks i eksamensmodellen. Ved større filer må du følge den oppgitte large-file policy. Ikke anta at simulatorens enkle data map også inkluderer alle faktiske indirect blocks i en virkelig FFS-implementasjon.
+
+## Exam Recall {.semantic-numbered}
+
+Dette er en kort sjekkliste basert på Quiz 10, eksamen H2023–H2025 og de relevante øvingene. Bruk eksisterende fullversjoner hvis du ikke kan rekonstruere mekanismene.
+
+- Forklar forskjellen mellom file data, metadata, filename, inode number og descriptor.
+- Tegn file descriptor table → open file description → inode; forklar delte offsets og `unlink()` på åpen fil.
+- Skille `fflush()`, `write()`, `fsync()` og `close()`. Skriv enkel file I/O med POSIX og stdio.
+- Tegn DMA read; sammenlign polling/interrupts og MMIO/vanlig memory mapping.
+- Beregn HDD seek, rotation og transfer; husk rotasjon under seek. Forklar FTL, GC og WAF.
+- Beregn block count, logical block, offset, internal fragmentation og FAT32 file/volume size.
+- Følg en FAT chain og oppdater den ved append/delete; sammenlign random og sequential access.
+- Tegn inode med direct/indirect pointers; beregn index-kapasitet og finn riktig pointer. Husk at filename/parent directory ikke er vanlige inode-felt.
+- Rekonstruer directory- og file layout: root/group, inodes, bitmap, first fit, contiguous allocation, large-file exception.
+- Tegn MFT record; forklar resident/non-resident, extent mapping og best fit.
+- Sammenlign FAT, FFS og NTFS for små/store filer, random/sequential I/O og embedded workloads.
+- Tegn CoW med gammel/ny root og delte blocks; forklar crash consistency, snapshots og ekstra storage overhead.
+
+**Kildegrunnlag:** De 15 vedlagte teorifilene er hovedgrunnlaget. Quiz 10 (18 spørsmål), Storage Systems Exercises, File Systems Exercises, OBL4 og tidligere eksamener er brukt til vektlegging og noen korte, identifiserte oppgaveeksempler. Practical-filene 16 og 17 er ikke del av de 15 vedlagte filene; sjekk dem separat for fullstendige øvingsoppgaver.

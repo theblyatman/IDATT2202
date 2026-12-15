@@ -1,0 +1,515 @@
+---
+title: "Scheduling – Summary"
+toc-depth: 3
+---
+
+## 1. Scheduling Fundamentals {.semantic-numbered}
+
+[Full gjennomgang](01-scheduling-fundamentals.qmd)
+
+**Scheduling:** Kernel bestemmer hvilken READY thread som får CPU-tid og når. READY betyr at threaden kan kjøre, men venter på CPU-en; WAITING betyr at den venter på en hendelse, for eksempel I/O.
+
+```{.text .code-model}
+READY queue [ B | C | D ]
+               │
+            Scheduler
+               ▼
+CPU:       [ B: RUNNING ]     READY [ C | D ]
+```
+
+En thread er en execution-enhet. En task/job er arbeidet som skal utføres; én thread kan behandle flere jobs.
+
+| Begrep | Betydning |
+|---|---|
+| Scheduling policy | Regelen som bestemmer hvem som får kjøre. |
+| Scheduling mechanism | Lagrer og gjenoppretter CPU-state via TCB/context switch for å gjennomføre valget. |
+| Preemptive scheduling | Kernel kan ta CPU-en fra en thread uten at den frivillig gir den fra seg. |
+| Non-preemptive scheduling | Threaden fortsetter til den fullfører, blokkerer eller gir fra seg CPU-en. |
+| Work-conserving scheduler | Lar ikke en CPU stå idle hvis det finnes READY arbeid som kan kjøre der. |
+
+Scheduler kan aktiveres ved blocking, exit, timer interrupt eller når en ny/vekket thread blir READY. Et interrupt gir kernel kontroll, men medfører ikke nødvendigvis et context switch.
+
+```{.text .code-model}
+A RUNNING ── timer interrupt ──► Kernel / scheduler
+                                     │
+                         ┌───────────┴──────────┐
+                         ▼                      ▼
+                   A → READY              B → RUNNING
+
+A RUNNING ── read() blocks ──► WAITING
+                                 │ I/O completion
+                                 ▼
+                               READY ── dispatch ──► RUNNING
+```
+
+### Workload and performance metrics
+
+**Workload:** Hvilke jobs som ankommer, når de ankommer og hvor mye CPU-tid de trenger. Valg av policy avhenger av både workload og ønsket performance metric.
+
+| Type | Karakteristikk | Scheduling-behov |
+|---|---|---|
+| Compute-bound | Lange CPU-bursts, lite I/O | CPU-tid og lav overhead |
+| I/O-bound | Korte CPU-bursts, mye WAITING | Rask CPU-tilgang etter I/O |
+| Mixed | Både beregning og I/O | Balanse mellom throughput og responsiveness |
+
+**Arrival time:** Når jobben blir tilgjengelig. **Runtime:** Faktisk CPU-tid. **Completion time:** Når jobben fullfører.
+
+| Metric | Formel / betydning |
+|---|---|
+| First response time | `firstRun − arrival` |
+| Turnaround time | `completion − arrival` |
+| Waiting time | `turnaround − runtime` (CPU-only) |
+| Throughput | Fullførte jobs per tidsenhet |
+| Scheduling overhead | CPU-tid/arbeid brukt på scheduling og context switches |
+| Fairness | Rettferdig fordeling av service mellom valgte enheter |
+| Predictability | Hvor stabil response time er for lignende arbeid |
+| Starvation | En job får ikke gjort fremskritt fordi den stadig forbigås |
+
+```{.text .code-model}
+Both arrive at 0. B needs 3 ticks, A needs 4 ticks.
+
+Time       0          3             7
+CPU        |    B     |      A      |
+                      ↑             ↑
+                  A first run    A completion
+
+A: first response = 3 - 0 = 3
+   turnaround     = 7 - 0 = 7
+   waiting        = 7 - 4 = 3
+```
+
+Ved I/O må også tiden i WAITING trekkes fra for å finne samlet tid i READY. Høy throughput betyr ikke nødvendigvis rask respons for den enkelte jobben; lik CPU-tid per thread betyr ikke nødvendigvis fairness per application.
+
+::: {.callout-important title="Response time – terminologi på eksamen"}
+Forelesningen/Chapter 7 og H2025 bruker response time om tid til fullføring (turnaround), mens OSTEP, øvingene og H2023 bruker response time om tid til første kjøring. Følg definisjonen i oppgaven, ikke bare navnet.
+:::
+
+## 2. FIFO and Shortest Job First {.semantic-numbered}
+
+[Full gjennomgang](02-fifo-and-sjf.qmd)
+
+**FIFO (FCFS):** Den jobben som blir READY først, får CPU-en først. Den kjører til fullføring eller til den selv gir fra seg CPU-en. Nye jobs stilles bakerst; ingen preemption ved ny arrival.
+
+**Convoy effect:** En lang job holder CPU-en mens korte jobs må vente bak den. FIFO har lav scheduling overhead og fungerer godt for jobs med omtrent lik runtime, men rekkefølgen kan gi svært høy average turnaround ved ulike job-lengder.
+
+**SJF (Shortest Job First):** Velger den korteste READY jobben når CPU-en blir ledig. Når alle CPU-only jobs er tilgjengelige samtidig, og overhead ignoreres, minimerer SJF average turnaround. Scheduler må kjenne eller estimere runtimes.
+
+```{.text .code-model}
+A = 100, B = 10, C = 10; all arrive at 0.
+
+FIFO  0                       100 110 120
+      |           A            | B | C |
+
+SJF   0  10  20                       120
+      | B | C |           A            |
+
+      Same CPU work: 120 ticks
+      Average turnaround: 110 → 50
+```
+
+| Policy | First run (A,B,C) | Completion (A,B,C) | Avg. first response | Avg. turnaround | Avg. waiting |
+|---|---|---|---:|---:|---:|
+| FIFO | 0, 100, 110 | 100, 110, 120 | 70 | 110 | 70 |
+| SJF | 20, 0, 10 | 120, 10, 20 | 10 | 50 | 10 |
+
+Eksempel fra CPU Scheduling Exercises, exercise 1. Ved lik runtime er B valgt før C. Å flytte en kort job foran en lengre reduserer summen av completion times: den korte sparer mer tid enn den lange taper.
+
+### SJF vs. SRTF
+
+**SRTF (Shortest Remaining Time First):** Preemptive SJF. Ved ny arrival sammenlignes gjenværende runtime, ikke opprinnelig job-lengde. Chapter 7 bruker også navnet SJF om denne varianten.
+
+```{.text .code-model}
+A arrives at 0, runtime 10. B arrives at 2, runtime 2.
+
+Non-preemptive SJF:  0              10  12
+                     |      A        | B |
+
+SRTF:                0  2  4           12
+                     | A | B |    A     |
+                        ↑ B=2 < A remaining=8
+```
+
+SRTF gir samme resultat som SJF når alle jobs er READY ved start i den enkle modellen. Preemption koster imidlertid CPU-tid, og nye korte jobs kan stadig fortrenge lange jobs.
+
+**Starvation and response-time variance:** God average turnaround kan skjule at lange jobs venter svært lenge. **Sample bias:** Hvis bare ferdige jobs telles, ser SJF kunstig bra ut når mange lange jobs fortsatt venter. Mål over lang tid eller fra idle til idle, og vurder variasjon i tillegg til gjennomsnitt.
+
+| FIFO | SJF / SRTF |
+|---|---|
+| Arrival order | Korteste (remaining) runtime |
+| Ingen kunnskap om runtime | Krever runtime eller estimat |
+| Lav overhead | SRTF kan gi flere switches |
+| Jevnstore jobs | Ulike job-lengder |
+| Convoy effect | Starvation av lange jobs |
+
+## 3. Round Robin {.semantic-numbered}
+
+[Full gjennomgang](03-round-robin.qmd)
+
+**Round Robin (RR):** Hver READY thread får et begrenset time quantum (time slice). Ved utløp flyttes en fortsatt runnable thread bakerst i ready queue; neste READY thread velges. En job som fullfører, fjernes, og en job som blokkerer går til WAITING.
+
+```{.text .code-model}
+Quantum = 2; A=5, B=3, C=1; all arrive at 0
+
+Time:   0    2    4  5    7  8  9
+CPU:    | A  | B  |C | A  |B |A |
+Queue:    BCA  CAB  AB  BA  A   empty
+
+A completes at 9; B at 8; C at 5.
+```
+
+| Interval | Job | Remaining after | Ready queue after |
+|---|---|---:|---|
+| 0–2 | A | 3 | B, C, A |
+| 2–4 | B | 1 | C, A, B |
+| 4–5 | C | 0 | A, B |
+| 5–7 | A | 1 | B, A |
+| 7–8 | B | 0 | A |
+| 8–9 | A | 0 | — |
+
+Ved quantum expiration: timer interrupt → lagre A sin CPU-state → enqueue A → velg B → restore B. Hvis A er eneste runnable thread kan den fortsette uten et faktisk context switch.
+
+### Time quantum and overhead
+
+| Kort quantum | Langt quantum |
+|---|---|
+| Rask first response | Lengre venting på første kjøring |
+| Hyppigere preemption | Færre preemptions |
+| Mer context-switch overhead | Mindre overhead |
+| Mindre cache reuse | Mer sammenhengende execution |
+
+Quantum minst like langt som alle CPU-only jobs → FIFO-lignende schedule. Jobbenes faktiske CPU-behov endres ikke. **SMT** er noe annet: én fysisk core har flere hardware thread contexts; RR time-slicer software threads.
+
+### Equal-length jobs: FIFO vs. RR
+
+Tre jobs med runtime 10, alle ankommer ved 0. Ingen overhead eller I/O.
+
+```{.text .code-model}
+FIFO / q=10  | A:0–10 | B:10–20 | C:20–30 |
+
+q=5          | A | B | C | A | B | C |
+             0   5  10  15  20  25  30
+
+q=1          |A|B|C|A|B|C| ... |A|B|C|
+             0 1 2 3 4 5 6     27 28 29 30
+```
+
+| Policy | First run A,B,C | Completion A,B,C | Avg. first response | Avg. turnaround | Avg. waiting |
+|---|---|---|---:|---:|---:|
+| FIFO / q=10 | 0,10,20 | 10,20,30 | 10 | 20 | 10 |
+| RR q=5 | 0,5,10 | 20,25,30 | 5 | 25 | 15 |
+| RR q=1 | 0,1,2 | 28,29,30 | 1 | 29 | 19 |
+
+RR lar like lange jobs fullføre nesten samtidig, mens FIFO fullfører én og én tidlig. Derfor kan RR ha bedre first response, men dårligere average turnaround selv uten overhead. Med svært ulike runtimes kan korte quanta derimot tilnærme SJF: korte jobs starter tidlig og blir ferdige først, uten at runtime er kjent på forhånd.
+
+### Mixed workloads and fairness
+
+En I/O-bound thread I trenger 1 ms CPU + 10 ms I/O. To compute-bound threads A og B får quantum 100 ms.
+
+```{.text .code-model}
+CPU:    | I |        A        |        B        | I ...
+Time:   0   1                101               201
+I/O:        | 1–11 |
+I READY:           11 ───────── waits ─────────► 201
+                       190 ms READY waiting
+```
+
+I trenger lite CPU, men rask tilgang etter I/O. RR kan forsinke I/O og redusere device utilization. Med endelig ready queue og vanlig RR får kontinuerlig READY threads service etter tur; det hindrer starvation i denne modellen. Også FIFO unngår starvation under normale antakelser om endelige jobs. Strikte priority queues og SJF kan derimot sulte lavprioritert/langt arbeid.
+
+## 4. Max-Min Fairness {.semantic-numbered}
+
+[Full gjennomgang](04-max-min-fairness.qmd)
+
+**Fairness:** Lik CPU-tid per thread er ikke nødvendigvis lik service per process eller user. Med fire compute-bound threads, én i A og tre i B, får A 25 % og B 75 % hvis RR fordeler per thread. Gruppér etter process/user hvis det er disse som skal ha fair share.
+
+**Max-Min Fairness:** Fordeler ressurser slik at minste tildeling blir så stor som mulig, uten å tildele mer enn behovet. En tildeling kan ikke økes uten å redusere en annen som allerede er like liten eller mindre.
+
+Fordel likt → dekk små behov → fordel gjenværende kapasitet på nytt → gjenta.
+
+```{.text .code-model}
+CPU demands:   A=10%, B=unlimited, C=unlimited
+
+100 / 3 ≈ 33.3% each
+A needs only 10% → remaining 90%
+90 / 2 = 45% each for B and C
+
+CPU share: | A 10% |       B 45%       |       C 45%       |
+           0      10                  55                 100
+```
+
+| Demand A,B,C,D | Allocation |
+|---|---|
+| 10,20,100,100 % | 10,20,35,35 % |
+| Alle kan bruke hele sin andel | Lik fordeling |
+| Sum av behov under 100 % | Alle får dekket behov, resten idle |
+
+For I/O-eksempelet over trenger I ca. 1/11 = 9,1 % CPU ved rask service; RR gir den bare omtrent 1/201 = 0,5 %. Max-Min Fairness søker å dekke det lille behovet og la de øvrige dele resten. CPU-andeler er ikke en execution timeline; I må også få service raskt nok til å bruke andelen.
+
+**Approximating fairness:** Perfekt likhet ved hvert øyeblikk ville gitt enorme context-switch-kostnader. Scheduler kan følge akkumulert CPU-bruk og prioritere READY processes som ligger bak sin fair share, f.eks. med en priority queue. Tillatt avvik rundt ett quantum er en tilnærming i pensum, ikke en generell garanti. Samme prinsipp kan brukes til nettverksbåndbredde.
+
+## 5. Multi-Level Feedback Queue {.semantic-numbered}
+
+[Full gjennomgang](05-multilevel-feedback-queue.qmd)
+
+**MLFQ (MFQ):** Flere ready queues med ulik priority. Scheduler bruker observert CPU-bruk som estimat på workload: korte/interaktive jobs favoriseres, lange CPU-bursts flyttes ned og kan få lengre quanta. Kombinerer ideer fra SJF, RR og fair-share scheduling uten kjent fremtidig runtime.
+
+```{.text .code-model}
+              New jobs / periodic priority boost
+                            │
+                            ▼
+P3 HIGH     [ A | B ]        q = 10 ms
+               │ allotment consumed
+               ▼
+P2          [ C ]            q = 20 ms
+               │
+               ▼
+P1          [ D | E ]        q = 40 ms
+               │
+               ▼
+P0 LOW      [ F ]            q = 80 ms
+
+Highest non-empty queue first; RR within each level.
+```
+
+### Rules and feedback
+
+1. Velg høyeste ikke-tomme priority queue; høyere priority kan preempte lavere.
+2. Samme priority → RR.
+3. Nye jobs starter normalt øverst.
+4. Brukt opp allotment på nivået → demotion; blocking/yield før allotment er brukt opp kan bevare priority eller gi promotion, avhengig av variant.
+5. Periodic priority boost flytter uferdige jobs opp for å motvirke starvation og tilpasse seg endret oppførsel.
+
+**Quantum vs. allotment:** Quantum er CPU-tid i én omgang. Allotment er samlet CPU-tid før demotion på et nivå og kan bestå av flere quanta.
+
+```{.text .code-model}
+Example: q = 10, allotment = 20 CPU ticks
+
+CPU bursts:   | 8 | I/O | 7 | I/O | 5 |
+Accumulated:    8       15       20 → demote
+```
+
+**Gaming the scheduler:** En job kan forsøke å beholde høy priority ved å blokkere rett før quantum utløper hvis timeren alltid nullstilles. Akkumulert CPU-bruk over flere bursts hindrer dette.
+
+**Starvation:** En kontinuerlig strøm av høyt prioriterte jobs kan holde en lavprioritert job ute. Priority boost gir den en ny mulighet til å konkurrere; justering etter fair share er et annet alternativ i pensum.
+
+| Mechanism | Formål / trade-off |
+|---|---|
+| Korte quanta øverst | Responsiveness, men flere switches |
+| Lange quanta nederst | Lav overhead for CPU-bound jobs |
+| Demotion | CPU-intensive jobs bruker lavere levels |
+| Behold/øk priority ved I/O | Rask service når threaden vekkes |
+| Boost | Motvirker starvation og gir ny feedback |
+
+### Three priority queues – exercise 3
+
+A og B: runtime 30, arrival 0, ingen I/O. Tre queues, q=10 på alle nivåer, én slice som allotment. P2 høyest.
+
+```{.text .code-model}
+Time:      0    10   20   30   40   50   60
+CPU:       | A  | B  | A  | B  | A  | B  |
+No boost:  | P2 | P2 | P1 | P1 | P0 | P0 |
+-B 40:     | P2 | P2 | P1 | P1 | P2 | P2 |
+-B 20:     | P2 | P2 | P2 | P2 | P2 | P2 |
+
+A finishes at 50; B at 60 in all three cases.
+```
+
+First response A=0, B=10; average=5. Turnaround A=50, B=60; average=55. Waiting A=20, B=30; average=25. Boost endrer bare priority her, ikke CPU-rekkefølgen, fordi jobs og quanta er like og ingen nye jobs ankommer. I andre workloads kan boost endre rekkefølge og completion times.
+
+## 6. Multiprocessor Affinity Scheduling {.semantic-numbered}
+
+[Full gjennomgang](06-multiprocessor-affinity-scheduling.qmd)
+
+Scheduler må velge både hvilken thread som får CPU-tid og hvilken core den kjører på.
+
+**Global ready queue:** Alle cores henter arbeid fra samme MFQ, som må beskyttes med en shared scheduler lock. Enkel fordeling av runnable arbeid, men dårlig scalability når mange cores endrer køen samtidig.
+
+```{.text .code-model}
+                  Global MFQ
+                 [ A | B | C ]
+                       │
+                Shared queue lock
+                  ┌────┴────┐
+                  ▼         ▼
+                CPU 1     CPU 2
+
+CPU 1 updates queue → CPU 2 waits for lock
+```
+
+Tre kostnader: **lock contention** (venting på samme lock), **cache coherence overhead** (shared kødata flyttes/invalideres) og **limited cache reuse** (migrert thread må kanskje hente arbeidsdata på nytt).
+
+**Per-processor scheduling:** Hver CPU har egen ready-struktur og egen lock. Vanlige lokale queue updates kan utføres uavhengig av andre cores.
+
+```{.text .code-model}
+        Local MFQ 1            Local MFQ 2
+HIGH    [ A | B ]              [ D ]
+MID     [ C ]                  [ E ]
+LOW     [ F ]                  [ G ]
+             │                      │
+        Spinlock 1             Spinlock 2
+             │                      │
+           CPU 1                  CPU 2
+```
+
+Lokale queues trenger fortsatt synchronization ved remote wakeup og work stealing.
+
+**Processor affinity:** Foretrekker coren en thread sist kjørte på, fordi arbeidsdata kan ligge i dens cache. Threaden plasseres normalt i samme lokale kø etter I/O, CV-wakeup eller preemption, men er ikke permanent bundet til coren.
+
+**Work stealing:** En idle CPU henter READY arbeid fra en annen CPU sin kø. Queue updates må synkroniseres slik at samme thread ikke kjører på begge cores.
+
+```{.text .code-model}
+Before:                            After:
+CPU 1 RUN A | READY [ B | C ]      CPU 1 RUN A | READY [ B ]
+CPU 2 IDLE  | READY [ ]            CPU 2 RUN C | READY [ ]
+                          C ──────►
+```
+
+| Behold affinity | Migrer / steal |
+|---|---|
+| Cache locality, lite migrering | Bedre load balancing og parallell execution |
+| Risiko for idle cores og lange lokale køer | Synchronization, cache misses og migration overhead |
+
+Ved kortvarig ubalanse kan migrering koste mer enn gevinsten; ved langvarig kø på én CPU og idle på en annen er work stealing ofte nyttig.
+
+## 7. Parallel Application Scheduling {.semantic-numbered}
+
+[Full gjennomgang](07-parallel-application-scheduling.qmd)
+
+**Parallel application:** Arbeidet fordeles på flere samarbeidende threads. Det er ikke bare CPU-andelen som betyr noe, men også om threads med avhengigheter får kjøre på passende tidspunkter.
+
+**Oblivious scheduling:** Planlegger threads uavhengig av programmets avhengigheter. En thread kan få god service isolert sett, men vente på en annen worker som ikke får kjøre.
+
+| Dependency | Hva kan forsinke arbeidet? |
+|---|---|
+| Producer-consumer | Producer blir preempted før data er klare |
+| Critical path | Forsinkelse av lengste avhengighetskjede |
+| Lock holder | Preempted eier holder lock; andre spinner/venter |
+| Blocking I/O | Ekstra threads kan fylle idle tid, men for mange gir overhead når I/O treffer cache |
+
+**Bulk Synchronous Parallelism (BSP):** Arbeidet organiseres i runder med lokal beregning, barrier, utveksling av resultater og ny barrier. **Tail latency:** Den tregeste workeren bestemmer når hele fasen kan fullføres.
+
+```{.text .code-model}
+Local computation → BARRIER 1 → Exchange → BARRIER 2 → Next round
+
+A: work 0–2 | waiting 2–8
+B: work 0–3 | waiting 3–8
+C: work 0–1 | preempted 1–6 | work 6–8
+                                      ↑
+                         Barrier releases at 8 (not 3)
+```
+
+**Gang scheduling:** Samarbeidende threads planlegges som en gruppe på flere cores, slik at avhengigheter og barrier-venting reduseres. Krever tilstrekkelig antall cores til gruppen; eliminerer ikke I/O, lock contention eller ulik arbeidsmengde.
+
+```{.text .code-model}
+                  CPU 1     CPU 2     CPU 3
+Oblivious  t1      A1        B1        A3
+           t2      B2        A2        B3
+                   (A may wait for A2)
+
+Gang       t1      A1        A2        A3
+           t2      B1        B2        B3
+                   (workers run together)
+```
+
+### Speedup, time sharing and space sharing
+
+$$Speedup(N)=\frac{T(1)}{T(N)}$$
+
+| Parallelism | Effekt av flere cores |
+|---|---|
+| Perfect | Tilnærmet proporsjonal speedup |
+| Diminishing returns | Avtagende gevinst pga. synchronization/communication |
+| Limited | Ekstra cores kan slutte å gi gevinst |
+
+```{.text .code-model}
+Time sharing (6 cores):      Space sharing (6 cores):
+t1 [A][A][A][A][A][A]         [A][A][A][B][B][B]
+t2 [B][B][B][B][B][B]         [A][A][A][B][B][B]
+   same cores over time       separate core groups
+```
+
+**Time sharing:** Applications deler cores over tid. **Space sharing:** Applications får ulike grupper av cores samtidig. Hvis A og B får liten ekstra speedup fra tre til seks cores, kan space sharing øke throughput og redusere switches og cache-kostnader. Optimal fordeling avhenger av behov.
+
+**Scheduler activations:** Kernel tildeler processors og varsler applicationens user-level scheduler med upcalls ved endringer. Application velger hvilke av sine egne runnable threads som skal kjøre; kernel fordeler ressursene mellom applications. Dette er en mekanisme, ikke en komplett policy.
+
+```{.text .code-model}
+Kernel assigns 4 CPUs ── upcall ──► App A scheduler
+                                        │
+                                  A1 A2 A3 A4
+App B starts → Kernel reduces A to 2 CPUs
+                         │ upcall
+                         ▼
+                   App A scheduler → A1 A2
+```
+
+Ved blocking i kernel kan application varsles slik at en annen runnable user-level thread kan utnytte kapasiteten.
+
+## 8. Scheduling Practical {.semantic-numbered}
+
+[Full gjennomgang og oppgaver](08-scheduling-practical.qmd)
+
+### Beregningsmetode
+
+1. Les arrival, runtime, policy, quantum, eventuelle I/O-/boost-regler og tie-breaking.
+2. Tegn READY queues og execution timeline. Kjør bare så lenge policyen tillater; fjern ferdige jobs og flytt blokkerte jobs til WAITING.
+3. Registrer firstRun og completion for hver job. Beregn first response, turnaround og waiting.
+4. Summer og del på antall jobs; rund først av til slutt dersom oppgaven krever det.
+
+FIFO/SJF, RR med tre like jobs og MLFQ med boost er allerede visualisert ovenfor (CPU Scheduling Exercises, exercise 1–3).
+
+### H2023 – Round Robin (oppgave 17)
+
+Fire jobs ankommer ved 0 med runtimes J1=20, J2=1, J3=5 og J4=2. Én CPU, null overhead. Beregn for q=2 og q=5. Rund gjennomsnitt opp til heltall, som angitt i oppgaven.
+
+```{.text .code-model}
+q=2
+0–2 J1 | 2–3 J2 | 3–5 J3 | 5–7 J4 |
+7–9 J1 | 9–11 J3 | 11–13 J1 | 13–14 J3 |
+14–28 J1 (alone; successive quanta)
+
+q=5
+0–5 J1 | 5–6 J2 | 6–11 J3 | 11–13 J4 |
+13–28 J1 (alone; successive quanta)
+```
+
+| Job | Runtime | q=2 first / finish | q=2 wait | q=5 first / finish | q=5 wait |
+|---|---:|---|---:|---|---:|
+| J1 | 20 | 0 / 28 | 8 | 0 / 28 | 8 |
+| J2 | 1 | 2 / 3 | 2 | 5 / 6 | 5 |
+| J3 | 5 | 3 / 14 | 9 | 6 / 11 | 6 |
+| J4 | 2 | 5 / 7 | 5 | 11 / 13 | 11 |
+
+| Quantum | Avg. first response | Avg. turnaround | Avg. waiting |
+|---|---:|---:|---:|
+| 2 (exact) | 2.5 | 13 | 6 |
+| 2 (rounded up) | 3 | 13 | 6 |
+| 5 (exact) | 5.5 | 14.5 | 7.5 |
+| 5 (rounded up) | 6 | 15 | 8 |
+
+Kontroll: samlet CPU-runtime = 28 ticks i begge tilfeller. J1 kan fortsette alene etter at de andre er ferdige; det krever ikke switch til en annen job.
+
+### H2024–H2025 – eksamensfeller
+
+| Oppgave | Husk sammenhengen |
+|---|---|
+| H2024 Q26 | Kort quantum → bedre responsiveness, men flere context switches og overhead. Langt quantum → motsatt trade-off. |
+| H2025 Q12 | Like lange jobs med RR → dårligere average completion/turnaround enn FIFO. Her betyr mean response time tid til fullføring. |
+| H2025 Q18 | Økt quantum → normalt lavere overhead; runtime endres ikke. |
+| Quiz 09 | FIFO arrival order; MLFQ feedback/priority; RR starvation freedom og SJF-tilnærming ved ulike job-lengder; Max-Min gir I/O-bound tasks raskere service. |
+
+### OSTEP simulator – huskemønster
+
+```{.bash .code-terminal}
+cd ostep-homework/cpu-sched
+python3 scheduler.py -p FIFO -l 100,10,10 -c
+python3 scheduler.py -p SJF -l 100,10,10 -c
+python3 scheduler.py -p RR -q 2 -l 20,1,5,2 -c
+python3 scheduler.py -p RR -q 5 -l 20,1,5,2 -c
+
+cd ../cpu-sched-mlfq
+python3 mlfq.py -n 3 -q 10 -l "0,30,0:0,30,0" -c
+python3 mlfq.py -n 3 -q 10 -B 40 -l "0,30,0:0,30,0" -c
+```
+
+Uten `-c`: oppgave uten fasit. Med `-c`: schedule og metrics. `-p` policy, `-q` quantum, `-n` queues, `-B` boost-intervall. MLFQ `-l` bruker `arrival,runtime,ioFreq`. Simulatoren ser bort fra reell context-switch overhead og cache misses.
+
+**Practical scenarios:** Idle CPU + lang kø på annen CPU → vurder work stealing mot affinity. Samarbeidende workers som må nå en barrier → vurder gang scheduling mot oblivious scheduling. Liten ekstra speedup fra flere cores → vurder space sharing.

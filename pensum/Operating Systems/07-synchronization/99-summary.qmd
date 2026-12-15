@@ -1,0 +1,790 @@
+---
+title: "Synchronization – Summary"
+toc-depth: 3
+---
+
+## 1. Synchronization Challenges {.semantic-numbered}
+
+[Full gjennomgang](01-synchronization-challenges.qmd)
+
+**Synchronization:** Koordinerer threads som bruker shared state, slik at programmet fungerer korrekt for alle tillatte interleavings. Threads deler heap og globale variabler, men har hver sin stack og CPU-state.
+
+**Race condition:** Korrektheten avhenger av timingen eller rekkefølgen til samtidige operasjoner. **Thread interleaving** er rekkefølgen operasjonene fra forskjellige threads utføres i, enten ved context switches eller parallell execution.
+
+**Data race:** Motstridende tilganger til samme memory location uten tilstrekkelig ordering, der minst én skriver og minst én tilgang er ikke-atomisk. I C gir dette undefined behavior. En race condition kan også eksistere mellom atomiske operasjoner.
+
+**Heisenbug:** En feil som endres eller forsvinner under debugging, fordi undersøkelsen påvirker execution timing. Mange vellykkede testkjøringer beviser ikke correctness.
+
+### Atomicity and Lost Updates
+
+**Atomic operation:** En operasjon som andre threads ikke kan observere som delvis utført. En C-statement er ikke nødvendigvis én atomic instruction.
+
+```{.text .code-model}
+Initially: x = 0
+
+Thread A: x = x + 1           Thread B: x = x + 2
+LOAD x → rA = 0               
+                              LOAD x → rB = 0
+ADD 1  → rA = 1               ADD 2  → rB = 2
+STORE rA → x = 1
+                              STORE rB → x = 2
+
+Expected: 3                   Lost update: 2
+```
+
+Illustrerer en forenklet interleaving, ikke garantert output i C. Selv om LOAD og STORE er atomiske hver for seg, er ikke hele read-modify-write atomisk. Større eller ujusterte memory accesses kan også kreve flere operasjoner.
+
+### Too Much Milk
+
+To personer sjekker samme kjøleskap og må koordinere sjekk og kjøp. En tidligere sjekk av shared state kan være utdatert når handlingen utføres.
+
+| Property | Betydning | Milk example |
+|---|---|---|
+| Safety | Noe galt skjer aldri | Høyst én kjøper melk |
+| Liveness | Noe som skal skje, skjer etter hvert | Noen kjøper hvis det mangler |
+
+| Solution | Prinsipp | Resultat i pensummodellen |
+|---|---|---|
+| One note | Sjekk melk og felles note, sett note | Safety kan brytes |
+| Two notes | Sett egen note før sjekk av den andres | Safety, men liveness kan brytes |
+| Asymmetric waiting | A venter på B, B venter ikke på A | Safety og liveness, men busy waiting |
+| Lock | Beskytt hele sjekken og kjøpet | Strukturert mutual exclusion |
+
+```{.text .code-model}
+One note                         Two notes
+A: no milk, no note              A: set noteA
+B: no milk, no note              B: set noteB
+A: buys milk                     A: sees noteB → does not buy
+B: buys milk                     B: sees noteA → does not buy
+SAFETY VIOLATION                 LIVENESS VIOLATION
+```
+
+Note-algoritmene forutsetter atomiske flagg, ingen reordering og at runnable threads får kjøre. Quiz 07 nevner også Peterson's algorithm som et eksempel på en korrekt konstruert mutual-exclusion-algoritme i en passende memory model; et vanlig globalt flagg alene er ikke nok.
+
+**Busy waiting / spinning:** Threaden bruker CPU-tid på kontinuerlig å sjekke en betingelse. Blocking frigjør CPU-en mens threaden venter.
+
+**Instruction reordering:** Compiler og CPU kan endre memory ordering slik at andre threads observerer data i en uventet rekkefølge. Eksempel: et initialization flag blir synlig før objektets data er ferdig publisert.
+
+**Memory barrier:** Begrenser reordering av memory operations og sikrer nødvendig ordering. En barrier alene reparerer ikke en data race i C; bruk atomics med riktig ordering eller locks.
+
+**Critical section:** Kode som må beskyttes mot motstridende shared-state accesses. **Mutual exclusion** betyr at maksimalt én thread om gangen utfører en critical section beskyttet av samme lock.
+
+## 2. Shared Objects {.semantic-numbered}
+
+[Full gjennomgang](02-shared-objects.qmd)
+
+**Shared object:** Samler shared state og public methods som håndterer synchronization internt. **Encapsulation** skjuler intern state bak et interface, slik at caller ikke trenger å kjenne locking-implementasjonen (monitor-lignende organisering).
+
+```{.text .code-model}
+Thread A ── deposit() ──┐
+                        ▼
+                  BankAccount
+              ┌───────────────────┐
+              │ balance           │  State variable
+              │ lock              │  Synchronization variable
+              └───────────────────┘
+                        ▲
+Thread B ── get_balance()
+```
+
+```c
+#include <pthread.h>
+typedef struct {
+    int balance;
+    pthread_mutex_t lock;
+} BankAccount;
+```
+
+Alle motstridende accesses, også lesing, må bruke samme mutex. En `struct` er ikke automatisk thread-safe; C håndhever heller ikke private felter. Uavhengige objekter kan ha hver sin mutex og brukes parallelt.
+
+```{.text .code-model}
+Shared object layer           BankAccount / Bounded queue / Barrier
+                                    │
+Synchronization variable layer      ▼
+                               Locks + Condition variables
+                                    │
+Atomic instruction layer            ▼
+                               Test-and-set / CAS
+```
+
+Hvert lag skjuler detaljer fra laget over. Vi kan resonnere om invariants og metoder fremfor alle mulige interleavings.
+
+## 3. Locks and Mutual Exclusion {.semantic-numbered}
+
+[Full gjennomgang](03-locks-mutual-exclusion.qmd)
+
+**Lock:** Gir én thread om gangen tilgang til en beskyttet critical section. Gruppen av operasjoner blir logisk atomisk for andre threads som bruker samme lock, selv om scheduler fortsatt kan avbryte eieren.
+
+```{.text .code-model}
+FREE ── acquire() ──► BUSY ── release() ──► FREE
+                       │
+                       └─ Other acquire(): wait
+
+Thread A: acquire ── [critical section] ── release
+Thread B:      acquire ── WAIT ──────────────┴─ [CS] ── release
+```
+
+Acquire må atomisk sjekke og oppdatere lock state. Release frigjør locken eller overfører den direkte til en waiter, avhengig av implementasjonen.
+
+| Property | Betydning |
+|---|---|
+| Mutual exclusion | Høyst én eier (safety) |
+| Progress | Minst én contender kan etter hvert ta en ledig lock |
+| Bounded waiting | En waiter forbigås ikke ubegrenset mange ganger |
+
+POSIX mutex garanterer ikke generelt FIFO eller bounded waiting. Progress forutsetter blant annet at eieren frigjør locken.
+
+### POSIX Mutex API
+
+`#include <pthread.h>`; kompiler med `gcc -Wall -Wextra -pthread file.c -o program`.
+
+| Operation | Formål |
+|---|---|
+| `pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;` | Statisk initialisering, FREE |
+| `pthread_mutex_init(&lock, NULL)` | Dynamisk initialisering |
+| `pthread_mutex_lock(&lock)` | Acquire; kan blokkere |
+| `pthread_mutex_unlock(&lock)` | Release |
+| `pthread_mutex_destroy(&lock)` | Rydd opp når ingen bruker mutexen |
+
+**Mutex ownership:** Threaden som tar mutexen, skal frigjøre den. Gjentatt locking av en vanlig ikke-rekursiv mutex kan gi self-deadlock. Alle returveier må frigjøre en holdt lock. Uncontended acquire/release trenger ikke nødvendigvis system calls.
+
+### Minimum Critical Section
+
+Regn lokalt først, og beskytt bare det som faktisk trenger felles state. Representativt mønster fra H2023, oppgave 12:
+
+```c
+// Inside worker; sum and lock are shared.
+int localSum = 0;
+for (int i = start; i <= end; i++)
+    localSum += i;
+
+pthread_mutex_lock(&lock);
+sum += localSum;
+pthread_mutex_unlock(&lock);
+```
+
+`pthread_join()` lar main vente til workers er ferdige før resultatet leses. Det erstatter ikke mutual exclusion mellom workers. Tilsvarende må interne free lists i en thread-safe allocator beskyttes.
+
+### Thread-Safe Bounded Queue (TSQueue)
+
+En bounded queue bruker et sirkulært array med kapasitet `MAX`, tellerne `front` og `nextEmpty` og én mutex. Tellerne representerer antall remove/insert-operasjoner, ikke bare array-indeksene (forutsatt ingen overflow).
+
+```{.text .code-model}
+MAX = 4; front = 0; nextEmpty = 3
+              ┌────┬────┬────┬────┐
+items:        │ 10 │ 20 │ 30 │    │
+              └────┴────┴────┴────┘
+Index:          0    1    2    3
+                ↑              ↑
+              front         nextEmpty
+
+After remove(10) and insert(40), insert(50):
+              ┌────┬────┬────┬────┐
+              │ 50 │ 20 │ 30 │ 40 │
+              └────┴────┴────┴────┘
+front = 1; nextEmpty = 5; FIFO order = 20,30,40,50
+```
+
+| Invariant / expression | Betydning |
+|---|---|
+| `0 <= nextEmpty - front <= MAX` | Gyldig antall items |
+| `front == nextEmpty` | Empty |
+| `nextEmpty - front == MAX` | Full |
+| `front % MAX` | Remove index |
+| `nextEmpty % MAX` | Insert index |
+
+`tryInsert()` og `tryRemove()` sjekker og oppdaterer under samme mutex, og returnerer `false` ved henholdsvis full og tom queue. Invariants må gjenopprettes før mutexen frigjøres. Hvert objekt har sin egen mutex; objektet må leve så lenge workers bruker det.
+
+**Begrensning:** En mutex sørger for mutual exclusion, men venter ikke på at køen skal endres. Å vente på en tom kø mens mutexen holdes hindrer en producer i å fylle den.
+
+## 4. Condition Variables {.semantic-numbered}
+
+[Full gjennomgang](04-condition-variables.qmd)
+
+**Condition variable (CV):** Lar en thread blokkere til shared state kan ha endret seg. En **predicate** er uttrykket over shared state som faktisk avgjør om threaden kan fortsette, eksempelvis `ready == 1`. Polling eller `sleep()` mellom sjekker gir CPU-sløsing eller latency, og ingen korrekthetsgaranti.
+
+| Operation | Effekt |
+|---|---|
+| `wait(lock)` | Registrer venting og frigjør mutex atomisk; reacquire før retur |
+| `signal()` | Vekk én waiter i pensummodellen |
+| `broadcast()` | Vekk alle waiters |
+
+**Memoryless:** Signal uten waiters lagres ikke. Den faktiske tilstanden ligger i shared state, ikke i CV-en.
+
+```{.text .code-model}
+Waiter A                         Signaler B
+acquire(lock)
+while (!ready)
+    wait(cv, lock) ───┐
+    WAITING           │          acquire(lock)
+    (lock released)   │          ready = 1
+                      └───────── signal(cv)
+    READY                        release(lock)
+    scheduled
+    reacquire(lock)
+    recheck ready
+continue with lock held
+release(lock)
+```
+
+**Lost wakeup:** Hvis unlock og registrering av venting skjer separat, kan signalet komme mellom dem. Atomisk release-and-wait forhindrer dette når predicate og signaling koordineres med samme mutex.
+
+```{.text .code-model}
+Incorrect sequence:
+A: check ready == 0 → unlock
+B: ready = 1 → signal (no waiter)
+A: begin waiting → may wait forever
+```
+
+### Mesa vs. Hoare Semantics
+
+| Mesa (POSIX-lignende) | Hoare |
+|---|---|
+| Signaler fortsetter | Kontroll overføres direkte til waiter |
+| Waiter må få CPU og reacquire mutex | Waiter overtar locken |
+| State kan endres før waiter fortsetter | Predicate er oppfylt ved handoff hvis korrekt signalering |
+
+Bruk `while`, ikke `if`: En annen consumer kan fjerne itemet før den signaliserte consumeren tar mutexen. En **spurious wakeup** kan dessuten forekomme uten tilsvarende signal. Etter `pthread_cond_wait()` holder threaden allerede mutexen; den skal ikke låse den en gang til.
+
+```{.text .code-model}
+RUNNING ── wait/release ──► WAITING (CV waiting list)
+                                │ signal/broadcast
+                                ▼
+                            READY (ready list)
+                                │ scheduler
+                                ▼
+                            RUNNING
+                                │ reacquire mutex (may block)
+                                ▼
+                          Recheck predicate
+```
+
+### POSIX Condition Variable Pattern
+
+```c
+pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
+int ready = 0;
+
+// Waiter
+pthread_mutex_lock(&lock);
+while (!ready)
+    pthread_cond_wait(&changed, &lock);
+// Use shared state
+pthread_mutex_unlock(&lock);
+
+// Signaler (another thread)
+pthread_mutex_lock(&lock);
+ready = 1;
+pthread_cond_signal(&changed);
+pthread_mutex_unlock(&lock);
+```
+
+`pthread_cond_init(&changed, NULL)` og `pthread_cond_destroy(&changed)` brukes ved dynamisk initialisering og opprydding. `pthread_cond_broadcast(&changed)` vekker alle. Kodeutdragene forutsetter vellykkede kall.
+
+### Blocking Bounded Queue (BBQ)
+
+Utvider TSQueue med blocking insert/remove. Samme mutex beskytter array og tellere, men to CV-er skiller ventebetingelsene.
+
+```{.text .code-model}
+Producer ── insert ──► [ Bounded queue ] ── remove ──► Consumer
+    │                         ▲                           │
+    └─ Full: wait(itemRemoved)│    Empty: wait(itemAdded) ─┘
+       signal(itemAdded)      │    signal(itemRemoved)
+```
+
+| Operation | Wait while | Update | Signal |
+|---|---|---|---|
+| `insert` | `nextEmpty - front == MAX` | Write item; `nextEmpty++` | `itemAdded` |
+| `remove` | `front == nextEmpty` | Read item; `front++` | `itemRemoved` |
+
+```c
+// insert(), with initialized BBQ *q
+pthread_mutex_lock(&q->lock);
+while (q->nextEmpty - q->front == MAX)
+    pthread_cond_wait(&q->itemRemoved, &q->lock);
+q->items[q->nextEmpty % MAX] = item;
+q->nextEmpty++;
+pthread_cond_signal(&q->itemAdded);
+pthread_mutex_unlock(&q->lock);
+```
+
+Remove følger motsatt mønster. En insert/remove frigjør høyst én enhet, så signal er tilstrekkelig med separate CV-er og riktige predicates. Invariants må også holde når `wait()` frigjør mutexen.
+
+## 5. Designing Shared Objects {.semantic-numbered}
+
+[Full gjennomgang](05-designing-shared-objects.qmd)
+
+**Invariant:** En regel som gjelder når objektets state er konsistent. Metoden kan midlertidig bryte en invariant under locken, men må gjenopprette den før release eller wait.
+
+```{.text .code-model}
+Interface → Internal state → Invariants → Methods
+                                              │
+                        One lock per object ◄─┘
+                                  │
+                        Identify waiting predicates
+                                  │
+                        Choose CVs and signal rules
+```
+
+Start med én lock per objekt. Private hjelpefunksjoner som allerede kalles under locken, skal ikke acquire samme ikke-rekursive mutex igjen. Skill workerens arbeidsløkke fra shared object og synchronization.
+
+| Signal choice | Når? |
+|---|---|
+| `signal()` | Høyst én kan fortsette og valg av waiter er uviktig |
+| `broadcast()` | Flere kan fortsette, eller waiters har ulike predicates |
+
+Én felles CV kan vekke feil type waiter; broadcast er da sikrere. Flere CV-er gir målrettet wakeup og mindre unødvendig konkurranse om mutexen. Eksempel: en Gate med `isOpen` bruker broadcast når den åpnes, slik at alle workers kan fortsette.
+
+### Six Implementation Best Practices
+
+| Regel | Hukommelsesanker |
+|---|---|
+| Consistent structure | Samme mønster i alle metoder |
+| Use locks and condition variables | Mutual exclusion + state-based waiting |
+| Acquire at start, release at end | Tydelige lock-grenser; alle returveier |
+| Hold lock when using CVs | Samme lock for predicate og state update |
+| Always wait in a `while` loop | Recheck etter wakeup |
+| Do not use `sleep()` for synchronization | Timing er ikke en garanti |
+
+Dette er designreglene fra pensum. POSIX krever ikke generelt at signal/broadcast kalles med mutex holdt, men dette mønsteret gjør state og wakeups lettere å kontrollere. Uavhengige beregninger trenger ikke ligge under locken.
+
+**Double-checked locking:** En usynkronisert første sjekk av en shared pointer kan gi data race eller observere et uferdig objekt. En ny sjekk under lock reparerer ikke første sjekk.
+
+```{.text .code-model}
+Thread A                         Thread B
+Allocate object
+Publish pointer ────────────────► sees pointer != NULL
+Initialize object                 uses object too early
+```
+
+Bruk samme lock rundt sjekk og initialisering, eller en korrekt once-/atomic-mekanisme. Synchronized blocks (Java) eller spredt lock/unlock i C kan gjøre det vanskelig å kontrollere alle accesses; samle gjerne beskyttet arbeid i egen metode.
+
+## 6. Synchronization Case Studies {.semantic-numbered}
+
+[Full gjennomgang](06-synchronization-case-studies.qmd)
+
+### Readers/Writers Lock
+
+**RWLock:** Flere readers får lese samtidig, mens en writer krever eksklusiv tilgang. Passer særlig ved mange reads og få writes; en vanlig mutex kan være enklere ved lav contention.
+
+```{.text .code-model}
+Read phase                       Write phase
+R1 ──┐                           W1 ──► [ Shared data ]
+R2 ──┼──► [ Shared data ]        R1, R2, W2: WAIT
+R3 ──┘
+W1: WAIT
+```
+
+Intern mutex beskytter `activeReaders`, `activeWriters`, `waitingReaders`, `waitingWriters`. CV-ene `readGo` og `writeGo` varsler gruppene. Invariant: `activeWriters` er 0 eller 1; ved 1 er `activeReaders == 0`.
+
+| Method | Ventebetingelse / handling (writer preference) |
+|---|---|
+| `startRead()` | Wait mens activeWriters > 0 eller waitingWriters > 0; registrer reader |
+| `doneRead()` | Decrement activeReaders; siste reader signaliserer writer |
+| `startWrite()` | Wait mens activeReaders > 0 eller activeWriters > 0; registrer writer |
+| `doneWrite()` | Clear activeWriters; signal writer hvis noen venter, ellers broadcast readers |
+
+```{.text .code-model}
+startRead():  lock → waitingReaders++ → while(predicate) wait
+                   → waitingReaders-- → activeReaders++ → unlock
+
+Read actual data (without holding the internal mutex)
+
+doneRead():   lock → activeReaders-- → notify if last → unlock
+```
+
+Den interne mutexen holdes ikke under selve lesingen. Read access varer fra `startRead()` til `doneRead()`. **Writer preference** stopper nye readers når en writer venter, slik at aktive readers kan bli ferdige. Dette motvirker writer starvation, men kan gi reader starvation og garanterer ikke FIFO.
+
+```{.text .code-model}
+R1: [ reading ─────────── ]
+W1:      arrives → WAIT ──┴─► [ writing ]
+R2:           arrives → WAIT ────────────┴─► read
+             (writer preference)
+```
+
+**Single-stepping:** Følg én mulig interleaving. **Model checking:** Undersøk systematisk flere interleavings for synchronization-feil.
+
+### Synchronization Barrier
+
+**Barrier:** Ingen av de forventede threadene går videre før alle har nådd samme punkt. Brukes eksempelvis mellom parallelle MapReduce-faser. Ikke det samme som en memory barrier, som gjelder memory ordering.
+
+```{.text .code-model}
+Thread A: work ───►│ wait       │──► next phase
+Thread B: work ────────►│ wait  │──► next phase
+Thread C: work ─────────────────►│──► next phase
+                              all arrived
+```
+
+Single-use barrier: `numThreads`, `numEntered`, lock og `allCheckedIn`. `checkin()` øker telleren under locken; siste ankomst broadcaster, resten venter.
+
+```c
+pthread_mutex_lock(&b->lock);
+b->numEntered++;
+if (b->numEntered == b->numThreads)
+    pthread_cond_broadcast(&b->allCheckedIn);
+else
+    while (b->numEntered < b->numThreads)
+        pthread_cond_wait(&b->allCheckedIn, &b->lock);
+pthread_mutex_unlock(&b->lock);
+```
+
+**Reusable barrier:** Kan ikke nullstille telleren med en gang siste thread ankommer, fordi gamle waiters kanskje ikke har reacquired locken. Bruk to faser eller generation tracking for å skille rundene.
+
+```{.text .code-model}
+Phase 1: allCheckedIn          Phase 2: allLeaving
+A ─┐                           A ─┐
+B ─┼─► numEntered == N ───────► B ─┼─► numLeaving == N
+C ─┘   broadcast               C ─┘   broadcast / reset
+                                            │
+                                    Next generation
+```
+
+### FIFO Blocking Bounded Queue
+
+En vanlig BBQ garanterer korrekthet, men ikke fairness: en ny consumer kan ta itemet før en signalisert consumer får mutexen tilbake (Mesa semantics).
+
+```{.text .code-model}
+A: remove → WAIT (empty)
+P: insert → signal A
+A: READY (not running yet)
+B: remove → takes item
+A: reacquire → empty → WAIT again
+```
+
+**Starvation-freedom:** En waiter får etter hvert fortsette, gitt tilgjengelige ressurser og scheduling. **Bounded waiting:** Begrenset antall forbikjøringer. FIFO for waiters er forskjellig fra FIFO for items.
+
+```{.text .code-model}
+removeQueue: [A: cvA] → [B: cvB] → [C: cvC]
+                 ↑
+             next eligible waiter
+insertQueue: separate producer queue
+```
+
+Hver waiter har egen CV og et position number. `myPosition = numRemoveCalled++`. Consumeren venter mens `front < myPosition || front == nextEmpty`. Den trenger både sin tur og et tilgjengelig item. Etter remove økes `front`, og neste kvalifiserte waiter varsles. Tilsvarende ordering gjelder insert. Private CV-er alene gir ikke FIFO; position check er også nødvendig.
+
+## 7. Implementing Synchronization {.semantic-numbered}
+
+[Full gjennomgang](07-implementing-synchronization.qmd)
+
+Synchronization variables har selv shared state som må beskyttes atomisk. En lock har `FREE/BUSY` og eventuelt en waiting list, mens en CV har waiting list uten lock state.
+
+### Uniprocessor Locks
+
+**Disabling interrupts:** På én CPU kan kernel hindre ufrivillige context switches under korte critical sections. Forutsetter at koden ikke frivillig gir fra seg CPU-en. Gjenopprett tidligere interrupt state etterpå. Dette er en privileged operation, og lang interrupt masking forsinker hardware events.
+
+**Queueing lock:** Masker interrupts kun mens lockens interne state administreres. En waiter blokkeres i stedet for å spinne.
+
+```{.text .code-model}
+Lock                              Scheduler
+┌──────────────────────┐          ┌─────────────────────┐
+│ value: BUSY          │          │ Ready list          │
+│ owner: A (logical)   │          │ [TCB D] → [TCB E]   │
+│ waiting: B → C       │          └─────────────────────┘
+└──────────────────────┘                    ▲
+           │ release by A                   │
+           └── remove B → set READY ────────┘
+               Lock remains BUSY (handoff)
+```
+
+| Operation | Steps with interrupts disabled |
+|---|---|
+| `acquire()` | FREE → BUSY; ellers enqueue egen TCB, set WAITING, thread_switch |
+| `release()` | Waiter finnes → overfør lock, set READY; ellers set FREE |
+
+Interrupt state gjenopprettes når overgangen er trygg. WAITING → READY betyr at threaden kan bli scheduled, ikke at den allerede kjører. Direkte handoff er en egenskap ved denne implementasjonen.
+
+### Multiprocessor Locks and Atomic Instructions
+
+Disabling interrupts påvirker bare lokal CPU. På multicore kan andre cores fortsatt oppdatere samme memory. **Atomic read-modify-write (RMW)** leser og oppdaterer memory som én udelelig operasjon.
+
+| Instruction | Effekt |
+|---|---|
+| Test-and-set (TAS) | Returnerer gammel verdi og setter verdien til 1 atomisk |
+| Compare-and-swap (CAS) | Oppdaterer bare hvis gammel verdi matcher expected value |
+
+```{.text .code-model}
+Initially lock = FREE (0)
+CPU A: test_and_set(lock) → returns 0; lock = 1 → acquired
+CPU B: test_and_set(lock) → returns 1; lock = 1 → must wait
+```
+
+Cache coherence gir eksklusiv skrivetilgang til cache line ved atomic RMW på vanlige coherent multiprocessors. Acquire/release memory ordering sikrer at endringer gjort før release er synlige for neste eier.
+
+**Spinlock:** Gjentar atomic acquire-forsøk uten å blokkere.
+
+```text
+acquire(): while (test_and_set(&value) == BUSY): spin
+release(): value = FREE  // atomic store, release ordering
+```
+
+| Spinlock | Queueing lock |
+|---|---|
+| Busy waiting; bruker CPU | Blocking; frigjør CPU |
+| Ingen context switch for ventingen | Scheduler, waiting list og wakeup |
+| Korte ventetider | Lengre ventetider |
+
+Kernel bruker spinlocks ved korte interne oppdateringer. Interrupt handlers kan normalt ikke blokkere som vanlige threads.
+
+```{.text .code-model}
+Thread A: acquire(spinlock)
+                │
+                ▼ interrupt on same CPU
+Handler: acquire(same spinlock) → spins forever
+                │
+                └─ A cannot resume to release → DEADLOCK
+```
+
+Hvis en spinlock brukes av en interrupt handler, må relevante lokale interrupts maskeres før acquire og gjenopprettes etter release. Spinlocken beskytter mot andre cores; interrupt masking beskytter mot lokal avbrytelse.
+
+### Multiprocessor Queueing Locks
+
+En intern spinlock beskytter queueing lockens state. Threaden spinner kun for å administrere locken, og blokkerer hvis selve queueing locken er opptatt.
+
+```{.text .code-model}
+Queueing lock                     Scheduler
+┌──────────────────┐              ┌───────────────────┐
+│ value: FREE/BUSY │              │ readyList         │
+│ waiting: TCBs    │              │ schedSpinLock     │
+│ spinLock         │              └───────────────────┘
+└──────────────────┘
+  Internal spinlock                 Scheduler spinlock
+  protects lock state               protects scheduler state
+```
+
+**Acquire:** Ta intern `spinLock` → hvis FREE, sett BUSY og frigjør intern spinlock → ellers enqueue egen TCB og kall `scheduler.suspend(&spinLock)`.
+
+**Release:** Ta intern `spinLock` → fjern waiter og `scheduler.makeReady()` med direkte handoff (behold BUSY), eller sett FREE dersom ingen venter → frigjør intern spinlock.
+
+### Atomic Suspension and Lost Wakeups
+
+```{.text .code-model}
+Incorrect suspend (B waits for A):
+B: enqueue self → release internal spinLock
+A: release queueing lock → makeReady(B)
+B: set WAITING → context switch
+                      ▲
+        READY overwritten: LOST WAKEUP
+```
+
+`suspend()` må koordinere blocking med wakeup, ikke bare legge TCB i waiting list.
+
+```{.text .code-model}
+scheduler.suspend(&spinLock)
+    disable interrupts locally
+    acquire(schedSpinLock)       ← BEFORE releasing internal lock
+    release(spinLock)
+    set thread.state = WAITING
+    context switch
+    release(schedSpinLock)       ← when safe
+```
+
+`makeReady()` trenger også `schedSpinLock`. Wakeup kan derfor ikke komme mellom frigjøring av intern spinlock og en uferdig WAITING-overgang.
+
+### Linux Kernel Mutex (historisk Linux 2.6-modell)
+
+**Fast path:** Uncontended acquire/release med få atomic instructions. **Slow path:** Contention krever waiting list, blocking og wakeup.
+
+| Field / value | Meaning |
+|---|---|
+| `count = 1` | FREE |
+| `count = 0` | BUSY |
+| `count < 0` | BUSY, kan ha waiters |
+| `wait_lock` | Intern spinlock |
+| `wait_list` | Ventende threads |
+
+Atomic decrement 1 → 0 tar locken; increment 0 → 1 frigjør den uten waiters. Ved contention går operasjonen til slow path. I denne historiske modellen frigjøres mutex før wakeup, slik at en annen thread kan ta den først; en waiter må forsøke på nytt. Ikke en generell modell av moderne Linux-mutexer.
+
+### Implementing Condition Variables
+
+```text
+wait(lock):
+    add myTCB to cv.waiting
+    scheduler.suspend(lock)      // atomic release + block
+    lock.acquire()               // before returning
+
+signal():
+    if cv.waiting not empty:
+        scheduler.makeReady(remove waiter)
+
+broadcast():
+    while cv.waiting not empty:
+        scheduler.makeReady(remove waiter)
+```
+
+Forenklet kernel-pseudokode; interne datastrukturer må beskyttes. Mesa semantics: wakeup gir READY, ikke eierskap til mutexen. Sjekk predicate på nytt etter reacquire.
+
+### Application-Level Synchronization
+
+```{.text .code-model}
+pthread_mutex_lock()
+       │
+       ├─ User-space atomic fast path → acquired
+       │
+       └─ Contended → kernel slow path → block / wakeup
+```
+
+**Kernel-managed threads:** Kernel kjenner TCB-ene, men uncontended mutex kan håndteres i user space uten system call. `pthread_mutex_lock()` er en library function.
+
+**User-managed threads:** Thread library har egen scheduler, TCB-er og synchronization objects. Biblioteket kan ikke maskere hardware interrupts, men i pensumets upcall-modell kan det utsette upcalls under kritiske oppdateringer av scheduler state.
+
+## 8. Semaphores {.semantic-numbered}
+
+[Full gjennomgang](08-semaphores.qmd)
+
+**Semaphore:** Synchronization variable med en ikke-negativ teller og to atomiske operasjoner. Telleren representerer tilgjengelige enheter eller registrerte hendelser.
+
+| Operation | Effekt |
+|---|---|
+| `P()` / `sem_wait()` | Vent hvis 0; reserver én enhet atomisk når mulig |
+| `V()` / `sem_post()` | Tilfør én enhet og la eventuell waiter fortsette |
+
+```{.text .code-model}
+Initial value = 2
+A: P() ──► 1   continues
+B: P() ──► 0   continues
+C: P() ──► 0   WAITING
+A: V() ──► C may finish P() and continue
+```
+
+| Initial value | Bruk |
+|---:|---|
+| 0 | Event signaling: vent på en post |
+| 1 | Binary-semaphore-mønster: mutual exclusion |
+| N | Counting semaphore: N tilgjengelige ressursenheter |
+
+Semaphore har ikke mutex ownership eller generell FIFO-garanti. En POSIX counting semaphore initialisert til 1 er ikke automatisk begrenset til 1; korrekt balansering av P/V er nødvendig.
+
+### POSIX Semaphore API
+
+`#include <semaphore.h>` og `-pthread`.
+
+| Function | Effekt |
+|---|---|
+| `sem_init(&s, 0, value)` | Initialiser; pshared = 0 betyr threads i samme process |
+| `sem_wait(&s)` | P; reserver enhet (kan blokkere) |
+| `sem_post(&s)` | V; tilfører enhet |
+| `sem_destroy(&s)` | Rydd opp når ingen bruker den |
+
+```c
+sem_t ready;
+sem_init(&ready, 0, 0);
+// Worker: do work; sem_post(&ready);
+// Main:   sem_wait(&ready); use result;
+```
+
+Et signal betyr ikke nødvendigvis at worker har avsluttet; join før opprydding dersom threaden fortsatt kan bruke semaphoren. Utdragene forutsetter vellykkede kall; `sem_wait()` kan avbrytes med `EINTR`.
+
+### Semaphore Bounded Buffer
+
+Tre semaphores styrer eksklusiv tilgang, ledige plasser og tilgjengelige items.
+
+```{.text .code-model}
+MAX = 4, initially empty
+
+        emptySlots = 4     fullSlots = 0
+             │                  ▲
+Producer ────┴──► [ ][ ][ ][ ] ─┴──► Consumer
+                   mutex = 1
+
+After one completed put:
+        emptySlots = 3     fullSlots = 1
+                 [ X ][ ][ ][ ]
+```
+
+| Semaphore | Initial | Representerer |
+|---|---:|---|
+| `mutex` | 1 | Eksklusiv tilgang |
+| `emptySlots` | MAX | Ledige, ikke-reserverte plasser |
+| `fullSlots` | 0 | Tilgjengelige, ikke-reserverte items |
+
+```{.text .code-model}
+put(item)                       get()
+---------------------------     --------------------------
+P(emptySlots)                   P(fullSlots)
+P(mutex)                        P(mutex)
+buf[last % MAX] = item          item = buf[front % MAX]
+last++                          front++
+V(mutex)                        V(mutex)
+V(fullSlots)                    V(emptySlots)
+                                return item
+```
+
+Vent på ressursen før mutex tas. Ellers kan en producer holde mutex mens den venter på ledig plass, og dermed hindre consumer i å frigjøre plass. Under pågående operasjoner kan slots være reservert, så tellerne er ikke alltid lik fysisk antall fulle/tomme plasser.
+
+### Semaphore vs. Condition Variable
+
+```{.text .code-model}
+Semaphore (initial 0)           Condition variable
+post() first → value = 1        signal() first → no waiter
+wait() later → value = 0        wait() later → blocks
+              continues                      (unless predicate true)
+```
+
+| Property | Mutex | Condition variable | Semaphore |
+|---|---|---|---|
+| Mutual exclusion | Ja | Nei, sammen med mutex | Kan brukes til det |
+| Waiting | Lock availability | State kan ha endret seg | Ledig enhet |
+| Husker signal | Ikke signalmekanisme | Nei | Ja, teller |
+| Ownership | Ja | Ingen egen lock | Nei |
+
+`pthread_cond_wait()` frigjør tilhørende mutex atomisk og tar den igjen før retur. `sem_wait()` frigjør ikke andre locks. CV-predicate må lagres i shared state.
+
+### Implementing CVs with Semaphores
+
+| Naive approach | Problem |
+|---|---|
+| Én felles semaphore | Signal uten waiter lagres feilaktig |
+| Post bare hvis noen venter | Lost wakeup hvis waiter registreres for sent |
+| Felles semaphore + waiting list | Ny waiter kan stjele signal beregnet på eldre waiter |
+
+**Løsning i pensum:** Én privat semaphore per waiter, initialisert til 0. Registrer waiteren under shared lock før release. Signal velger en registrert waiter og poster til akkurat dens semaphore.
+
+```{.text .code-model}
+Waiter A                          Signaler B
+Create private semA = 0
+Enqueue semA (lock held)
+Release lock
+                                  Acquire lock
+                                  Dequeue semA
+                                  V(semA)
+                                  Release lock
+P(semA) → consumes saved post
+Reacquire lock
+```
+
+Selv om signal kommer før A kaller P, huskes det av A sin private semaphore. Ingen ny waiter kan ta den enheten. En kernel-mekanisme tilsvarende V kan også lagre en interrupt-notification som ellers kunne gått tapt før en thread begynner å vente. Dette er et prinsipp, ikke et POSIX-kall fra hardware interrupt context.
+
+**Why semaphores are considered harmful:** Samme P/V kan bety mutual exclusion, event signaling eller ressursreservasjon. Locks og CV-er gir ofte tydeligere shared-object-design; semaphores er særlig nyttige for telling og varsling som må huskes.
+
+### Communicating Sequential Processes (CSP)
+
+**CSP:** Threads kommuniserer gjennom message passing. Én owner-thread administrerer objektets state; andre sender `PUT(item)` eller `GET` i stedet for å oppdatere shared state direkte.
+
+```{.text .code-model}
+Producer ── PUT(item) ──┐
+                        ▼
+                ┌──────────────┐
+                │ Owner thread │
+                │ Buffer state │
+                │ Pending reqs │
+                └──────────────┘
+                        ▲
+Consumer ── GET ────────┘
+```
+
+Requests som ikke kan fullføres ennå, legges i waiting queues og behandles når state endres. Message-passing-systemet må fortsatt synkroniseres.
+
+## Exam Recall {.semantic-numbered}
+
+| Topic | Recall task |
+|---|---|
+| Race / atomicity | Tegn LOAD–ADD–STORE og en lost update; skill data race fra race condition |
+| Minimum critical section | Beregn lokalt, lås bare shared update (H2023, oppgave 12) |
+| Condition variables | Følg signal, READY, reacquire og while-predicate (H2025, oppgave 21) |
+| Semaphores | Forklar startverdi 0, 1, N og riktig P/V-rekkefølge (H2025, oppgave 5) |
+| Shared objects | Utled invariants, waiting predicates og signal/broadcast |
+| Kernel locks | Tegn TCB waiting list, internal spinlock, schedSpinLock og lost wakeup |
+| Case studies | RWLock, barrier og FIFO blocking queue: hvilke threads kan fortsette? |
+
+Ved output-analyse: Følg hver threads lokale rekkefølge og hvilke shared-state-oppdateringer som må være ferdige før andre kan fortsette. `sleep()`/`usleep()` garanterer ikke execution order selv om en eksamensoppgave forenkler modellen ved å anta en bestemt startrekkefølge.
