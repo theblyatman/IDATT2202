@@ -163,17 +163,13 @@ struct PCB {
                 uintptr_t start_address;
                 uintptr_t end_address;
                 int permissions;          // R, W, X
-
-                struct file *backing_file; // NULL hvis anonymous
-                size_t file_offset;
-
-                struct memory_region *next;
             };
         };
     };
 
     // OPEN FILES
     struct fd_table *files {
+       //handle -> destination
         entries[0] -> stdin;
         entries[1] -> stdout;
         entries[2] -> stderr;
@@ -193,7 +189,7 @@ struct PCB {
         // CPU state (saved context)
         uintptr_t pc;                    // Program Counter
         uintptr_t sp;                    // Stack Pointer
-        uint64_t registers[32];
+        uint64_t registers[32];          // General/Special Registers
         uint64_t processor_status;
 
         // Scheduling information
@@ -396,6 +392,114 @@ User memory                         Protected kernel memory
 ```
 
 **Kernel stack:** Protected memory for handler state og saved context. User SP kan være ugyldig, stacken full, unmapped eller user-controlled; kernel kan derfor ikke stole på den ved entry. Pensumets to-stack-modell forenkler at threads vanligvis har egne stacks og at separate per-CPU interrupt stacks også kan brukes.
+
+
+```c
+// ============================================================
+// HARDWARE / CPU
+// ============================================================
+
+struct CPU {
+    // Active CPU state
+    uintptr_t pc;
+    uintptr_t sp;
+    uint64_t registers[32];
+    uint64_t processor_status;       // Flags + privilege level
+
+    // Protected registers
+    struct IVT *ivt_base;            // Pointer til IVT
+    struct page_table *pt_base;      // Pointer til aktiv page table
+
+    // Current execution
+    struct TCB *current_thread;      // Referanse til eksisterende TCB
+
+    struct interrupt_stack *istack;  // Eventuell separat per-CPU stack
+};
+
+
+// ============================================================
+// PROTECTED KERNEL MEMORY
+// ============================================================
+
+// INTERRUPT VECTOR TABLE
+struct IVT {
+    // Array med function pointers
+    entries[] {
+        [TIMER_INTERRUPT]   -> timer_handler;
+        [DISK_INTERRUPT]    -> disk_handler;
+        [NETWORK_INTERRUPT] -> network_handler;
+
+        [DIVIDE_BY_ZERO]    -> exception_handler;
+        [ILLEGAL_ACCESS]    -> protection_handler;
+        [PAGE_FAULT]        -> page_fault_handler;
+
+        [SYSTEM_CALL]       -> syscall_handler;
+    };
+};
+
+
+// KERNEL STACK
+// Referert til gjennom TCB->kernel_stack
+
+struct kernel_stack {
+
+    // Saved user CPU state ved mode transfer
+    struct trap_frame {
+        uintptr_t saved_user_pc;     // -> User Code
+        uintptr_t saved_user_sp;     // -> User Stack
+        uint64_t saved_registers[32];
+        uint64_t saved_status;
+
+        int event_type;
+    };
+
+    // Kernel execution under handling
+    Kernel_Function_Frames;
+    Handler_Function_Frames;
+    Handler_Local_Variables;
+    Return_Addresses;
+};
+
+
+// ============================================================
+// KERNEL CODE / HANDLERS
+// ============================================================
+
+void timer_handler(struct trap_frame *tf) {
+    acknowledge_interrupt();
+    update_system_time();
+
+    if (time_slice_expired())
+        request_reschedule();
+}
+
+
+void disk_handler(struct trap_frame *tf) {
+    acknowledge_interrupt();
+    complete_IO_request();
+    wake_blocked_thread();
+}
+
+
+void page_fault_handler(struct trap_frame *tf) {
+    uintptr_t address = get_fault_address();
+
+    if (!is_access_permitted(address))
+        send_signal(SIGSEGV);
+
+    else if (is_copy_on_write_fault(address))
+        copy_page_and_update_PTE(address);
+
+    else if (page_not_present(address))
+        resolve_missing_page(address);
+}
+
+
+void syscall_handler(struct trap_frame *tf) {
+    validate_arguments();
+    execute_requested_service();
+}
+```
 
 ### Entry and Return
 
